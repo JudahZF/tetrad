@@ -298,11 +298,14 @@ impl UiState {
     }
 
     /// The request for the picker's target slot (none without a target).
+    /// (O) On the Free Grid an audition into the empty target slot puts the block on the
+    /// picker's cell, so the request carries that cell ([`FreeGridCommand::Place`]).
     pub(crate) fn device_preset_request(&self, request: DevicePresetRequest) -> Vec<UiCommand> {
-        self.picker
-            .target
-            .map(|position| UiCommand::DevicePreset { position, request })
-            .into_iter()
+        let Some(position) = self.picker.target else {
+            return Vec::new();
+        };
+        (self.place().into_iter())
+            .chain([UiCommand::DevicePreset { position, request }])
             .collect()
     }
 }

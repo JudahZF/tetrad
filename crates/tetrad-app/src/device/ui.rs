@@ -329,6 +329,14 @@ pub struct Ui {
     add_to_grid: Option<AddToGrid>,
     /// The device cipher of capture metadata (name and version) for Add to Grid.
     media_cipher: Option<tetrad_media::factory::DeviceCipher>,
+    /// (O) The canvas cell of the next add into this empty slot of a Free Grid preset
+    /// ([`tetrad_ui::FreeGridCommand::Place`]); it lives for one input's batch of commands.
+    place: Option<(GridPosition, tetrad_ui::CanvasCell)>,
+    /// (O) The slot conflict messages of `State::free_grid` are in a dialog.
+    displaced_shown: bool,
+    /// (O) The browsed setlist's slots are read again at the next sync (a slot conflict
+    /// repair), without a library refresh, which would browse the loaded preset's setlist.
+    slots_stale: bool,
 }
 
 impl Ui {
@@ -627,6 +635,7 @@ impl Ui {
         for command in commands {
             requests.extend(self.command(command, state, now));
         }
+        self.place = None;
         let cancel = |request: &Request| {
             matches!(
                 request,
@@ -649,13 +658,23 @@ impl Ui {
         if self.view.screen() != state.screen {
             requests.push(Request::Action(Action::ScreenShown(self.view.screen())));
         }
+        // (O) The Presets screen shows a setlist: the slot conflict rule runs first. Shown
+        // conflict messages are forgotten.
+        if self.view.screen() == Screen::Presets && before.0 != Screen::Presets {
+            requests.extend(self.repair_browsed());
+        }
+        if self.displaced_shown && state.free_grid.displaced().next().is_some() {
+            requests.push(Request::Action(Action::DismissDisplaced));
+        }
         // A new block selection reaches the snapshot only through a sync. A library edit of
         // this pass applies after it: its refresh waits for the next sync.
         let edited = std::mem::take(&mut self.library_stale);
+        let repaired = std::mem::take(&mut self.slots_stale);
         if resync && let Err(error) = self.sync(state) {
             requests.push(notice(Subsystem::Ui, error.to_string()));
         }
         self.library_stale |= edited;
+        self.slots_stale |= repaired;
         // The block editor shows: its meters poll (`0x636740`) until it closes or the block
         // changes (r25-device MR 3).
         let editor = self.editor_block();
@@ -800,6 +819,9 @@ impl Ui {
             _ => true,
         });
         let mut requests = self.requests(command, state, now);
+        if super::free_grid::is_loaded(state) {
+            requests = self.on_canvas(state, requests);
+        }
         let first = requests
             .iter()
             .position(|request| matches!(request, Request::Action(_)));
@@ -853,6 +875,7 @@ impl Ui {
             C::Extension(command) => vec![Request::Handoff(Handoff::Extensions(command))],
             C::Mapping(command) => vec![Request::Handoff(Handoff::Mappings(command))],
             C::Custom(command) => vec![Request::Handoff(Handoff::Custom(command))],
+            C::FreeGrid(command) => self.free_grid(command, state),
             C::SetTheme(id) => vec![Request::Handoff(Handoff::Theme(id))],
             C::SetRemote {
                 enabled,
@@ -1254,7 +1277,10 @@ impl Ui {
                 if let Some(library) = self.library.as_mut() {
                     library.browse = id as usize;
                 }
-                let mut requests = self.refresh_slots(state);
+                // (O) The slot conflict rule runs before the setlist shows; its moves show at
+                // the next sync.
+                let mut requests: Vec<Request> = self.repair_browsed().into_iter().collect();
+                requests.extend(self.refresh_slots(state));
                 if state.performance.footswitch.overlay.is_some() {
                     requests.extend(overlay(None));
                 }
@@ -1632,6 +1658,42 @@ impl Ui {
         }
     }
 
+    /// (O) [`Action::RepairFreeGrid`] of the browsed user setlist (the Factory Library has no
+    /// Free Grid presets); the slots are read again after it.
+    fn repair_browsed(&mut self) -> Option<Request> {
+        let setlist = (self.library.as_ref())
+            .and_then(LibraryView::browsed)
+            .filter(|setlist| setlist.path != super::FACTORY_SETLIST)?
+            .name
+            .clone();
+        self.slots_stale = true;
+        Some(Request::Action(Action::RepairFreeGrid { setlist }))
+    }
+
+    /// (O) The slot conflict messages in one dialog, once: after a newer notice
+    /// ([`Self::latch_notice`]), so the dialog is not replaced by the notice of one move.
+    /// [`Self::handle`] then asks the device to forget them ([`Action::DismissDisplaced`]).
+    fn show_displaced(&mut self, state: &State) {
+        let messages: Vec<String> = (state.free_grid.displaced())
+            .map(super::free_grid::message)
+            .collect();
+        if messages.is_empty() {
+            self.displaced_shown = false;
+            return;
+        }
+        if std::mem::replace(&mut self.displaced_shown, true) {
+            return;
+        }
+        self.dialogs += 1;
+        self.slots_stale = true;
+        self.pending_notice = Some(tetrad_ui::NoticeView {
+            id: u64::MAX - self.dialogs,
+            title: "Free Grid".into(),
+            body: messages.join("\n\n"),
+            button: "OK",
+        });
+    }
+
     /// `UiCommand::CopyPresets`: COPY or MOVE of the checked slots into a setlist, to its
     /// first empty slots or as one PASTE.
     fn copy_presets(
@@ -1698,7 +1760,7 @@ impl Ui {
         let holders = |presets: &tetrad_library::stock::StockLibrary, path: &str| {
             let mut found = Vec::new();
             for setlist in presets.setlists().ok()? {
-                let slots = presets.slots(&setlist.name).ok()?;
+                let slots = super::free_grid::SlotPaths::slot_paths(presets, &setlist.name).ok()?;
                 found.extend(
                     (slots.iter().enumerate())
                         .filter(|(_, slot)| slot.as_deref() == Some(path))
@@ -1730,6 +1792,138 @@ impl Ui {
                 "the loaded preset is not stored: nothing to delete".into(),
             )],
         }
+    }
+
+    /// (O) A Free Grid request ([`tetrad_ui::FreeGridCommand`]) as a graph edit. Each edit is
+    /// one undo frame ([`undo_path`]); a level drag merges into one frame on the Grid view
+    /// timer, as a knob drag does.
+    fn free_grid(&mut self, command: tetrad_ui::FreeGridCommand, state: &State) -> Vec<Request> {
+        use super::free_grid::GridEdit;
+        use tetrad_ui::FreeGridCommand as F;
+        let edit = |edit| vec![Request::Action(Action::FreeGrid(edit))];
+        let wire = |wire: tetrad_ui::WireId| tetrad_engine::graph::WireId::new(wire.index());
+        // The UI and the graph both hold at most 96 wires, so every UI id is a graph id.
+        let gone = || vec![notice(Subsystem::Preset, NO_WIRE.into())];
+        match command {
+            F::Place { position, cell } => {
+                self.place = Some((position, cell));
+                Vec::new()
+            }
+            F::MoveBlock { position, cell } => match (project::slot_of(position), canvas(cell)) {
+                (Some(slot), Some(cell)) => edit(GridEdit::MoveNode {
+                    node: tetrad_engine::graph::Node::Block(slot),
+                    cell,
+                }),
+                _ => Vec::new(),
+            },
+            F::AddIo { end, cell } => match (wire_end(end), canvas(cell)) {
+                (Some(node), Some(cell)) => edit(GridEdit::AddIo { node, cell }),
+                _ => Vec::new(),
+            },
+            F::MoveIo { end, cell } => match (wire_end(end), canvas(cell)) {
+                (Some(node), Some(cell)) => edit(GridEdit::MoveNode { node, cell }),
+                _ => Vec::new(),
+            },
+            F::RemoveIo { end } => match wire_end(end) {
+                Some(node) => edit(GridEdit::RemoveNode(node)),
+                None => Vec::new(),
+            },
+            F::AddWire { from, to } => match (wire_end(from), wire_end(to)) {
+                (Some(from), Some(to)) => edit(GridEdit::AddWire { from, to }),
+                _ => Vec::new(),
+            },
+            F::RemoveWire { wire: id } => match wire(id) {
+                Some(wire) => edit(GridEdit::RemoveWire(wire)),
+                None => gone(),
+            },
+            F::SetWireLevel {
+                wire: id,
+                level: raw,
+            } => {
+                let Some(wire) = wire(id) else {
+                    return gone();
+                };
+                let scale = f32::from(tetrad_ui::POSITION_SCALE);
+                // A drag move that keeps the shown position writes nothing, as `set_position`.
+                let held = (state.current.as_ref()).and_then(|current| {
+                    let deployment = &current.deployment;
+                    Some(deployment.graph()?.wire(wire)?.level.at(deployment.scene()))
+                });
+                if held.is_some_and(|held| (held.clamp(0.0, 1.0) * scale).round() as u16 == raw) {
+                    return Vec::new();
+                }
+                let level = (f32::from(raw) / scale).clamp(0.0, 1.0);
+                edit(GridEdit::SetWireLevel { wire, level })
+            }
+            F::SetWireSceneMode { wire: id, enabled } => match wire(id) {
+                Some(wire) => edit(GridEdit::SetWireSceneMode {
+                    wire,
+                    scene_mode: enabled,
+                }),
+                None => gone(),
+            },
+            F::NewPreset => {
+                self.library_stale = true;
+                vec![Request::Action(Action::NewFreeGrid {
+                    setlist: None,
+                    name: NEW_FREE_GRID.into(),
+                })]
+            }
+            F::Convert => {
+                self.library_stale = true;
+                let title = (state.current.as_ref())
+                    .and_then(|current| current.preset.name.clone())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| NEW_FREE_GRID.into());
+                vec![Request::Action(Action::ConvertToFreeGrid {
+                    setlist: None,
+                    name: format!("{title} {NEW_FREE_GRID}"),
+                })]
+            }
+        }
+    }
+
+    /// (O) On a Free Grid preset a block that goes into an empty slot goes on the canvas: an
+    /// add or a paste into an empty slot becomes a graph edit on the cell of this batch's
+    /// [`tetrad_ui::FreeGridCommand::Place`], and a removal removes the graph block with its
+    /// wires. An add without that cell is refused with a message: Tetrad never guesses a cell.
+    /// A paste over a block, a replace and a reset keep the stock edit (the graph stays).
+    fn on_canvas(&self, state: &State, requests: Vec<Request>) -> Vec<Request> {
+        use super::free_grid::GridEdit;
+        let Some(current) = state.current.as_ref() else {
+            return requests;
+        };
+        let layout = current.deployment.layout();
+        let empty = |slot: Slot| layout.instance(Site::Slot(slot)).is_none();
+        let cell = |slot: Slot| {
+            (self.place)
+                .filter(|(position, _)| project::slot_of(*position) == Some(slot))
+                .and_then(|(_, cell)| canvas(cell))
+        };
+        (requests.into_iter())
+            .map(|request| {
+                let edit = match request {
+                    Request::Action(Action::EditLayout(edit)) => edit,
+                    request => return request,
+                };
+                let grid = match edit {
+                    LayoutEdit::Add { slot, model } if empty(slot) => {
+                        cell(slot).map(|cell| GridEdit::AddBlock { slot, cell, model })
+                    }
+                    LayoutEdit::Paste { slot, block } if empty(slot) => {
+                        cell(slot).map(|cell| GridEdit::PlaceBlock { slot, cell, block })
+                    }
+                    LayoutEdit::Remove(slot) => Some(GridEdit::RemoveNode(
+                        tetrad_engine::graph::Node::Block(slot),
+                    )),
+                    edit => return Request::Action(Action::EditLayout(edit)),
+                };
+                match grid {
+                    Some(edit) => Request::Action(Action::FreeGrid(edit)),
+                    None => notice(Subsystem::Ui, NO_CANVAS_CELL.into()),
+                }
+            })
+            .collect()
     }
 
     /// `startAddNeuralCaptureMode` `0x598bac` / `startAddIRLoaderMode` `0x598b10`: the block
@@ -1894,6 +2088,7 @@ impl Ui {
         let mut result = Ok(());
         if self.library_stale {
             self.library_stale = false;
+            self.slots_stale = false;
             result = self.refresh_library(state);
         }
         if let Some(specs) = &state.specs
@@ -1921,6 +2116,13 @@ impl Ui {
         // loaded or last saved. Every stored edit counts, expression links included.
         let dirty = state.preset_dirty();
         self.latch_notice(state);
+        self.show_displaced(state);
+        if std::mem::take(&mut self.slots_stale)
+            && let Some(Request::Effect(Effect::Notice(_, detail))) =
+                self.refresh_slots(state).pop()
+        {
+            result = Err(UiError::LibraryView(detail));
+        }
         // M406: a deploy that changes which global modules it switched off for CPU load emits
         // `globalEqDisabled(eq, gate)` (`0x2fbb90`, only on a change) → `globalEqGateDisabledSlot`
         // (`0x5b030c`): the header status flashes for 10 s and the popup opens only on a tap.
@@ -2153,7 +2355,8 @@ impl Ui {
         directory.presets = (0u64..)
             .zip(&setlists)
             .filter_map(|(id, setlist)| {
-                let Ok(slots) = (library.presets).directory_slots(&setlist.name, sidecars) else {
+                let Ok(slots) = (library.presets).merged_directory_slots(&setlist.name, sidecars)
+                else {
                     unread_setlists.push(id);
                     return None;
                 };
@@ -2219,7 +2422,9 @@ impl Ui {
                             Some((slot as u64, project::preset_title(path.as_ref()?)))
                         })
                         .collect();
-                    Arc::make_mut(&mut view.directory).slots = (slots.iter().enumerate())
+                    let directory = Arc::make_mut(&mut view.directory);
+                    directory.free_grid_slots.clear();
+                    directory.slots = (slots.iter().enumerate())
                         .map(|(slot, path)| tetrad_ui::DirectorySlot {
                             id: slot as u64,
                             key: path
@@ -2243,16 +2448,23 @@ impl Ui {
                 }
             };
         }
-        match library.presets.slots(&setlist.name) {
+        match super::free_grid::SlotPaths::slot_paths(&library.presets, &setlist.name) {
             Ok(slots) => {
-                match (library.presets).directory_slots(&setlist.name, &mut self.sidecars) {
+                match (library.presets).merged_directory_slots(&setlist.name, &mut self.sidecars) {
                     Ok(summaries) => {
                         view.titles = summaries
                             .iter()
                             .map(|slot| (slot.slot as u64, slot.name.clone()))
                             .collect();
                         let media = library.presets.media();
-                        Arc::make_mut(&mut view.directory).slots = summaries
+                        let directory = Arc::make_mut(&mut view.directory);
+                        directory.free_grid_slots = (summaries.iter())
+                            .filter(|slot| {
+                                slot.kind == Some(tetrad_library::stock::PresetKind::FreeGrid)
+                            })
+                            .map(|slot| slot.slot as u64)
+                            .collect();
+                        directory.slots = summaries
                             .into_iter()
                             .map(|slot| tetrad_ui::DirectorySlot {
                                 id: slot.slot as u64,
@@ -2306,6 +2518,28 @@ fn preset_key(media: &tetrad_storage::media::MediaRoot, path: &str) -> u64 {
     hasher.finish().max(1)
 }
 
+/// (O) The name of a new Free Grid preset, and the suffix of a converted one.
+const NEW_FREE_GRID: &str = "Free Grid";
+/// (O) An add into a Free Grid preset that names no canvas cell.
+const NO_CANVAS_CELL: &str = "Tap an empty cell on the canvas to add a block there.";
+/// (O) A wire edit on a connection that a newer edit removed.
+const NO_WIRE: &str = "That connection is not in the preset any more.";
+
+/// (O) A canvas cell of tetrad-ui as an engine cell (both are 12 × 6).
+fn canvas(cell: tetrad_ui::CanvasCell) -> Option<tetrad_engine::graph::Cell> {
+    tetrad_engine::graph::Cell::new(cell.column(), cell.row()).ok()
+}
+
+/// (O) A wire end of tetrad-ui as a graph node.
+fn wire_end(end: tetrad_ui::WireEnd) -> Option<tetrad_engine::graph::Node> {
+    use tetrad_engine::graph::Node;
+    Some(match end {
+        tetrad_ui::WireEnd::Input(row) => Node::Input(Row::new(row.get()).ok()?),
+        tetrad_ui::WireEnd::Block(position) => Node::Block(project::slot_of(position)?),
+        tetrad_ui::WireEnd::Output(row) => Node::Output(Row::new(row.get()).ok()?),
+    })
+}
+
 /// Stock "Setlists full" body (`0x11e1b2c`).
 const SETLISTS_FULL: &str = "All local setlists are full. Please create a new setlist or remove \
 presets to be able to save more.";
@@ -2350,6 +2584,18 @@ fn undo_path(command: &ViewCommand) -> Option<UndoPath> {
         | C::SetPresetMidi { .. }
         | C::AddToGrid { .. }
         | C::AddCapture { .. } => Some(UndoPath::Direct),
+        // (O) A level drag merges on the Grid view timer as a knob drag; the other graph
+        // edits are structural.
+        C::FreeGrid(tetrad_ui::FreeGridCommand::SetWireLevel { .. }) => Some(UndoPath::View),
+        C::FreeGrid(
+            tetrad_ui::FreeGridCommand::MoveBlock { .. }
+            | tetrad_ui::FreeGridCommand::AddIo { .. }
+            | tetrad_ui::FreeGridCommand::MoveIo { .. }
+            | tetrad_ui::FreeGridCommand::RemoveIo { .. }
+            | tetrad_ui::FreeGridCommand::AddWire { .. }
+            | tetrad_ui::FreeGridCommand::RemoveWire { .. }
+            | tetrad_ui::FreeGridCommand::SetWireSceneMode { .. },
+        ) => Some(UndoPath::Direct),
         _ => None,
     }
 }
@@ -2375,6 +2621,15 @@ fn grid_fits(
         };
         let site = Site::Slot(slot);
         let occupied = current.deployment.layout().instance(site).is_some();
+        // (O) A Free Grid preset places the block on a canvas cell, not in this slot: the
+        // graph edit checks the fit when it deploys, and a refusal shows its message.
+        if current.deployment.graph().is_some() {
+            return if occupied {
+                CellFit::Replace
+            } else {
+                CellFit::Add
+            };
+        }
         let fits = (current.deployment.clone())
             .edit(specs, |layout| {
                 layout.set_instance(site, Some(block.clone()));
@@ -2589,8 +2844,9 @@ fn set_step(state: &State, site: Site, parameter: u16, step: u16) -> Vec<Request
     if let Site::Slot(slot) = site
         && source
     {
-        let layout = current.deployment.layout();
-        scale.set_steps(tetrad_engine::sidechain_steps(layout, slot) as i32);
+        // (O) A Free Grid sink lists the blocks in lower canvas columns.
+        let blocks = super::free_grid::sidechain_sources(&current.deployment, slot).len();
+        scale.set_steps(14 + blocks as i32);
     }
     let choice = matches!(
         scale.kind,

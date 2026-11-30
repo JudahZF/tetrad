@@ -7,15 +7,20 @@ use std::path::PathBuf;
 use tetrad_storage::media::{SETLIST_SLOTS, check_name, read_file};
 use tetrad_storage::stock::{FolderType, NewFolder, ProductType, StockDb, StockFolder};
 
-use super::{DEFAULT_SETLIST, ItemList, PRESET_LISTS, Saved, StockLibrary};
+use super::{
+    DEFAULT_SETLIST, FREE_GRID_SETLIST_FILE, ItemList, PRESET_LISTS, PresetKind, SETLIST_FILE,
+    Saved, SlotFiles, SlotPreset, StockLibrary, sidecar_of,
+};
 use crate::sidecar::Sidecar;
 use crate::{Error, Result};
 
-/// A slot's occupancy comes from `setlist`, never from its display name.
+/// A slot's occupancy comes from its slot file, never from its display name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotSummary {
     pub slot: usize,
     pub path: Option<String>,
+    /// The kind of the preset in the slot; `None` for an empty slot.
+    pub kind: Option<PresetKind>,
     pub name: String,
     pub author: String,
     pub date: String,
@@ -122,19 +127,38 @@ impl SidecarMemo {
 impl StockLibrary {
     /// Sidecars carry the sort roles (`0x7ee62c`, preset case). Missing sidecars
     /// retain the file name and leave unavailable roles empty. `memo` keeps the parsed
-    /// sidecars between calls.
+    /// sidecars between calls. Only stock presets: [`Self::merged_directory_slots`] adds the
+    /// Free Grid presets.
     pub fn directory_slots(
         &self,
         setlist: &str,
         memo: &mut SidecarMemo,
     ) -> Result<Vec<SlotSummary>> {
-        self.slots(setlist)?
-            .into_iter()
+        let slots = self.slots(setlist)?;
+        self.summaries(slots.into_iter().map(|path| path.map(SlotPreset::Stock)), memo)
+    }
+
+    /// [`Self::directory_slots`] over [`Self::merged_slots`] (O): Free Grid presets take
+    /// their roles from their `.tfg.json` sidecar.
+    pub fn merged_directory_slots(
+        &self,
+        setlist: &str,
+        memo: &mut SidecarMemo,
+    ) -> Result<Vec<SlotSummary>> {
+        self.summaries(self.merged_slots(setlist)?.into_iter(), memo)
+    }
+
+    fn summaries(
+        &self,
+        slots: impl Iterator<Item = Option<SlotPreset>>,
+        memo: &mut SidecarMemo,
+    ) -> Result<Vec<SlotSummary>> {
+        slots
             .enumerate()
-            .map(|(slot, path)| {
-                let texts = match &path {
-                    Some(path) => {
-                        let file = self.preset_file_in(path, true)?.with_extension("json");
+            .map(|(slot, preset)| {
+                let texts = match &preset {
+                    Some(preset) => {
+                        let file = sidecar_of(&self.preset_file_in(preset.path(), true)?);
                         match read_file(&file, self.limits.max_file_bytes)? {
                             Some(bytes) => Some(memo.texts(file, bytes)?),
                             None => None,
@@ -146,9 +170,18 @@ impl StockLibrary {
                     .and_then(|texts| texts.name.clone())
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| {
-                        path.as_deref()
-                            .map_or("Unsaved", |p| {
-                                p.rsplit('/').next().unwrap_or(p).trim_end_matches(".pb")
+                        preset
+                            .as_ref()
+                            .map_or("Unsaved", |preset| {
+                                let path = preset.path();
+                                let suffix = match preset.kind() {
+                                    PresetKind::Stock => ".pb",
+                                    PresetKind::FreeGrid => ".tfg",
+                                };
+                                path.rsplit('/')
+                                    .next()
+                                    .unwrap_or(path)
+                                    .trim_end_matches(suffix)
                             })
                             .to_owned()
                     });
@@ -158,7 +191,10 @@ impl StockLibrary {
                     name,
                     author,
                     date,
-                    path,
+                    kind: preset.as_ref().map(SlotPreset::kind),
+                    path: preset.map(|preset| match preset {
+                        SlotPreset::Stock(path) | SlotPreset::FreeGrid(path) => path,
+                    }),
                 })
             })
             .collect()
@@ -215,26 +251,38 @@ impl StockLibrary {
     /// Delete the setlist and its known presets, then remove its directory.
     /// Stock recursively deletes (`0x76c170`). Preflight keeps unrelated files
     /// and files named by another setlist; no unrecognized file is removed.
+    /// The Free Grid presets of `tetrad-setlist` go too (O); an unplaced `.tfg`
+    /// file is unrecognized, so it refuses the delete and is never lost.
     pub fn delete_setlist_with_presets(&mut self, name: &str) -> Result<Saved<()>> {
         if name == DEFAULT_SETLIST {
             return Err(Error::Unsupported("the default setlist cannot be deleted"));
         }
-        let slots = self.slots(name)?;
+        let SlotFiles {
+            stock,
+            grid,
+            grid_invalid,
+        } = self.slot_files(name)?;
+        // (O) A `tetrad-setlist` that does not decode is never deleted.
+        if grid_invalid {
+            return Err(Error::FreeGridSlotsInvalid(name.to_owned()));
+        }
         let path = self.setlist_path(name)?;
         let directory = self.media.resolve(&path)?;
-        let mut known = BTreeSet::from(["setlist".to_owned()]);
-        for file in slots.iter().flatten() {
+        let mut known =
+            BTreeSet::from([SETLIST_FILE.to_owned(), FREE_GRID_SETLIST_FILE.to_owned()]);
+        for file in stock.iter().chain(&grid).flatten() {
             let host = self.preset_file(file)?;
             if host.parent() != Some(directory.as_path()) {
                 return Err(Error::Unsupported("a setlist with foreign preset paths"));
             }
-            let file = host
-                .file_name()
-                .ok_or(Error::Unsupported("preset file name"))?
-                .to_string_lossy()
-                .into_owned();
-            known.insert(file.clone());
-            known.insert(format!("{}.json", file.trim_end_matches(".pb")));
+            for file in [host.clone(), sidecar_of(&host)] {
+                let file = file
+                    .file_name()
+                    .ok_or(Error::Unsupported("preset file name"))?
+                    .to_string_lossy()
+                    .into_owned();
+                known.insert(file);
+            }
         }
         for entry in fs::read_dir(&directory)? {
             let entry = entry?;
@@ -248,20 +296,21 @@ impl StockLibrary {
                 });
             }
         }
+        let ours = |p: &String| stock.iter().chain(&grid).flatten().any(|s| s == p);
         for other in self.setlists()?.iter().filter(|s| s.name != name) {
-            if self
-                .slots(&other.name)?
-                .iter()
-                .flatten()
-                .any(|p| slots.iter().flatten().any(|s| s == p))
-            {
+            let theirs = self.slot_files(&other.name)?;
+            if theirs.stock.iter().chain(&theirs.grid).flatten().any(ours) {
                 return Err(Error::Unsupported("presets shared with another setlist"));
             }
         }
+        // The stock slots go first: a slot that both files name then shows its Free Grid
+        // preset, which the second pass deletes.
         let mut stale = None;
-        for (slot, file) in slots.iter().enumerate() {
-            if file.is_some() {
-                stale = self.delete(name, slot)?.search_index.or(stale);
+        for slots in [&stock, &grid] {
+            for (slot, file) in slots.iter().enumerate() {
+                if file.is_some() {
+                    stale = self.delete(name, slot)?.search_index.or(stale);
+                }
             }
         }
         self.delete_setlist(name)?;
@@ -282,7 +331,7 @@ impl StockLibrary {
     /// Row Move inside one setlist. An empty destination is a plain move
     /// (`0x1e68d0`); an occupied one follows `mode` (`0x1e8290`). Overwrite
     /// deletes the destination preset as [`Self::delete`] does. Files are
-    /// never renamed.
+    /// never renamed. Both preset kinds move ([`Self::merged_slots`], O).
     pub fn move_slot(
         &mut self,
         setlist: &str,
@@ -296,7 +345,7 @@ impl StockLibrary {
         if to >= SETLIST_SLOTS {
             return Err(Error::SlotRange(to));
         }
-        let slots = self.slots(setlist)?;
+        let slots = self.merged_slots(setlist)?;
         if slots[from].is_none() {
             return Err(Error::SlotEmpty(from));
         }

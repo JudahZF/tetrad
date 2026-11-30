@@ -26,9 +26,11 @@ use tetrad_media::factory::{DeviceCipher, FACTORY_IR_DIR};
 use tetrad_media::ir::IrLimits;
 use tetrad_preset::Limits;
 use tetrad_preset::model::Preset;
+use tetrad_storage::media::PresetKind;
 use tetrad_storage::stock::{DownloadKind, FolderType, ProductType, StockDb, StockView};
 
 use super::super::actions::Action;
+use super::super::free_grid::SlotPaths as _;
 use super::super::preset;
 use super::super::{Effect, FACTORY_SETLIST, State, Subsystem};
 use super::{AccountRequest, StateModel, bulk};
@@ -632,7 +634,7 @@ impl<'a> Library<'a> {
                 .collect()
         };
         Ok(match &folder.source {
-            Source::Setlist(name) => slots(self.presets.slots(name).map_err(refused)?, false),
+            Source::Setlist(name) => slots(self.presets.slot_paths(name).map_err(refused)?, false),
             Source::Factory => slots(self.presets.factory_slots().map_err(refused)?, true),
             Source::Plugin(presets) => (presets.iter())
                 .map(|preset| {
@@ -774,7 +776,7 @@ impl<'a> Library<'a> {
     fn stored_items(&self) -> DeviceResult<[usize; 3]> {
         let mut presets = 0;
         for setlist in self.presets.setlists().map_err(refused)? {
-            let slots = self.presets.slots(&setlist.name).map_err(refused)?;
+            let slots = self.presets.slot_paths(&setlist.name).map_err(refused)?;
             presets += slots.iter().flatten().count();
         }
         let products = |kind| match self.database {
@@ -1040,7 +1042,7 @@ fn create_preset(
     };
     let slot = usize::try_from(index).map_err(|_| refused(format!("slot {index}")))?;
     let library = Library::of(model)?;
-    let slots = library.presets.slots(setlist).map_err(refused)?;
+    let slots = library.presets.slot_paths(setlist).map_err(refused)?;
     let held = (slots.get(slot)).ok_or_else(|| refused(format!("slot {index}")))?;
     let name = match (&item.name, held) {
         (Some(name), _) => name.clone(),
@@ -1168,9 +1170,14 @@ fn import_plugin_preset(
     let library = &mut (model.state.library.as_mut())
         .ok_or_else(|| refused("no media library"))?
         .presets;
-    let stored =
-        (library.store_plugin_preset(&target.key, item.key.as_deref(), &document, &sidecar))
-            .map_err(refused)?;
+    let stored = (library.store_plugin_preset(
+        &target.key,
+        item.key.as_deref(),
+        &document,
+        &sidecar,
+        PresetKind::Stock,
+    ))
+    .map_err(refused)?;
     if let Some(error) = &stored.tail_error {
         let detail = format!("{}: the old file was not removed: {error}", stored.path);
         model
@@ -1496,7 +1503,7 @@ pub(super) fn setlist_folder(
     let Source::Setlist(name) = library.find(key)?.source else {
         return Ok(None);
     };
-    let slots = library.presets.slots(&name).map_err(refused)?;
+    let slots = library.presets.slot_paths(&name).map_err(refused)?;
     Ok(Some((name, slots)))
 }
 
@@ -1590,7 +1597,7 @@ fn preset_item_edit(
             continue;
         };
         let library = Library::of(model)?;
-        let slots = library.presets.slots(setlist).map_err(refused)?;
+        let slots = library.presets.slot_paths(setlist).map_err(refused)?;
         let Some(slot) = slots.iter().position(|path| path.as_ref() == Some(key)) else {
             continue;
         };
@@ -1807,7 +1814,7 @@ fn preset_out_of_downloads(
         .download(DownloadKind::Preset, item)
         .map_err(refused)?
         .ok_or_else(|| refused(format!("no Downloads preset {item:?}")))?;
-    let slots = library.presets.slots(setlist).map_err(refused)?;
+    let slots = library.presets.slot_paths(setlist).map_err(refused)?;
     let slot = index
         .or_else(|| slots.iter().position(Option::is_none))
         .ok_or_else(|| refused("a Downloads preset into a full setlist"))?;
@@ -1859,8 +1866,14 @@ fn upload_into_downloads(
     let held = {
         let library = Library::of(model)?;
         match (&source.source, kind) {
+            // (O) A Free Grid preset is never uploaded: another unit would play it as stock.
+            (Source::Setlist(_), DownloadKind::Preset)
+                if PresetKind::of(item) == Some(PresetKind::FreeGrid) =>
+            {
+                return Err(refused(tetrad_library::Error::FreeGridExport));
+            }
             (Source::Setlist(name), DownloadKind::Preset) => {
-                let slots = library.presets.slots(name).map_err(refused)?;
+                let slots = library.presets.slot_paths(name).map_err(refused)?;
                 slots.iter().flatten().any(|path| path == item)
             }
             (Source::Media { .. }, DownloadKind::Capture) if source.file_type == CAPTURES => {
@@ -1970,7 +1983,7 @@ fn preset_move(
     let (from_info, to_info) = (request.folder.as_ref(), request.to_folder.as_ref());
     let (from_slots, to_slots) = {
         let library = Library::of(model)?;
-        let slots = |setlist: &str| library.presets.slots(setlist).map_err(refused);
+        let slots = |setlist: &str| library.presets.slot_paths(setlist).map_err(refused);
         (slots(from)?, slots(to)?)
     };
     let item_key = (from_info.and_then(|f| f.files.first())).and_then(|item| item.key.as_ref());
@@ -2088,6 +2101,12 @@ fn setlist_to_plugin(
     if occupants.iter().any(|preset| preset.path == item) {
         return Ok(());
     }
+    // (O) A Free Grid preset never becomes a stock plugin preset: refused before any write,
+    // so its slot and its file stay.
+    let kind = PresetKind::of(item).unwrap_or(PresetKind::Stock);
+    if kind == PresetKind::FreeGrid {
+        return Err(refused(tetrad_library::Error::FreeGridExport));
+    }
     let loaded = (model.state.current.as_ref()).and_then(|current| current.path.as_deref());
     if moved && loaded == Some(item) {
         return Err(refused("a MOVE of the loaded preset"));
@@ -2096,12 +2115,12 @@ fn setlist_to_plugin(
     let library = &mut (model.state.library.as_mut())
         .ok_or_else(|| refused("no media library"))?
         .presets;
-    let slot = (library.slots(setlist).map_err(refused)?.iter())
+    let slot = (library.slot_paths(setlist).map_err(refused)?.iter())
         .position(|path| path.as_deref() == Some(item))
         .ok_or_else(|| refused(format!("no item {item:?} in folder {:?}", source.key)))?;
     let preset = library.load(item).map_err(refused)?;
     let sidecar = preset.sidecar.unwrap_or_default();
-    let stored = (library.store_plugin_preset(&target.key, None, &preset.document, &sidecar))
+    let stored = (library.store_plugin_preset(&target.key, None, &preset.document, &sidecar, kind))
         .map_err(refused)?;
     if let Some(error) = stored.tail_error {
         let detail = format!("{}: a later step failed: {error}", stored.path);
@@ -2180,7 +2199,7 @@ fn plugin_move(
                 Some([one]) => one.index.and_then(|index| usize::try_from(index).ok()),
                 _ => None,
             };
-            let held = slot.and_then(|slot| library.slots(setlist).ok()?.get(slot)?.clone());
+            let held = slot.and_then(|slot| library.slot_paths(setlist).ok()?.get(slot)?.clone());
             if held.is_some() && held == loaded {
                 return Err(refused("a copy onto the loaded preset's slot"));
             }
@@ -2214,9 +2233,14 @@ fn plugin_move(
             if let Some(account) = &account {
                 stamp_account(&mut preset.document, &mut sidecar, account)?;
             }
-            let stored =
-                (library.store_plugin_preset(&target.key, None, &preset.document, &sidecar))
-                    .map_err(refused)?;
+            let stored = (library.store_plugin_preset(
+                &target.key,
+                None,
+                &preset.document,
+                &sidecar,
+                PresetKind::Stock,
+            ))
+            .map_err(refused)?;
             if let Some(error) = stored.tail_error {
                 let detail = format!("{}: the old file was not removed: {error}", stored.path);
                 model
@@ -2497,7 +2521,7 @@ impl Library<'_> {
         let Source::Setlist(name) = &folder.source else {
             return Ok(None);
         };
-        let slots = self.presets.slots(name).map_err(refused)?;
+        let slots = self.presets.slot_paths(name).map_err(refused)?;
         let Some(path) = slots.into_iter().nth(index).flatten() else {
             return Ok(None);
         };

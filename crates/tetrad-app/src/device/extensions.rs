@@ -2924,7 +2924,15 @@ sd_heap='0' dma='0' dm='10' pm='0' sw='100' nw='0' Latency='16'>\
                 .insert_block(Slot { row: 0, column }, block, &catalog)
                 .unwrap();
         }
-        let prepared = prepare(preset, &specs, false, None, Default::default()).unwrap();
+        let prepared = prepare(
+            preset,
+            tetrad_storage::media::PresetKind::Stock,
+            &specs,
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
         let (settings, _) = DeviceSettings::load(&NoFiles, Hardware::QuadCortex).unwrap();
         let mut state = State::new(Product::QuadCortex, Platform::QcOriginal, settings);
         state.specs = Some(specs);

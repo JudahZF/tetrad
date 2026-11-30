@@ -650,7 +650,7 @@ impl Input {
         match button {
             Some(GigButton::LoadPreset(index)) => vec![Effect::Action(Action::LoadPreset {
                 target: PresetRef {
-                    setlist: state.settings.settings().last_preset.setlist.clone(),
+                    setlist: state.selected_slot().setlist,
                     index,
                 },
                 reload: false,
@@ -995,7 +995,7 @@ fn hold_timing(state: &State) -> Duration {
 fn load(state: &State, index: u32) -> Action {
     Action::LoadPreset {
         target: PresetRef {
-            setlist: state.settings.settings().last_preset.setlist.clone(),
+            setlist: state.selected_slot().setlist,
             index,
         },
         reload: true,

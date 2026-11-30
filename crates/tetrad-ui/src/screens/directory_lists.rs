@@ -700,6 +700,13 @@ pub(super) fn preset_list(ui: &UiState, l: &mut Layout) {
                         checked: checked(ui, preset.id),
                     },
                 );
+                // (O) A Free Grid preset: the mark after its slot label.
+                if ui.snapshot.directory.free_grid_slots.contains(&preset.id) {
+                    let x = list.x + 16 + CAPTION.width(&slot_label(preset.id, size)).ceil() as i32;
+                    let (width, height) = crate::widgets::FREE_GRID_MARK;
+                    let at = Rect::new(x + 8, y + 31, width, height);
+                    crate::widgets::free_grid_mark(l, at);
+                }
             }
         },
     );

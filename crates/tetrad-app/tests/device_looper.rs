@@ -112,7 +112,15 @@ fn state() -> State {
             &catalog,
         )
         .unwrap();
-    let prepared = prepare(preset, &specs, false, None, Default::default()).unwrap();
+    let prepared = prepare(
+        preset,
+        tetrad_storage::media::PresetKind::Stock,
+        &specs,
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
     let (mut settings, _) = DeviceSettings::load(&NoFiles, Hardware::QuadCortex).unwrap();
     settings.update(|settings| {
         settings.tempo.params.insert(1, 1.0);

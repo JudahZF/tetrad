@@ -11,8 +11,8 @@ use tetrad_preset::PresetDocument;
 use tetrad_storage::media::{SETLIST_SLOTS, Staged};
 
 use super::{
-    Committed, ItemRef, PLUGIN_DEPTH, PRESET_LISTS, StockLibrary, hashed, remove_preset_files,
-    stored_name,
+    Committed, ItemRef, PLUGIN_DEPTH, PRESET_LISTS, PresetKind, StockLibrary, hashed,
+    remove_preset_files, stored_name,
 };
 use crate::sidecar::Sidecar;
 use crate::{Error, Result};
@@ -211,13 +211,21 @@ impl StockLibrary {
     /// of `0x21abb8` is not traced), then removes the old one. Stock removes the old files
     /// first and writes `<name>.pb` over any file of that name; Tetrad writes first and takes a
     /// free name, so no other preset is overwritten (O).
+    ///
+    /// `source` is the kind of the file the document comes from (a Cortex Control payload is
+    /// stock). (O) A Free Grid source is refused before any write: a plugin preset is a stock
+    /// `.pb` file, and a Free Grid preset never leaves its `.tfg` form.
     pub fn store_plugin_preset(
         &mut self,
         folder: &str,
         key: Option<&str>,
         document: &PresetDocument,
         sidecar: &Sidecar,
+        source: PresetKind,
     ) -> Result<StoredPluginPreset> {
+        if source == PresetKind::FreeGrid {
+            return Err(Error::FreeGridExport);
+        }
         let directory = self.plugin_directory(folder)?;
         let name = stored_name(document, Some(sidecar))
             .ok_or(Error::Unsupported("a plugin preset without a name"))?;
@@ -238,7 +246,7 @@ impl StockLibrary {
             });
         }
         let (path, _) = self
-            .stage_named(&directory, &name, document, sidecar)?
+            .stage_named(&directory, &name, document, sidecar, PresetKind::Stock)?
             .commit()?;
         let tail_error = old.and_then(|old| {
             let tail = self.follow_items(&[(old, &path, None)]);
@@ -270,19 +278,24 @@ impl StockLibrary {
         if !self.plugin_preset(source) {
             return Err(tetrad_storage::Error::DevicePath(source.to_owned()).into());
         }
-        let mut slots = self.slots(setlist)?;
+        let files = self.slot_files(setlist)?;
         let slot = match slot {
             Some(slot) if slot >= SETLIST_SLOTS => return Err(Error::SlotRange(slot)),
+            // (O) The copy never takes the slot of a Free Grid preset.
+            Some(slot) if files.grid[slot].is_some() && files.stock[slot].is_none() => {
+                return Err(Error::SlotOccupied(slot));
+            }
             Some(slot) => slot,
-            None => (slots.iter().position(Option::is_none))
+            None => ((0..SETLIST_SLOTS).find(|&slot| files.is_free(slot)))
                 .ok_or(Error::Unsupported("a setlist without an empty slot"))?,
         };
+        let mut slots = files.stock;
         let preset = self.load(source)?;
         let (path, _) = self
             .stage_new(&self.setlist_path(setlist)?, &preset)?
             .commit()?;
         let old = slots[slot].replace(path.clone());
-        self.write_slots(setlist, &slots)?;
+        self.write_slot_file(setlist, PresetKind::Stock, &slots)?;
         let gone = old.filter(|old| !self.referenced(old));
         let tail_error = (gone.as_deref())
             .map(|old| {

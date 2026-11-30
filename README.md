@@ -74,6 +74,7 @@ Your presets sound the same. At every boot you choose Tetrad or stock CorOS.
   size) and Neural Amp Modeler A2 for NAM A2 models (A2-Lite). Presets keep a stock block in
   their slot,
   so stock CorOS still loads them. See [DSP blocks](docs/extensions.md#dsp-blocks).
+- **Free Grid (dev builds only, not tested on a unit).** Blocks anywhere on a 12 × 6 canvas, with connections from any block to any block to its right. See [docs/free-grid.md](docs/free-grid.md).
 - **Cortex Control.** Connect the desktop app over USB to change settings and the Global EQ,
   browse files, make backups and update CorOS.
 - **Wi-Fi and cloud.** Sign in, download and upload presets, and back up to the cloud or to the

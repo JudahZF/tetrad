@@ -36,11 +36,12 @@ use tetrad_preset::{
 };
 use tetrad_services::cloud::session::Claims;
 use tetrad_settings::tuner::TempoDefaults;
-use tetrad_storage::media::Collection;
+use tetrad_storage::media::{Collection, PresetKind};
 use tetrad_storage::stock::{ExpSwitch, ParamEntry, StockDb};
 use tetrad_ui::PreferredInstrument;
 
 use super::actions::LayoutEdit;
+use super::free_grid::SlotPaths as _;
 use super::services::{Licences, PluginStatus, PresetFile};
 use super::{Current, PresetRef};
 
@@ -69,8 +70,17 @@ pub enum PresetError {
     Library(#[from] tetrad_library::Error),
     #[error(transparent)]
     Import(#[from] tetrad_engine::ImportError),
-    #[error(transparent)]
+    /// A deploy that a rule or a DSP limit refuses shows the user text of
+    /// [`super::free_grid::deploy_message`].
+    #[error("{}", super::free_grid::deploy_message(.0))]
     Deploy(#[from] tetrad_engine::DeployError),
+    /// (O) Field 7004 of a Free Grid preset fails its check: the preset is not loaded or
+    /// changed.
+    #[error("The Free Grid data of this preset is not valid. Tetrad did not load or change it.")]
+    FreeGrid(#[from] tetrad_engine::graph::GraphError),
+    /// (O) A Free Grid edit, copy or conversion that the rules refuse.
+    #[error(transparent)]
+    FreeGridEdit(#[from] super::free_grid::FreeGridError),
     #[error("setlist {0:?} is not in the library")]
     Setlist(String),
     /// Stock "%1 is full" (`0xa17508`).
@@ -204,15 +214,16 @@ pub(super) fn setlist(library: &StockLibrary, key: Option<&str>) -> Result<Setli
     }
 }
 
-/// The `.pb` device path of one setlist slot (`LastPreset` at boot). `None` is an empty slot.
-/// `StockLibrary::slots` applies the safe part of the stock setlist repair (`0x70dbc0`).
+/// The preset path of one setlist slot (`LastPreset` at boot): a `.pb` path, or (O) a `.tfg`
+/// path from `tetrad-setlist`. `None` is an empty slot. The library applies the safe part of
+/// the stock setlist repair (`0x70dbc0`).
 pub fn last_preset_path(
     library: &StockLibrary,
     setlist_key: Option<&str>,
     index: usize,
 ) -> Result<Option<String>, PresetError> {
     let setlist = setlist(library, setlist_key)?;
-    let slots = library.slots(&setlist.name)?;
+    let slots = library.slot_paths(&setlist.name)?;
     Ok(slots.get(index).cloned().flatten())
 }
 
@@ -223,7 +234,7 @@ pub fn slot_of(
     path: &str,
 ) -> Result<Option<usize>, PresetError> {
     let setlist = setlist(library, setlist_key)?;
-    let slots = library.slots(&setlist.name)?;
+    let slots = library.slot_paths(&setlist.name)?;
     Ok(slots.iter().position(|slot| slot.as_deref() == Some(path)))
 }
 
@@ -258,8 +269,14 @@ pub fn dormant_models(specs: &Specs, licences: &Licences) -> BTreeSet<ModelId> {
 /// masks first) and compile against the `previous` deployment, in the preset's default
 /// scene. Inferred: both global features (input gate, Global EQ) are requested; the fit may
 /// inhibit them. The blocks of `dormant` models load no DSP code ([`dormant_models`]).
+///
+/// (O) `kind` is the kind of the file the preset comes from, and it alone decides the
+/// compiler: a [`PresetKind::FreeGrid`] preset must hold a valid field 7004 and takes the owned
+/// compiler; a [`PresetKind::Stock`] preset takes the stock compiler and keeps a field 7004 it
+/// may hold as unknown bytes, never read. So a `.pb` file never plays as a Free Grid.
 pub fn prepare(
     preset: Preset,
+    kind: PresetKind,
     specs: &Specs,
     dynamic_delay_compensation: bool,
     previous: Option<&Deployment>,
@@ -267,6 +284,7 @@ pub fn prepare(
 ) -> Result<Prepared, PresetError> {
     prepare_stored(
         preset,
+        kind,
         None,
         specs,
         dynamic_delay_compensation,
@@ -280,6 +298,7 @@ pub fn prepare(
 /// migration or name change), the file's document is that document, so it is not parsed again.
 pub fn prepare_stored(
     mut preset: Preset,
+    kind: PresetKind,
     stored: Option<&StockPreset>,
     specs: &Specs,
     dynamic_delay_compensation: bool,
@@ -319,6 +338,31 @@ pub fn prepare_stored(
         ddc: dynamic_delay_compensation,
     };
     let layout = imported.layout.clone();
+    // (O) A Free Grid preset takes the owned compiler with its stored cores.
+    if kind == PresetKind::FreeGrid {
+        let graph = tetrad_engine::import_graph(&preset, &layout)?.ok_or(
+            PresetError::Unsupported("a Free Grid preset without its Free Grid field"),
+        )?;
+        let load_error = super::free_grid::load_error;
+        let (deployment, update) = match previous {
+            None => Deployment::new_free(layout, graph, specs, options, scene, dormant)
+                .map_err(load_error)?,
+            Some(previous) => {
+                let mut deployment = previous.clone();
+                let _ = deployment.select_scene(scene);
+                let update =
+                    (deployment.load_free(specs, layout, graph, dormant)).map_err(load_error)?;
+                (deployment, update)
+            }
+        };
+        return Ok(Prepared {
+            preset,
+            migration,
+            imported,
+            deployment,
+            update,
+        });
+    }
     let stored = StoredMasks::from_preset(&preset);
     let (deployment, update) = match previous {
         None => Deployment::new_stored(layout, specs, options, scene, stored, dormant)?,
@@ -615,6 +659,16 @@ pub struct LayoutChange {
 }
 
 impl LayoutChange {
+    /// A change of `preset` and its `deployment`, not committed yet (`free_grid::prepare`).
+    pub(super) fn new(update: Update, preset: Preset, deployment: Deployment) -> Self {
+        Self {
+            update,
+            preset: Box::new(preset),
+            deployment: Box::new(deployment),
+            undo: None,
+        }
+    }
+
     pub fn preset(&self) -> &Preset {
         &self.preset
     }
@@ -851,7 +905,7 @@ pub fn drop_edits(
 
 /// Stores an added, replaced or pasted instance: a fresh stored model of its values at
 /// `scene` (an existing slot keeps its bypass record) and its bypass at `scene`.
-fn store_instance(
+pub(super) fn store_instance(
     preset: &mut Preset,
     catalog: &DeviceCatalog<'_>,
     slot: Slot,
@@ -2099,7 +2153,7 @@ pub fn imported_block(
         .ok_or(PresetError::Unsupported("a block the import leaves out"))
 }
 
-fn stored_slot(slot: Slot) -> tetrad_preset::Slot {
+pub(super) fn stored_slot(slot: Slot) -> tetrad_preset::Slot {
     tetrad_preset::Slot {
         row: slot.row.index(),
         column: slot.column.index(),
@@ -2243,7 +2297,12 @@ pub fn save_as_with(
     let setlist = setlist(library, setlist_key)?;
     if let Some(index) = slot
         && current.path.is_some()
-        && library.slots(&setlist.name)?.get(index).cloned().flatten() == current.path
+        && library
+            .slot_paths(&setlist.name)?
+            .get(index)
+            .cloned()
+            .flatten()
+            == current.path
     {
         return Err(PresetError::Unsupported(
             "a Save As over the loaded preset's own slot",
@@ -2278,7 +2337,7 @@ fn target_slot(
             .ok_or_else(|| PresetError::SetlistFull(setlist.to_owned()));
     };
     library
-        .slots(setlist)?
+        .slot_paths(setlist)?
         .get(index)
         .ok_or(tetrad_library::Error::SlotRange(index))?;
     Ok(index)
@@ -2297,11 +2356,20 @@ pub fn follow_name(
         return Ok(None);
     };
     let setlist = setlist(library, slot.setlist.as_deref())?;
-    if path == format!("{}/{name}.pb", setlist.path) {
+    let extension = PresetKind::of(&path)
+        .unwrap_or(PresetKind::Stock)
+        .extension();
+    if path == format!("{}/{name}.{extension}", setlist.path) {
         return Ok(None);
     }
     let index = slot.index as usize;
-    if library.slots(&setlist.name)?.get(index).cloned().flatten() != Some(path) {
+    if library
+        .slot_paths(&setlist.name)?
+        .get(index)
+        .cloned()
+        .flatten()
+        != Some(path)
+    {
         return Err(PresetError::Unsupported(
             "a rename of a preset outside its slot",
         ));
@@ -2353,10 +2421,29 @@ pub(crate) fn copy_source_into(
         sidecar,
         mut preset,
         name,
+        kind,
     } = source;
     let target = target_slot(library, to, to_slot)?;
     let document = PresetDocument::parse(&preset.to_bytes(), tetrad_preset::Limits::default())?;
-    let stored = library.replace(to, target, &name, &document, &sidecar)?;
+    let stored = match kind {
+        PresetKind::Stock => library.replace(to, target, &name, &document, &sidecar)?,
+        // (O) A Free Grid preset stays a `.tfg` in the owned slot file, so no stock file names
+        // it; an occupied target is refused before any write.
+        PresetKind::FreeGrid => {
+            if library
+                .slot_paths(to)?
+                .get(target)
+                .is_some_and(Option::is_some)
+            {
+                return Err(super::free_grid::FreeGridError::CopyTarget.into());
+            }
+            let path = library.store_free_grid(to, target, &name, &document, &sidecar)?;
+            tetrad_library::stock::Saved {
+                value: path,
+                search_index: None,
+            }
+        }
+    };
     // The target is gone after `replace`: a failed hash rewrite is reported with the copy,
     // not as an error (review r21 H6).
     preset.hash = Some(tetrad_core::PresetId::from_identifier(&stored.value).0);
@@ -2376,6 +2463,8 @@ pub(crate) struct CopySource {
     sidecar: Sidecar,
     preset: Preset,
     name: String,
+    /// (O) The kind of the source file: a copy keeps it.
+    kind: PresetKind,
 }
 
 /// Reads the [`CopySource`] of `slot`. Refused: an empty slot, an unreadable file, a preset
@@ -2386,7 +2475,7 @@ pub(crate) fn copy_source(
     slot: usize,
 ) -> Result<CopySource, PresetError> {
     let source = library
-        .slots(from)?
+        .slot_paths(from)?
         .get(slot)
         .cloned()
         .flatten()
@@ -2404,6 +2493,7 @@ pub(crate) fn copy_source(
         sidecar,
         preset,
         name,
+        kind: PresetKind::of(&source).unwrap_or(PresetKind::Stock),
     })
 }
 
@@ -2420,7 +2510,7 @@ pub struct Copied {
 /// The first setlist slot that names `path` (stock "Jump to file", library action 11).
 pub fn locate(library: &StockLibrary, path: &str) -> Result<Option<PresetRef>, PresetError> {
     for setlist in library.setlists()? {
-        let slots = library.slots(&setlist.name)?;
+        let slots = library.slot_paths(&setlist.name)?;
         if let Some(index) = slots.iter().position(|slot| slot.as_deref() == Some(path)) {
             return Ok(Some(PresetRef {
                 setlist: Some(setlist.path),
@@ -2451,6 +2541,13 @@ fn write(
             "kept unknown blocks with a stored modified version below 3.0.0",
         ));
     }
+    // (O) A Free Grid preset saves its graph in field 7004 with the cores it runs on; an
+    // unchanged graph keeps its bytes.
+    super::free_grid::sync_record(&mut current.preset, &current.deployment)?;
+    let kind = match current.deployment.graph() {
+        Some(_) => PresetKind::FreeGrid,
+        None => PresetKind::Stock,
+    };
     // The sidecar writer formats the stock UTC date (`yyyy-MM-ddThh:mm:ssZ`, the same text
     // as the converter's `%FT%TZ`, `0x006695c4`).
     let date = utc_date(request.now);
@@ -2522,7 +2619,7 @@ fn write(
             (path, written, None)
         }
         (Some((setlist, slot)), _) => {
-            let expected = format!("{}/{}.pb", setlist.path, request.name);
+            let expected = format!("{}/{}.{}", setlist.path, request.name, kind.extension());
             stamp(&expected, &mut preset)?;
             let sidecar = saved_sidecar(
                 &preset,
@@ -2533,9 +2630,31 @@ fn write(
                 &exported(&preset, specs)?.to_bytes(),
                 tetrad_preset::Limits::default(),
             )?;
-            let stored = match overwrite {
-                true => library.replace(&setlist.name, slot, request.name, &document, &sidecar)?,
-                false => library.store(&setlist.name, slot, request.name, &document, &sidecar)?,
+            let stored = match (kind, overwrite) {
+                (PresetKind::Stock, true) => {
+                    library.replace(&setlist.name, slot, request.name, &document, &sidecar)?
+                }
+                (PresetKind::Stock, false) => {
+                    library.store(&setlist.name, slot, request.name, &document, &sidecar)?
+                }
+                // (O) The owned slot file only: favorites, recents and search do not list it.
+                // An occupied slot is refused, not replaced.
+                (PresetKind::FreeGrid, _) => tetrad_library::stock::Saved {
+                    value: (library.store_free_grid(
+                        &setlist.name,
+                        slot,
+                        request.name,
+                        &document,
+                        &sidecar,
+                    ))
+                    .map_err(|error| match error {
+                        tetrad_library::Error::SlotOccupied(_) => {
+                            PresetError::from(super::free_grid::FreeGridError::CopyTarget)
+                        }
+                        error => error.into(),
+                    })?,
+                    search_index: None,
+                },
             };
             // A taken file name gets a `_<n>` suffix; the hash follows the real path.
             if stored.value != expected {
@@ -2794,7 +2913,7 @@ impl SlotState {
         loaded: LoadedFile<'_>,
     ) -> Result<Self, PresetError> {
         let path = library
-            .slots(setlist)?
+            .slot_paths(setlist)?
             .get(slot)
             .ok_or(tetrad_library::Error::SlotRange(slot))?
             .clone();
@@ -3231,6 +3350,24 @@ impl Restore {
     /// value-only replace, so any layout difference is one recompile with core reuse.
     pub fn prepare(current: &Current, specs: &Specs, frame: Snapshot) -> Result<Self, PresetError> {
         let Snapshot { preset, layout } = frame;
+        // (O) A Free Grid frame restores its graph from field 7004 of the frame's preset.
+        if let Some(running) = current.deployment.graph() {
+            let mut graph = tetrad_engine::import_graph(&preset, &layout)?.ok_or(
+                PresetError::Unsupported("a stock preset frame on a Free Grid preset"),
+            )?;
+            // The stored cores are save data: they do not make two graphs differ here.
+            graph.store_cores(&running.stored_cores());
+            if layout == *current.deployment.layout() && graph == *running {
+                return Ok(Self::Preset(Box::new(preset)));
+            }
+            let mut deployment = current.deployment.clone();
+            let update = deployment.edit_graph(specs, |live, live_graph| {
+                *live = layout;
+                *live_graph = graph;
+                Ok(())
+            })?;
+            return Ok(Self::Layout(LayoutChange::new(update, preset, deployment)));
+        }
         if layout == *current.deployment.layout() {
             return Ok(Self::Preset(Box::new(preset)));
         }
@@ -3269,6 +3406,14 @@ pub fn copy_scene(
         preset.copy_scene(a, b)?;
     }
     let mut layout = current.deployment.layout().clone();
+    // (O) A Free Grid preset copies its wire levels with the scene: the frame's field 7004
+    // carries them to `Restore::prepare`.
+    if let Some(mut graph) = current.deployment.graph_to_save() {
+        for wire in &mut graph.wires {
+            scene_values(&mut wire.level, a, b, swap);
+        }
+        tetrad_preset::graph::write(&mut preset, &graph.to_record())?;
+    }
     let sites: Vec<Site> = layout.sites().map(|(site, _)| site).collect();
     for site in sites {
         let Some(instance) = layout.instance_mut(site) else {
@@ -3307,7 +3452,10 @@ pub fn first_free_slot(
     library: &StockLibrary,
     setlist: &str,
 ) -> Result<Option<usize>, PresetError> {
-    Ok(library.slots(setlist)?.iter().position(Option::is_none))
+    Ok(library
+        .slot_paths(setlist)?
+        .iter()
+        .position(Option::is_none))
 }
 
 /// `0x007c3fd0` (Create New): the first empty slot of the first user setlist that has

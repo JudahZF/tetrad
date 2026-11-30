@@ -1764,9 +1764,8 @@ impl<P: Platform> Device<P> {
                 let position = tetrad_ui::GridPosition::new(CAB_SITE.0, CAB_SITE.1).ok();
                 position.map_or_else(Vec::new, |position| {
                     super::ui::project::parameters(
-                        running.layout(),
+                        running,
                         position,
-                        running.scene(),
                         specs,
                         self.bridges.ui.media(),
                     )

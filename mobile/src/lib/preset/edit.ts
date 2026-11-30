@@ -12,6 +12,7 @@ import {
   blockAt,
   clamp,
 } from "./model";
+import { STRUCTURAL_EDITS, STRUCTURAL_REFUSAL } from "./free-grid";
 
 /** A block the unit can add: its parameters with their defaults. */
 export interface BlockModel {
@@ -75,6 +76,8 @@ export function newBlock(model: BlockModel): Block {
 }
 
 export function applyEdit(preset: Preset, edit: Edit, catalog: readonly BlockModel[]): Preset {
+  // A Free Grid block keeps its slot as its address, so value and bypass edits stay valid (O).
+  if (preset.freeGrid != null && STRUCTURAL_EDITS.has(edit.kind)) throw new EditError(STRUCTURAL_REFUSAL);
   switch (edit.kind) {
     case "move": {
       // A drop on another block swaps the two, so nothing is lost.

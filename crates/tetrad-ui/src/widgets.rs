@@ -167,6 +167,25 @@ pub(crate) fn list_row(
     }
 }
 
+/// (O) The size of the Free Grid mark of a preset list row ([`free_grid_mark`]).
+pub(crate) const FREE_GRID_MARK: (u32, u32) = (88, 22);
+
+/// (O) The mark of a Free Grid preset in a preset list, in `at`: a pill in the accent colours,
+/// the style of the "Running" badge of an extension.
+pub(crate) fn free_grid_mark(l: &mut Layout, at: Rect) {
+    let p = l.palette;
+    l.panel(at, p.accent_fill, at.height as f32 / 2.0, None);
+    l.text(at, "FREE GRID", SMALL_BOLD, p.accent, Align::Center);
+}
+
+/// (O) [`free_grid_mark`] at the right end of a list row, left of its ⋮ button when it has one.
+pub(crate) fn row_free_grid_mark(l: &mut Layout, row: Rect, menu: bool) {
+    let (width, height) = FREE_GRID_MARK;
+    let right = row.right() - if menu { MENU_BUTTON as i32 } else { 0 } - 8;
+    let y = row.y + (row.height as i32 - height as i32) / 2;
+    free_grid_mark(l, Rect::new(right - width as i32, y, width, height));
+}
+
 /// Stock dropdown list opened in place: a black panel under its field (above
 /// it when there is more room there), `CHOICE_ROW` rows, the current value in
 /// green. It scrolls when the options do not fit.
