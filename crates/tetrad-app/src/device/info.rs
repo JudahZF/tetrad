@@ -73,8 +73,12 @@ impl DeviceInfo {
                 .find(|line| line.starts_with(b"U-Boot "))
                 .map(|line| String::from_utf8_lossy(line).trim().to_owned())
         });
-        let wireless = (files.read(Path::new(WIRELESS_FIRMWARE_PATH)).ok().flatten())
-            .map(|image| format!("{:x}", Md5::digest(&image)));
+        let wireless =
+            (files.read(Path::new(WIRELESS_FIRMWARE_PATH)).ok().flatten()).map(|image| {
+                (Md5::digest(&image).iter())
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect()
+            });
         Self {
             serial,
             mac,
@@ -256,6 +260,17 @@ mod tests {
         assert_eq!(
             uboot(b"\0\0U-Boot 2015.01 (QC)\n", b"").as_deref(),
             Some("U-Boot 2015.01 (QC)")
+        );
+    }
+
+    /// Zenwireless shows the text of stock `md5sum`: 32 lowercase hex digits.
+    #[test]
+    fn wireless_row_is_md5sum_text() {
+        let mut files = MemFiles::default();
+        files.put(WIRELESS_FIRMWARE_PATH, b"abc".to_vec());
+        assert_eq!(
+            DeviceInfo::read(&mut files, None).wireless.as_deref(),
+            Some("900150983cd24fb0d6963f7d28e17f72")
         );
     }
 }

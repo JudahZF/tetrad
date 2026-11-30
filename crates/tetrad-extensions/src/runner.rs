@@ -531,17 +531,20 @@ impl<'w, W: Write> Runner<'w, W> {
     /// Runs queued promise jobs under one slice deadline.
     fn pump(&mut self) -> Result<(), RunnerError> {
         self.deadline.arm(self.slice());
-        let result = loop {
-            match self.runtime.execute_pending_job() {
-                Ok(false) => break Ok(()),
-                Ok(true) => {}
-                Err(_) if self.deadline.was_hit() => {
-                    break Err(RunnerError::Fault("execution slice exceeded".into()));
+        // `drain_jobs` stops at the first job that throws; the next call goes on with the rest.
+        let deadline = &self.deadline;
+        let result = self.context.with(|ctx| {
+            loop {
+                match ctx.drain_jobs() {
+                    Ok(()) => break Ok(()),
+                    Err(_) if deadline.was_hit() => {
+                        break Err(RunnerError::Fault("execution slice exceeded".into()));
+                    }
+                    // A job that throws rejects its own promise; the handler reports it.
+                    Err(_) => {}
                 }
-                // A job that throws rejects its own promise; the handler reports it.
-                Err(_) => {}
             }
-        };
+        });
         self.deadline.disarm();
         result
     }
