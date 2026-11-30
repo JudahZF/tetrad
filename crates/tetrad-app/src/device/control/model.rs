@@ -349,10 +349,17 @@ impl DeviceModel for StateModel<'_> {
         let (Some(specs), Some(current)) = (&state.specs, &*state.current) else {
             return Err(refused("no preset is loaded".into()));
         };
+        // (O) A recall replaces the whole working preset with a stock preset: on a Free Grid
+        // preset it is a structural edit, which Cortex Control may not make.
+        if current.deployment.graph().is_some() {
+            return Err(refused("a preset recall over a Free Grid preset".into()));
+        }
         let ddc = state.settings.settings().general.dynamic_delay_compensation;
         let dormant = preset::dormant_models(specs, &state.licences);
-        let prepared = preset::prepare(preset, specs, ddc, Some(&current.deployment), dormant)
-            .map_err(|error| refused(error.to_string()))?;
+        let kind = tetrad_storage::media::PresetKind::Stock;
+        let prepared =
+            preset::prepare(preset, kind, specs, ddc, Some(&current.deployment), dormant)
+                .map_err(|error| refused(error.to_string()))?;
         let undo = state.history.begin(current, state.now, UndoPath::Direct);
         self.effects.push(Effect::ControlRecall {
             prepared: Box::new(prepared),

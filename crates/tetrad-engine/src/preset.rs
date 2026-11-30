@@ -41,6 +41,20 @@ pub struct ImportedLayout {
     pub migrated: Vec<Pair>,
 }
 
+/// (O) The Free Grid of a preset (field 7004), checked against the preset's imported layout;
+/// `None` for a stock preset. A field that fails its read or its check is an error: Tetrad
+/// does not load or change such a preset.
+pub fn import_graph(
+    preset: &tetrad_preset::Preset,
+    layout: &Layout,
+) -> Result<Option<crate::graph::Graph>, crate::graph::GraphError> {
+    match tetrad_preset::graph::read(preset) {
+        Ok(None) => Ok(None),
+        Ok(Some(record)) => crate::graph::Graph::from_record(&record, layout).map(Some),
+        Err(error) => Err(crate::graph::GraphError::Record(error.to_string())),
+    }
+}
+
 /// Builds a deployable layout. Every model must exist in `specs` with a role
 /// that fits its site; unknown models are refused, never skipped.
 pub fn import_layout(

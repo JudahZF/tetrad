@@ -620,7 +620,12 @@ sd_heap='0' dma='0' dm='10' pm='0' sw='100' nw='0' Latency='0'>\
         let specs = Specs::resolve(&Catalog::parse(models, report).unwrap()).unwrap();
         let mut preset = Preset::new_default("4.1.0", &SpecsCatalog(&specs)).unwrap();
         edit(&mut preset, &SpecsCatalog(&specs));
-        let prepared = prepare(preset, &specs, false, None, Default::default()).unwrap();
+        // A session preset with field 7004 stands for a `.tfg` file.
+        let kind = match tetrad_preset::graph::is_free_grid(&preset) {
+            true => tetrad_storage::media::PresetKind::FreeGrid,
+            false => tetrad_storage::media::PresetKind::Stock,
+        };
+        let prepared = prepare(preset, kind, &specs, false, None, Default::default()).unwrap();
         let (settings, _) = DeviceSettings::load(&NoFiles, Hardware::QuadCortex).unwrap();
         let mut state = State::new(Product::QuadCortex, Platform::QcOriginal, settings);
         state.specs = Some(specs);
@@ -1641,6 +1646,111 @@ mod grid {
     pub fn has(effects: &[Effect], kind: fn(&Effect) -> bool) -> bool {
         effects.iter().any(kind)
     }
+}
+
+/// (O) Free Grid spec section 06: Cortex Control shows a Free Grid preset's blocks in their
+/// stock slots without the wires, so its structural edits (a block added, a GridMove, a
+/// DELETE, the ports) are refused and change nothing; a value edit works.
+#[test]
+fn a_free_grid_preset_refuses_structural_grid_edits_from_control() {
+    use tetrad_control::codecs::MessageAction::{Delete, Update};
+    use tetrad_preset::graph::{BlockRecord, EndRecord, GridRecord, IoRecord, WireRecord};
+    use tetrad_preset::{Chain, Model, ParamValue};
+    let (mut state, mut control) = loaded::session_with_preset("", "", |preset, catalog| {
+        let block = Model::block(1, [ParamValue::Float(0.5), ParamValue::Float(0.0)]);
+        let slot = tetrad_preset::Slot { row: 0, column: 0 };
+        preset.insert_block(slot, block, catalog).unwrap();
+        let at = EndRecord::Block { row: 0, column: 0 };
+        let wire = |from, to| WireRecord {
+            from,
+            to,
+            level: vec![tetrad_engine::graph::WIRE_UNITY],
+            scene_mode: false,
+        };
+        let record = GridRecord {
+            blocks: vec![BlockRecord {
+                row: 0,
+                column: 0,
+                cell: [1, 0],
+                core: None,
+            }],
+            inputs: vec![IoRecord {
+                lane: 0,
+                cell: [0, 0],
+            }],
+            outputs: vec![IoRecord {
+                lane: 0,
+                cell: [11, 0],
+            }],
+            wires: vec![
+                wire(EndRecord::Input { input: 0 }, at),
+                wire(at, EndRecord::Output { output: 0 }),
+            ],
+        };
+        tetrad_preset::graph::write(preset, &record).unwrap();
+    });
+    let preset = || state.current.as_ref().unwrap().preset.clone();
+    let before = preset();
+    let add = grid::block(
+        1,
+        Model {
+            hash: Some(1),
+            column: Some(2),
+            ..Default::default()
+        },
+    );
+    let remove = grid::block(
+        0,
+        Model {
+            column: Some(0),
+            ..Default::default()
+        },
+    );
+    let ports = grid::chain(
+        0,
+        Chain {
+            out_portid: Some(0),
+            ..Default::default()
+        },
+    );
+    let edits = [
+        grid::message(Update, add),
+        grid::message(Delete, remove),
+        grid::message(Update, ports),
+    ];
+    for edit in edits {
+        let (_, effects) = loaded::host(&mut control, &mut state, edit, at(0));
+        assert_eq!(loaded::commit(&mut state, effects), 0);
+    }
+    let moved = GridMoveMessage {
+        moves: vec![GridMoveElement {
+            to_col: Some(3),
+            is_drop: Some(true),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let (_, effects) = loaded::host(&mut control, &mut state, moved, at(0));
+    assert_eq!(loaded::commit(&mut state, effects), 0);
+    assert_eq!(state.current.as_ref().unwrap().preset, before);
+    assert_eq!(state.history.depths(), (0, 0));
+
+    let gain = grid::block(
+        0,
+        Model {
+            column: Some(0),
+            params: vec![grid::param(0, 0.25)],
+            ..Default::default()
+        },
+    );
+    let (_, effects) = loaded::host(
+        &mut control,
+        &mut state,
+        grid::message(Update, gain),
+        at(1000),
+    );
+    assert!(grid::has(&effects, |e| matches!(e, Effect::Deploy(_))));
+    assert!(state.current.as_ref().unwrap().deployment.graph().is_some());
 }
 
 /// Grid (1) UPDATE block sub-handlers (`0x1783b0`): a model with only a hash adds the
@@ -11320,4 +11430,78 @@ sd_heap='0' dma='0' dm='10' pm='0' sw='100' nw='0' Latency='0'>\
             (Some(false), None, None)
         );
     }
+}
+
+/// Review A (Free Grid, O): a Free Grid preset never becomes a stock plugin preset. File (4)
+/// COPY and MOVE of its setlist slot into a plugin folder are refused before any write: the
+/// slot keeps the `.tfg` file, and the plugin folder gets no `.pb`.
+#[test]
+fn a_free_grid_preset_does_not_copy_or_move_into_a_plugin_folder() {
+    use tetrad_app::device::Library;
+    use tetrad_control::codecs::{FileMessage, FolderInfo, ProductData};
+    use tetrad_library::sidecar::Sidecar;
+    use tetrad_library::stock::{SlotPreset, StockLibrary, StockLimits};
+    use tetrad_storage::media::MediaRoot;
+    let root = std::env::temp_dir().join(format!(
+        "tetrad-app-control-free-grid-plugin-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    for folder in ["user/Presets/Gig", "user/Plugins/Owned"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    let (mut state, mut control) = loaded::session();
+    let mut presets =
+        StockLibrary::open(MediaRoot::new(root.join("user")), StockLimits::default()).unwrap();
+    let preset = state.current.as_ref().unwrap().preset.clone();
+    let document =
+        tetrad_preset::PresetDocument::parse(&preset.to_bytes(), tetrad_preset::Limits::default())
+            .unwrap();
+    let path = (presets.store_free_grid("Gig", 1, "Grid", &document, &Sidecar::default())).unwrap();
+    state.library = Some(Library {
+        presets,
+        database: None,
+    });
+    let (gig, owned) = ("/media/p4/Presets/Gig", "/media/p4/Plugins/Owned");
+    for action in [MessageAction::Copy, MessageAction::Move] {
+        let message = FileMessage {
+            action: Some(action.into()),
+            file_type: Some(0),
+            folder: Some(FolderInfo {
+                key: Some(gig.into()),
+                files: vec![ProductData {
+                    key: Some(path.clone()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            to_folder: Some(FolderInfo {
+                key: Some(owned.into()),
+                files: vec![ProductData {
+                    index: Some(0),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let (_, effects) = loaded::host(&mut control, &mut state, message, at(10));
+        let refusal = tetrad_library::Error::FreeGridExport.to_string();
+        assert!(
+            matches!(&effects[..], [Effect::Notice(_, detail)] if detail.contains(&refusal)),
+            "{action:?}: {effects:?}"
+        );
+        let library = &state.library.as_ref().unwrap().presets;
+        assert_eq!(
+            library.merged_slots("Gig").unwrap()[1],
+            Some(SlotPreset::FreeGrid(path.clone())),
+            "{action:?}"
+        );
+        assert!(library.load(&path).is_ok(), "{action:?}: the file stays");
+        let plugins = std::fs::read_dir(root.join("user/Plugins/Owned"))
+            .unwrap()
+            .count();
+        assert_eq!(plugins, 0, "{action:?}: no plugin preset");
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }

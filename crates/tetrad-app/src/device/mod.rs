@@ -23,6 +23,7 @@ pub mod dsp;
 pub mod extension_jobs;
 pub mod extensions;
 pub mod features;
+pub mod free_grid;
 pub mod global_eq;
 pub mod info;
 pub mod input;
@@ -376,6 +377,18 @@ pub enum Effect {
     LaunchApp(app::AppLaunch),
     /// The Custom mode went on or off: [`custom::ACTIVE_FILE`] follows.
     CustomModeChanged,
+    /// (O) The Free Grid last-preset record changed: [`tetrad_settings::free_grid::FILE`]
+    /// follows.
+    FreeGridFile,
+    /// (O) "New Free Grid preset" (`convert` false) or "Convert to Free Grid" of the loaded
+    /// preset: a new `.tfg` preset named `name` in the first free slot of `setlist` (`None`:
+    /// the selected setlist), which then loads. Only a `--features dev` build has it.
+    #[cfg(feature = "dev")]
+    CreateFreeGrid {
+        setlist: Option<String>,
+        name: String,
+        convert: bool,
+    },
     /// Input for the UI bridge: screens, knob steps, footswitch edges, the power button.
     UiInput(ui::UiInput),
     /// A settings group changed; the device tells consumers outside `State` (MIDI).
@@ -868,6 +881,9 @@ pub struct State {
     pub perform: actions::PerformState,
     /// (O) The Custom footswitch mode of an extension: layout, page and held slots.
     pub custom: custom::CustomMode,
+    /// (O) Free Grid presets: the selected slot, the last-preset record and the slot conflict
+    /// messages ([`free_grid::FreeGridState`]).
+    pub free_grid: free_grid::FreeGridState,
     /// This boot's number (`/opt/neuraldsp/boot_count.txt`), for the support file.
     pub boot_count: Option<u32>,
     /// DSP response kinds without a consumer yet; each is noted once.
@@ -969,6 +985,7 @@ impl State {
             global_eq_default: None,
             perform: actions::PerformState::default(),
             custom: custom::CustomMode::default(),
+            free_grid: free_grid::FreeGridState::default(),
             boot_count: None,
             unrouted: HashSet::new(),
         }
@@ -994,14 +1011,71 @@ impl State {
         dirty
     }
 
-    /// Makes `slot` the loaded slot: `LastPreset` and the footswitch index change together
-    /// (the third mirror is `Current::path`). The caller schedules the settings flush.
-    pub(crate) fn select_slot(&mut self, slot: &PresetRef) {
-        self.settings.update(|settings| {
-            settings.last_preset.setlist = slot.setlist.clone();
-            settings.last_preset.preset_index = i32::try_from(slot.index).unwrap_or(i32::MAX);
-        });
+    /// Makes `slot` the loaded slot of the loaded preset (`Current::path` is the third mirror):
+    /// for a stock preset `LastPreset` and the footswitch index change together; (O) for a
+    /// Free Grid preset the footswitch index and the owned record ([`free_grid`]) change, and
+    /// `LastPreset` keeps the last stock preset, so a boot into stock CorOS never names a
+    /// `.tfg` file. The caller schedules the settings flush and runs the returned effect,
+    /// which writes the owned record when it changed.
+    #[must_use]
+    pub(crate) fn select_slot(&mut self, slot: &PresetRef) -> Option<Effect> {
+        let path = (self.current.as_ref()).and_then(|current| current.path.clone());
+        let free = path
+            .as_deref()
+            .and_then(tetrad_library::stock::PresetKind::of)
+            == Some(tetrad_library::stock::PresetKind::FreeGrid);
+        if !free {
+            self.settings.update(|settings| {
+                settings.last_preset.setlist = slot.setlist.clone();
+                settings.last_preset.preset_index = i32::try_from(slot.index).unwrap_or(i32::MAX);
+            });
+        }
         self.performance.footswitch.current_preset = slot.index;
+        let setlist = slot.setlist.clone().or_else(|| {
+            let library = &self.library.as_ref()?.presets;
+            Some(preset::setlist(library, None).ok()?.path)
+        });
+        let changed = self
+            .free_grid
+            .select(slot, setlist.unwrap_or_default(), path.as_deref());
+        changed.then_some(Effect::FreeGridFile)
+    }
+
+    /// The loaded slot: the Free Grid preset's slot while one is selected, else `LastPreset`
+    /// (stock: the current folder `0x7c4ba4` `+8` and index `0x7c28cc`). A negative
+    /// `LastPreset` index selects no slot: `index` is `None`, never slot 0.
+    pub fn selected_slot(&self) -> SelectedSlot {
+        match &self.free_grid.selected {
+            Some(slot) => SelectedSlot {
+                setlist: slot.setlist.clone(),
+                index: Some(slot.index),
+            },
+            None => {
+                let last = &self.settings.settings().last_preset;
+                SelectedSlot {
+                    setlist: last.setlist.clone(),
+                    index: u32::try_from(last.preset_index).ok(),
+                }
+            }
+        }
+    }
+}
+
+/// The selected slot ([`State::selected_slot`]): a setlist key and an index that is `None`
+/// when the selection names no slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectedSlot {
+    pub setlist: Option<String>,
+    pub index: Option<u32>,
+}
+
+impl SelectedSlot {
+    /// The slot as a load target; `None` when no slot is selected.
+    pub fn slot(&self) -> Option<PresetRef> {
+        Some(PresetRef {
+            setlist: self.setlist.clone(),
+            index: self.index?,
+        })
     }
 }
 
@@ -1180,6 +1254,12 @@ impl<P: Platform> Device<P> {
         let stage = device.options.stage;
         let library = device.open_library();
         device.report(library);
+        // (O) The slot conflict rule of Free Grid presets: stock may have saved into their
+        // slots while Tetrad did not run. It writes `tetrad-setlist`, so not without --persist.
+        if device.options.persist {
+            let repaired = free_grid::repair_all(&mut device.state);
+            device.apply(Ok::<_, DeviceError>(repaired));
+        }
         device.splash(progress::DSP_START);
         if stage.boots_dsp() {
             let booted = device.boot_dsp();
@@ -1271,9 +1351,20 @@ impl<P: Platform> Device<P> {
                 setlist: last.setlist.clone(),
                 index: u32::try_from(last.preset_index).unwrap_or(0),
             };
-            let loaded = match device.options.preset.clone() {
-                Some(path) => device.load_preset_path(Some(path), None, true),
-                None => device.load_preset(&last, true),
+            // (O) The last Free Grid preset when its slot still names it, else `LastPreset`.
+            let free_grid = device.boot_free_grid();
+            let loaded = match (device.options.preset.clone(), free_grid) {
+                (Some(path), _) => device.load_preset_path(Some(path), None, true),
+                (None, Some(slot)) => device.load_preset(&slot, true).or_else(|error| {
+                    let detail = format!("last Free Grid preset not loaded: {error}");
+                    device.notice(Subsystem::Preset, detail);
+                    // The stock fallback plays, and the record stays for the next boot.
+                    device.state.free_grid.keep_record = true;
+                    let loaded = device.load_preset(&last, true);
+                    device.state.free_grid.keep_record = false;
+                    loaded
+                }),
+                (None, None) => device.load_preset(&last, true),
             };
             device.report(loaded);
             // `0x5b3924`: the engine, then the stored port and the lane mutes (off at boot).
@@ -2430,11 +2521,13 @@ impl<P: Platform> Device<P> {
             tetrad_ui::PasteTarget::FirstEmpty => {
                 let library = (self.state.library.as_ref())
                     .ok_or(DeviceError::Unavailable("the preset library"))?;
-                (library.presets.slots(setlist)?.iter().enumerate())
-                    .filter(|(_, slot)| slot.is_none())
-                    .map(|(index, _)| index)
-                    .take(count)
-                    .collect()
+                (free_grid::SlotPaths::slot_paths(&library.presets, setlist)?
+                    .iter()
+                    .enumerate())
+                .filter(|(_, slot)| slot.is_none())
+                .map(|(index, _)| index)
+                .take(count)
+                .collect()
             }
         };
         if slots.len() != count {
@@ -2650,6 +2743,16 @@ impl<P: Platform> Device<P> {
                 self.write_file(custom::ACTIVE_FILE, &bytes, "Footswitch mode not saved");
                 Ok(())
             }
+            Effect::FreeGridFile => {
+                self.save_free_grid();
+                Ok(())
+            }
+            #[cfg(feature = "dev")]
+            Effect::CreateFreeGrid {
+                setlist,
+                name,
+                convert,
+            } => self.create_free_grid(setlist, &name, convert),
             Effect::UiInput(input) => {
                 self.queue.push_back(Event::UiInput(input));
                 Ok(())
@@ -3307,6 +3410,44 @@ impl<P: Platform> Device<P> {
                 Subsystem::Ui,
                 format!("Theme not saved: {error}"),
             )],
+        }
+    }
+
+    /// (O) Writes the Free Grid record to its file when it changed; it stays dirty after a
+    /// failed write, so the next change tries again. A run without --persist writes nothing.
+    pub(super) fn save_free_grid(&mut self) {
+        use tetrad_services::exec::Files;
+        let settings = &self.state.free_grid.settings;
+        if !self.options.persist || !settings.is_dirty() {
+            return;
+        }
+        let bytes = settings.to_bytes();
+        let files = self.platform.services().files();
+        let path = Path::new(tetrad_settings::free_grid::FILE);
+        let saved = (path.parent())
+            .map_or(Ok(()), |dir| files.create_dirs(dir))
+            .and_then(|()| files.write_atomic(path, &bytes));
+        match saved {
+            Ok(()) => self.state.free_grid.settings.saved(),
+            Err(error) => self.notice(
+                Subsystem::Preset,
+                format!("last Free Grid preset not saved: {error}"),
+            ),
+        }
+    }
+
+    /// (O) Reads the Free Grid record (at most [`tetrad_settings::free_grid::MAX_BYTES`]) and
+    /// returns its slot when that slot still names its file.
+    fn boot_free_grid(&mut self) -> Option<PresetRef> {
+        use tetrad_services::exec::Files;
+        let path = Path::new(tetrad_settings::free_grid::FILE);
+        let limit = tetrad_settings::free_grid::MAX_BYTES;
+        match self.platform.services().files().read_bounded(path, limit) {
+            Ok(stored) => free_grid::boot_slot(&mut self.state, stored.as_deref()),
+            Err(error) => {
+                self.notice(Subsystem::Preset, format!("last Free Grid preset: {error}"));
+                None
+            }
         }
     }
 

@@ -13,14 +13,14 @@ use std::collections::BTreeMap;
 use tetrad_catalog::{Specs, ids};
 
 use crate::SplitterType;
-use crate::fit::{Fit, Group, ItemInput, ItemNode, PATH_HEAD};
+use crate::fit::{Fit, Group, Item, ItemInput, ItemNode, PATH_HEAD};
 use crate::junction::splitter_type;
 use crate::plan::{
     BlobLoad, Channel, CompileError, Deployed, Endpoint, HOP_LATENCY, Link, LinkKind, Node,
     Placement, ROUTERLESS_SIDECHAIN, RouterSet, RouterValue, RouterWrite, SLOTS_PER_CORE,
     SidechainPath, SidechainPlan, SidechainScene, SlotIndex, effective_input, per_scene,
 };
-use crate::routing::{RoutingGraph, SidechainSource};
+use crate::routing::{RoutingGraph, SidechainRoute, SidechainSource};
 use crate::{
     COLUMNS, Column, DspCore, InputPort, Layout, ModelId, OutputPort, Pair, ROWS, Row, SceneIndex,
     Scened, Site, Slot,
@@ -57,6 +57,8 @@ pub(crate) struct Built {
     pub routers: RouterSet,
     pub blocks: BTreeMap<Slot, Placement>,
     pub latency: LatencyTables,
+    /// SlaveLink send channels per sending SOC (`+0x56c`, `+0x574`).
+    pub slave: [u32; 2],
 }
 
 impl Built {
@@ -73,43 +75,11 @@ pub(crate) fn build(
     graph: &RoutingGraph,
     fit: &Fit,
 ) -> Result<Built, CompileError> {
-    let mut builder = Builder {
-        layout,
-        specs,
-        slots: Default::default(),
-        blobs: Default::default(),
-        links: Vec::new(),
-        dual: [[0; 2]; 2],
-        slave_send: [0; 2],
-        slave_receive: [0; 2],
-        sidechain_counters: [0; 2],
-        sidechains: BTreeMap::new(),
-        routers: RouterSet::default(),
-        blocks: BTreeMap::new(),
-        latency: LatencyTables::default(),
-    };
+    let mut builder = Builder::new(layout, specs);
     for (group, cores) in fit.groups.iter().zip(&fit.cores) {
         builder.group(group, cores)?;
     }
-    for (core, slots) in builder.slots.iter().enumerate() {
-        if slots.len() > SLOTS_PER_CORE {
-            return Err(CompileError::Slots {
-                core: DspCore::ALL[core],
-                count: slots.len(),
-            });
-        }
-    }
-    builder.check_channels()?;
-    let sidechains = builder.sidechain_plans(graph);
-    Ok(Built {
-        slots: builder.slots,
-        blobs: builder.blobs,
-        links: builder.links,
-        sidechains,
-        routers: builder.routers,
-        blocks: builder.blocks,
-        latency: builder.latency,
-    })
+    builder.finish(&graph.sidechains)
 }
 
 /// The `0x87e90c` nodes of one sidechain sink.
@@ -123,12 +93,14 @@ struct SidechainNodes {
     source_router: Option<Placement>,
 }
 
-struct Builder<'a> {
+/// The router emitters of the stock layout builder. The stock path ([`build`]) drives them per
+/// row pair; the Free Grid path (`crate::graph::build`) drives them per graph node.
+pub(crate) struct Builder<'a> {
     layout: &'a Layout,
     specs: &'a Specs,
-    slots: [Vec<Deployed>; 4],
+    pub slots: [Vec<Deployed>; 4],
     blobs: [Vec<BlobLoad>; 4],
-    links: Vec<Link>,
+    pub links: Vec<Link>,
     /// Dual Core send/receive counters per SOC (`+0x58c`, `+0x594`).
     dual: [[u32; 2]; 2],
     /// SlaveLink send counters by sending SOC (`+0x56c`, `+0x574`).
@@ -138,8 +110,8 @@ struct Builder<'a> {
     /// Sidechain channels per SOC (`+0x59c`).
     sidechain_counters: [u8; 2],
     sidechains: BTreeMap<Slot, SidechainNodes>,
-    routers: RouterSet,
-    blocks: BTreeMap<Slot, Placement>,
+    pub routers: RouterSet,
+    pub blocks: BTreeMap<Slot, Placement>,
     latency: LatencyTables,
 }
 
@@ -160,7 +132,49 @@ impl LinkKind {
     }
 }
 
-impl Builder<'_> {
+impl<'a> Builder<'a> {
+    pub fn new(layout: &'a Layout, specs: &'a Specs) -> Self {
+        Self {
+            layout,
+            specs,
+            slots: Default::default(),
+            blobs: Default::default(),
+            links: Vec::new(),
+            dual: [[0; 2]; 2],
+            slave_send: [0; 2],
+            slave_receive: [0; 2],
+            sidechain_counters: [0; 2],
+            sidechains: BTreeMap::new(),
+            routers: RouterSet::default(),
+            blocks: BTreeMap::new(),
+            latency: LatencyTables::default(),
+        }
+    }
+
+    /// The slot and channel limits, then the sidechain plans of `routes`.
+    pub fn finish(self, routes: &[SidechainRoute]) -> Result<Built, CompileError> {
+        for (core, slots) in self.slots.iter().enumerate() {
+            if slots.len() > SLOTS_PER_CORE {
+                return Err(CompileError::Slots {
+                    core: DspCore::ALL[core],
+                    count: slots.len(),
+                });
+            }
+        }
+        self.check_channels()?;
+        let sidechains = self.sidechain_plans(routes);
+        Ok(Built {
+            slots: self.slots,
+            blobs: self.blobs,
+            links: self.links,
+            sidechains,
+            routers: self.routers,
+            blocks: self.blocks,
+            latency: self.latency,
+            slave: self.slave_send,
+        })
+    }
+
     fn group(&mut self, group: &Group, cores: &[DspCore]) -> Result<(), CompileError> {
         let order = dependency_order(group);
         let buffers = buffers(group, cores, &order);
@@ -178,11 +192,7 @@ impl Builder<'_> {
                 .site()
                 .and_then(|site| self.layout.instance(site))
                 .map(|instance| instance.model);
-            let (model, latency) = match stats_model {
-                12_000 | 12_100 => (block_model.unwrap_or(item.stats_model), CAB_ENGINE),
-                12_014 | 12_114 | 12_116 | ids::MIXER => (item.stats_model, 0),
-                _ => (item.stats_model, item.stats.latency),
-            };
+            let (model, latency) = module(item, block_model);
             self.latency.module[row.index()][column] += latency;
             if stats_model == ids::MIXER {
                 self.mixer(group, cores, &buffers, index, row);
@@ -234,37 +244,21 @@ impl Builder<'_> {
                     let b = consumers(group, index)
                         .nth(1)
                         .expect("a split pair has a slave head");
-                    let hop = self.split(pair, core, own, cores[b], buffers[b][0]);
+                    let endpoint = Endpoint::Split(pair);
+                    let (at, hop) = self.split(endpoint, core, own, cores[b], buffers[b][0]);
+                    self.routers.split[pair as usize] = Some(at);
                     self.latency.input[row.index() + 1] += hop;
-                }
-                13_000..=13_008 => {
-                    let slot = item_slot(item.node);
-                    let hop = self.fx_loop(stats_model, core, slot, own);
-                    self.latency.hop[row.index()][column] += hop;
-                    self.handle_values(slot);
-                }
-                27_000 | 27_002 => {
-                    let slot = item_slot(item.node);
-                    self.looper(stats_model, core, slot, own);
-                    self.handle_values(slot);
                 }
                 _ => {
                     let slot = item_slot(item.node);
-                    let sidechain = block_model
-                        .and_then(|model| self.specs.model(model.0))
-                        .is_some_and(|spec| spec.sidechain.is_some());
-                    if sidechain {
-                        self.sidechain(core, own, slot, stats_model)?;
-                    }
-                    let at = self.model(core, Node::Model(Site::Slot(slot)), model, own);
-                    self.block_values(at, slot, latency);
-                    self.blocks.insert(slot, at);
+                    let hop = self.block(slot, item, model, latency, core, own)?;
+                    self.latency.hop[row.index()][column] += hop;
                 }
             }
         }
         for output in &group.outputs {
             match *output {
-                ItemInput::Lane(row) => self.lane_through(row),
+                ItemInput::Lane(row) => self.lane_through(row, row),
                 ItemInput::Item(index) => {
                     let (row, _) = item_cell(group.items[index].node, pair, self.layout);
                     self.lane_output(row, cores[index], buffers[index][0]);
@@ -272,6 +266,45 @@ impl Builder<'_> {
             }
         }
         Ok(())
+    }
+
+    /// The slots of one grid block on `core` in buffer `own`: an FX loop's or a looper's
+    /// routers, or a sidechain route and the model. Returns the FX loop latency the block's
+    /// cell takes (`0x87fc2c`).
+    pub fn block(
+        &mut self,
+        slot: Slot,
+        item: &Item,
+        model: ModelId,
+        latency: u32,
+        core: DspCore,
+        own: u16,
+    ) -> Result<u32, CompileError> {
+        let stats_model = item.stats_model.0;
+        match stats_model {
+            13_000..=13_008 => {
+                let hop = self.fx_loop(stats_model, core, slot, own);
+                self.handle_values(slot);
+                Ok(hop)
+            }
+            27_000 | 27_002 => {
+                self.looper(stats_model, core, slot, own);
+                self.handle_values(slot);
+                Ok(0)
+            }
+            _ => {
+                let sidechain = (self.layout.instance(Site::Slot(slot)))
+                    .and_then(|instance| self.specs.model(instance.model.0))
+                    .is_some_and(|spec| spec.sidechain.is_some());
+                if sidechain {
+                    self.sidechain(core, own, slot, stats_model)?;
+                }
+                let at = self.model(core, Node::Model(Site::Slot(slot)), model, own);
+                self.block_values(at, slot, latency);
+                self.blocks.insert(slot, at);
+                Ok(0)
+            }
+        }
     }
 
     fn push(&mut self, core: DspCore, node: Node, model: u32, layout: u16) -> Placement {
@@ -314,7 +347,7 @@ impl Builder<'_> {
 
     /// ZenLinkRx (`0x87d3b4`): return gain 1, source, stereo, and the thru
     /// gain 1 when `thru`.
-    fn receive(
+    pub fn receive(
         &mut self,
         core: DspCore,
         endpoint: Endpoint,
@@ -338,7 +371,7 @@ impl Builder<'_> {
 
     /// ZenLinkTx (`0x87d778`): thru and output gain 1, destination, stereo,
     /// send mode and the row meter when given.
-    fn send(
+    pub fn send(
         &mut self,
         core: DspCore,
         endpoint: Endpoint,
@@ -391,7 +424,13 @@ impl Builder<'_> {
     }
 
     /// ZenLinkDelay (`0x87d260`).
-    fn delay(&mut self, core: DspCore, endpoint: Endpoint, layout: u16, samples: u32) -> Placement {
+    pub fn delay(
+        &mut self,
+        core: DspCore,
+        endpoint: Endpoint,
+        layout: u16,
+        samples: u32,
+    ) -> Placement {
         let writes = [int(0, samples.into())];
         self.router(
             core,
@@ -468,7 +507,7 @@ impl Builder<'_> {
     }
 
     /// Advances the stock channel counters for a route `from` → `to`.
-    fn channel(&mut self, from: DspCore, to: DspCore, width: u32) -> (LinkKind, u32, u32) {
+    pub fn channel(&mut self, from: DspCore, to: DspCore, width: u32) -> (LinkKind, u32, u32) {
         let (from_soc, to_soc) = (from.soc() as usize, to.soc() as usize);
         let advance = |counter: &mut u32| {
             let channel = *counter;
@@ -486,7 +525,7 @@ impl Builder<'_> {
         }
     }
 
-    fn record(&mut self, kind: LinkKind, from: Placement, to: Placement, channel: u32) {
+    pub fn record(&mut self, kind: LinkKind, from: Placement, to: Placement, channel: u32) {
         self.links.push(Link {
             kind,
             from,
@@ -497,11 +536,22 @@ impl Builder<'_> {
 
     /// `0x87dc8c`: a stereo send on the producer core, a receive on the
     /// consumer core.
-    fn link(
+    pub fn link(
         &mut self,
         (from, from_layout): (DspCore, u16),
         (to, to_layout): (DspCore, u16),
     ) -> u32 {
+        self.link_send(false, (from, from_layout), (to, to_layout));
+        HOP_LATENCY
+    }
+
+    /// [`Self::link`] with the send mode of the sender; returns the send router.
+    pub fn link_send(
+        &mut self,
+        send_mode: bool,
+        (from, from_layout): (DspCore, u16),
+        (to, to_layout): (DspCore, u16),
+    ) -> Placement {
         let (kind, send, receive) = self.channel(from, to, 2);
         let id = self.links.len();
         let endpoint = Endpoint::Link(id);
@@ -510,7 +560,7 @@ impl Builder<'_> {
             endpoint,
             from_layout,
             (kind.channel(), send),
-            false,
+            send_mode,
             None,
         );
         let rx = self.receive(
@@ -522,12 +572,12 @@ impl Builder<'_> {
             false,
         );
         self.record(kind, tx, rx, send);
-        HOP_LATENCY
+        tx
     }
 
     /// `0x87f99c`: SOC1 cores receive the port directly; SOC2 cores through a
     /// core-1 forward and a SlaveLink (+32 samples).
-    fn lane_input(&mut self, row: Row, core: DspCore, layout: u16) -> u32 {
+    pub fn lane_input(&mut self, row: Row, core: DspCore, layout: u16) -> u32 {
         let route = Channel::input_route(effective_input(self.layout, row), row);
         let route = (route.0, route.1.into());
         let endpoint = Endpoint::LaneInput(row);
@@ -553,7 +603,7 @@ impl Builder<'_> {
 
     /// `0x87e668`: a core-1 row output is a delay and a send; another core
     /// sends to a core-1 forward (+32 samples on the row output).
-    fn lane_output(&mut self, row: Row, core: DspCore, layout: u16) {
+    pub fn lane_output(&mut self, row: Row, core: DspCore, layout: u16) {
         let port = self.layout.lane(row).output;
         let (channel, index) = Channel::output_route(port);
         let route = (channel, u32::from(index));
@@ -591,9 +641,11 @@ impl Builder<'_> {
     }
 
     /// An empty row (`0x87fc2c` tail): one core-1 forward from its port to its
-    /// port, which is also its input, output and output-delay router.
-    fn lane_through(&mut self, row: Row) {
-        let input = Channel::input_route(effective_input(self.layout, row), row);
+    /// port, which is also its input, output and output-delay router. The Free
+    /// Grid passes the input of another lane (`input`).
+    pub fn lane_through(&mut self, input: Row, row: Row) {
+        let input_row = input;
+        let input = Channel::input_route(effective_input(self.layout, input_row), input_row);
         let output = Channel::output_route(self.layout.lane(row).output);
         let at = self.forward(
             Endpoint::LaneThrough(row),
@@ -604,31 +656,29 @@ impl Builder<'_> {
             Some(row),
         );
         let routers = &mut self.routers;
-        routers.lane_input[row.index()] = Some(at);
+        routers.lane_input[input_row.index()] = Some(at);
         routers.lane_output[row.index()] = Some(at);
         routers.output_delay[row.index()] = Some(at);
     }
 
     /// `0x87ebc4`: the split router copies the splitter's buffer to the slave
     /// head, locally or over a channel (+32 samples on the slave input).
-    fn split(
+    /// Returns the split router and the hop.
+    pub fn split(
         &mut self,
-        pair: Pair,
+        endpoint: Endpoint,
         core: DspCore,
         layout: u16,
         b_core: DspCore,
         b_layout: u16,
-    ) -> u32 {
-        let endpoint = Endpoint::Split(pair);
+    ) -> (Placement, u32) {
         if core == b_core {
             let route = (Channel::Local, b_layout.into());
             let at = self.send(core, endpoint, layout, route, false, None);
-            self.routers.split[pair as usize] = Some(at);
-            return 0;
+            return (at, 0);
         }
         let (kind, send, receive) = self.channel(core, b_core, 2);
         let at = self.send(core, endpoint, layout, (kind.channel(), send), false, None);
-        self.routers.split[pair as usize] = Some(at);
         let id = self.links.len();
         let rx = self.receive(
             b_core,
@@ -639,7 +689,7 @@ impl Builder<'_> {
             false,
         );
         self.record(kind, at, rx, send);
-        HOP_LATENCY
+        (at, HOP_LATENCY)
     }
 
     /// The mixer branch of `0x87fc2c` and `0x87ddd0`: lane inputs of an empty
@@ -700,26 +750,45 @@ impl Builder<'_> {
         let master_delay = Endpoint::MergeDelay { pair, slave: false };
         let slave_delay = Endpoint::MergeDelay { pair, slave: true };
         self.routers.merge_delay[pair as usize][0] = Some(self.delay(core, master_delay, own, 0));
-        let merge = if b_core == core {
-            self.routers.merge_delay[pair as usize][1] =
-                Some(self.delay(core, slave_delay, b_own, 0));
-            let route = (Channel::Local, b_own.into());
-            self.receive(core, Endpoint::Merge(pair), own, route, true, true)
-        } else {
-            self.routers.merge_delay[pair as usize][1] =
-                Some(self.delay(b_core, slave_delay, b_layout, 0));
-            let (kind, send, receive) = self.channel(b_core, core, 2);
-            let id = self.links.len();
-            let route = (kind.channel(), send);
-            let tx = self.send(b_core, Endpoint::Link(id), b_layout, route, false, None);
-            let route = (kind.channel(), receive);
-            let rx = self.receive(core, Endpoint::Merge(pair), own, route, true, true);
-            self.record(kind, tx, rx, send);
-            self.latency.hop[row.index() + 1][COLUMNS - 1] += HOP_LATENCY;
-            rx
-        };
+        // On one core the slave side shares its source's buffer: `b_own` is `b_layout`.
+        debug_assert!(b_core != core || b_own == b_layout);
+        let (delay, merge, slave_hop) = self.mix_source(
+            (core, own),
+            (b_core, b_layout),
+            slave_delay,
+            Endpoint::Merge(pair),
+        );
+        self.routers.merge_delay[pair as usize][1] = Some(delay);
+        self.latency.hop[row.index() + 1][COLUMNS - 1] += slave_hop;
         self.routers.merge[pair as usize] = Some(merge);
         self.latency.merge[pair as usize] += hop;
+    }
+
+    /// `0x87ddd0` for the second side of a mix into buffer `own` on `core`: an alignment
+    /// delay on the source's buffer, then a receive with thru, locally or over a channel.
+    /// Returns the delay, the receive and the hop.
+    pub fn mix_source(
+        &mut self,
+        (core, own): (DspCore, u16),
+        (b_core, b_layout): (DspCore, u16),
+        delay: Endpoint,
+        merge: Endpoint,
+    ) -> (Placement, Placement, u32) {
+        if b_core == core {
+            let delay = self.delay(core, delay, b_layout, 0);
+            let route = (Channel::Local, b_layout.into());
+            let rx = self.receive(core, merge, own, route, true, true);
+            return (delay, rx, 0);
+        }
+        let delay = self.delay(b_core, delay, b_layout, 0);
+        let (kind, send, receive) = self.channel(b_core, core, 2);
+        let id = self.links.len();
+        let route = (kind.channel(), send);
+        let tx = self.send(b_core, Endpoint::Link(id), b_layout, route, false, None);
+        let route = (kind.channel(), receive);
+        let rx = self.receive(core, merge, own, route, true, true);
+        self.record(kind, tx, rx, send);
+        (delay, rx, HOP_LATENCY)
     }
 
     /// `0x87e90c`: a per-SOC sidechain channel; SOC1 sinks get a receive
@@ -892,20 +961,21 @@ impl Builder<'_> {
 
     /// Per sink: placements, router and the per-scene source route
     /// (`0x5843a4`): the build-time channel, +2 across SOCs.
-    fn sidechain_plans(&self, graph: &RoutingGraph) -> Vec<SidechainPlan> {
-        graph
-            .sidechains
+    fn sidechain_plans(&self, routes: &[SidechainRoute]) -> Vec<SidechainPlan> {
+        routes
             .iter()
             .filter_map(|route| {
                 let sink = *self.blocks.get(&route.sink)?;
                 let nodes = *self.sidechains.get(&route.sink)?;
                 let base = nodes.channel;
-                let soc = route.sink.row.pair();
+                // The SOC of a placement; a stock pair runs on its own SOC.
+                let soc = sink.core.soc();
                 let scenes = route.scenes.map(|source| {
                     let (route, channel) = match source {
                         SidechainSource::Block(slot) => {
                             let placement = self.blocks.get(&slot).copied();
-                            let same_half = slot.row.pair() == soc;
+                            let source_soc = placement.map_or(slot.row.pair(), |p| p.core.soc());
+                            let same_half = source_soc == soc;
                             let path =
                                 if same_half && placement.is_some_and(|p| p.core == sink.core) {
                                     SidechainPath::SameCore
@@ -939,6 +1009,16 @@ impl Builder<'_> {
 
 /// Module latency of the FIR cab engines 12000/12100 (`0x87fc2c`).
 const CAB_ENGINE: u32 = crate::plan::CAB_LATENCY;
+
+/// The run-list model and module latency of an item (`0x87fc2c` head): the FIR engines add 32
+/// and run the block's own model; the core cab engines add nothing.
+pub(crate) fn module(item: &Item, block_model: Option<ModelId>) -> (ModelId, u32) {
+    match item.stats_model.0 {
+        12_000 | 12_100 => (block_model.unwrap_or(item.stats_model), CAB_ENGINE),
+        12_014 | 12_114 | 12_116 | ids::MIXER => (item.stats_model, 0),
+        _ => (item.stats_model, item.stats.latency),
+    }
+}
 
 /// Per-item audio buffers on the item's core (fit `0x5fb108`): a lane input or
 /// an input from another core takes the core's next buffer; an input on the

@@ -174,7 +174,9 @@ impl Renderer {
             Some(shown) => merge(damage(shown, &next)),
             None => vec![FULL],
         };
-        let paint = if large(&rects) {
+        // A Free Grid pan or drag moves the canvas region at each touch move: it repaints in
+        // place, with no full repaint into a kept frame (O).
+        let paint = if large(&rects) && !ui.canvas_drag() {
             self.restore_or_keep(&next, &rects)
         } else {
             rects.clone()

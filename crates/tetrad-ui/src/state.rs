@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use crate::layout::{Layout, ListId, Look};
 use crate::render::{HEIGHT, WIDTH};
 use crate::screens::PanelKnob;
+use crate::screens::free_grid::Selection;
 use crate::screens::model_editor;
 use crate::settings::{DeviceAction, SettingId};
 use crate::*;
@@ -297,6 +298,13 @@ pub(crate) enum Confirm {
         preset: u64,
         delete: bool,
     },
+    /// (O) A Free Grid move of a block or an I/O block that removes `wires` wires (they would
+    /// go right to left): CANCEL / MOVE.
+    MoveCanvasBlock {
+        end: WireEnd,
+        cell: crate::CanvasCell,
+        wires: u8,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -304,6 +312,9 @@ pub(crate) enum ChoicePurpose {
     Setting(SettingId),
     RowInput(Row),
     RowOutput(Row),
+    /// (O) The add list of an empty Free Grid cell: "Add device" and the I/O blocks that are
+    /// not on the canvas ([`UiState::canvas_add_options`]).
+    CanvasAdd(crate::CanvasCell),
     /// Settings group dropdown (manual §10).
     SettingsGroup,
     /// Save as... destination setlist (manual §5 "SAVING PRESETS").
@@ -501,6 +512,8 @@ pub(crate) enum PowerState {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Picker {
     pub target: Option<GridPosition>,
+    /// (O) The Free Grid cell the new block goes on ([`crate::FreeGridCommand::Place`]).
+    pub cell: Option<crate::CanvasCell>,
     pub replace: bool,
     pub category: Option<ModelCategory>,
     pub query: String,
@@ -589,6 +602,10 @@ pub(crate) enum Gesture {
     DragBlock {
         from: GridPosition,
     },
+    /// (O) A Free Grid Input or Output block follows the finger.
+    DragIo {
+        end: WireEnd,
+    },
     /// A block or full-screen editor parameter knob follows the stock knob drag law
     /// ([`crate::widgets::KnobDrag`]).
     DragKnob {
@@ -625,6 +642,19 @@ pub(crate) enum Gesture {
     /// The step scroller or a cab mic graph follows the finger.
     DragEditor {
         control: EditorControl,
+    },
+    /// (O) The Free Grid canvas follows the finger: pressed at `origin` with the pan `start`.
+    PanCanvas {
+        origin: (i32, i32),
+        start: (i32, i32),
+    },
+    /// (O) A new wire from `from` follows the finger to its target.
+    DragWire {
+        from: crate::WireEnd,
+    },
+    /// (O) The Level knob of the selected wire follows the stock knob drag law.
+    DragWireLevel {
+        drag: crate::widgets::KnobDrag,
     },
 }
 
@@ -773,6 +803,8 @@ pub struct UiState {
     /// Add to Grid mode (Grid `+0x160` capture key / `+0x164` IR key): the media a cell tap
     /// places; the cells are [`UiSnapshot::add_to_grid`].
     pub(crate) add_to_grid: Option<GridMedia>,
+    /// (O) The pan, zoom and selection of the Free Grid canvas.
+    pub(crate) free_grid: crate::screens::free_grid::CanvasUi,
     /// The upload overwrite question this UI answered (its preset name), until the device
     /// stops asking (review r31 D1).
     upload_answered: Option<String>,
@@ -846,6 +878,7 @@ impl Default for UiState {
             numeric: None,
             capture_download_failed: None,
             add_to_grid: None,
+            free_grid: Default::default(),
             upload_answered: None,
             capture_answered: None,
             capture_upload_answered: None,
@@ -1010,6 +1043,7 @@ impl UiState {
             self.overlay = None;
         }
         self.follow_rows(&old);
+        self.follow_free_grid(&old);
         self.follow_extensions();
         self.follow_mappings(&old.mappings);
         self.page = self.page.min(self.last_page());
@@ -1229,6 +1263,17 @@ impl UiState {
             Gesture::DragParam { .. } | Gesture::GroupSteps { .. } | Gesture::DragEditor { .. } => {
                 self.model_editor().is_some() && !self.modal()
             }
+            Gesture::DragIo { end } => {
+                self.screen() == Screen::Grid
+                    && !self.modal()
+                    && (self.snapshot.free_grid.as_ref()).is_some_and(|view| view.io(end).is_some())
+            }
+            Gesture::PanCanvas { .. } | Gesture::DragWire { .. } => {
+                self.screen() == Screen::Grid
+                    && !self.modal()
+                    && self.snapshot.free_grid.as_ref().is_some()
+            }
+            Gesture::DragWireLevel { .. } => !self.modal() && self.selected_wire().is_some(),
         };
         if !valid {
             self.cancel_pointer();
@@ -1268,6 +1313,13 @@ impl UiState {
                 self.focus = Some(knob);
             }
             Gesture::DragKnob { target, drag }
+        } else if let Some(Control::FreeGrid(FreeGridControl::Level)) = control
+            && !self.modal()
+            && let Some(wire) = self.selected_wire()
+        {
+            Gesture::DragWireLevel {
+                drag: crate::widgets::KnobDrag::new(y, wire.level),
+            }
         } else if let Some(control @ Control::Setting(SettingControl::Open(id))) = control
             && !self.modal()
             && let Some(SettingValue::Number(raw)) = self.snapshot.setting(id)
@@ -1502,7 +1554,10 @@ impl UiState {
                 }
                 let control = if caught { None } else { self.hit_test(x, y) };
                 self.pointer = (x, y);
-                self.pressed = control;
+                // (O) A press that will select a cable shows no cell press.
+                let cable = matches!(control, Some(Control::FreeGrid(FreeGridControl::Cell(_))))
+                    && self.wire_at(x, y).is_some();
+                self.pressed = control.filter(|_| !cable);
                 self.gesture = Gesture::Press {
                     control,
                     origin: (x, y),
@@ -1733,6 +1788,31 @@ impl UiState {
                         self.gesture = Gesture::DragBlock { from };
                         return Vec::new();
                     }
+                    // (O) A drag from the port handle, or from the selected input node, draws a
+                    // new wire.
+                    Some(Control::FreeGrid(FreeGridControl::Handle))
+                        if !self.modal()
+                            && let Some(from) = self.wire_source() =>
+                    {
+                        self.pressed = None;
+                        self.gesture = Gesture::DragWire { from };
+                        return Vec::new();
+                    }
+                    // (O) A drag from a Free Grid I/O block moves it, as a block.
+                    Some(Control::Port { row, output })
+                        if !self.modal()
+                            && let Some(view) = self.snapshot.free_grid.as_ref()
+                            && let end = if output {
+                                WireEnd::Output(row)
+                            } else {
+                                WireEnd::Input(row)
+                            }
+                            && view.io(end).is_some() =>
+                    {
+                        self.pressed = None;
+                        self.gesture = Gesture::DragIo { end };
+                        return Vec::new();
+                    }
                     Some(Control::Editor(EditorControl::Step(step))) => {
                         self.pressed = None;
                         self.gesture = if dy.abs() > dx.abs() {
@@ -1779,6 +1859,14 @@ impl UiState {
                     self.pressed = None;
                     self.gesture = Gesture::Swipe { origin_y: origin.1 };
                     return Vec::new();
+                }
+                if let Some(Control::FreeGrid(FreeGridControl::Cell(_))) = control
+                    && !self.modal()
+                {
+                    self.pressed = None;
+                    let start = self.free_grid.pan;
+                    self.gesture = Gesture::PanCanvas { origin, start };
+                    return self.pointer_move(x, y);
                 }
                 if dy.abs() > dx.abs()
                     && let Some(scroller) = self.layout().scroller_at(origin.0, origin.1)
@@ -1877,7 +1965,17 @@ impl UiState {
                 }
             }
             Gesture::DragEditor { control } => return self.editor_drag(control, x, y),
-            Gesture::DragBlock { .. }
+            Gesture::PanCanvas { origin, start } => self.pan_canvas(origin, start, x, y),
+            Gesture::DragWireLevel { mut drag } => {
+                let value = drag.follow(y);
+                self.gesture = Gesture::DragWireLevel { drag };
+                if let (Some(value), Some(wire)) = (value, self.selected_wire()) {
+                    return vec![crate::screens::free_grid::set_level(wire.id, value)];
+                }
+            }
+            Gesture::DragWire { .. }
+            | Gesture::DragBlock { .. }
+            | Gesture::DragIo { .. }
             | Gesture::Swipe { .. }
             | Gesture::DragMode { .. }
             | Gesture::GroupSteps { .. } => {}
@@ -1889,6 +1987,20 @@ impl UiState {
         let gesture = self.gesture;
         self.cancel_pointer();
         match gesture {
+            // (O) A tap near a cable selects the nearest one (not in Add to Grid: there a tap
+            // picks a cell).
+            Gesture::Press {
+                control: Some(Control::FreeGrid(FreeGridControl::Cell(_))),
+                long_fired: false,
+                ..
+            } if self.add_to_grid.is_none()
+                && let Some(wire) = self.wire_at(x, y) =>
+            {
+                self.select_on_canvas(Selection::Wire {
+                    from: wire.from,
+                    to: wire.to,
+                })
+            }
             Gesture::Press {
                 control: Some(control),
                 long_fired: false,
@@ -1897,6 +2009,9 @@ impl UiState {
             Gesture::DragBlock { from } => {
                 if crate::screens::grid::trash_zone().contains(x, y) {
                     return vec![UiCommand::RemoveBlock { position: from }];
+                }
+                if self.snapshot.free_grid.as_ref().is_some() {
+                    return self.drop_on_canvas(WireEnd::Block(from), x, y);
                 }
                 let target = (self.hit_regions().into_iter().rev())
                     .find(|region| region.enabled && region.bounds.contains(x, y));
@@ -1928,6 +2043,13 @@ impl UiState {
                 Vec::new()
             }
             Gesture::DragMode { from } => self.drop_mode(from, x, y),
+            Gesture::DragWire { from } => self.drop_wire(from, x, y),
+            Gesture::DragIo { end } => {
+                if crate::screens::grid::trash_zone().contains(x, y) {
+                    return vec![UiCommand::FreeGrid(FreeGridCommand::RemoveIo { end })];
+                }
+                self.drop_on_canvas(end, x, y)
+            }
             Gesture::GroupSteps { from } => match self.hit_test(x, y) {
                 Some(Control::Editor(EditorControl::Step(to))) => self.group_steps(from, to),
                 _ => Vec::new(),
@@ -2174,6 +2296,15 @@ impl UiState {
         }
         if self.overlay.is_none() && self.draft.is_none() {
             match self.screen() {
+                // (O) Encoder A turns the Level of the selected Free Grid wire.
+                Screen::Grid
+                    if self.selected_wire().is_some() && self.editing_block().is_none() =>
+                {
+                    return match knob.get() {
+                        0 => self.nudge_wire(delta),
+                        _ => Vec::new(),
+                    };
+                }
                 Screen::Grid if let Some(editor) = self.model_editor() => {
                     return self.editor_knob(editor, knob, delta);
                 }

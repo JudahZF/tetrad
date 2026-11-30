@@ -708,6 +708,17 @@ fn presets(ui: &UiState, l: &mut Layout) {
         );
         let label = format!("{} {}", slot_label(preset.id, size), preset.title);
         let selected = s.preset_id == Some(preset.id);
+        let free_grid = s.directory.free_grid_slots.contains(&preset.id);
+        // (O) A Free Grid row elides its name before the mark: the text inset, the ⋮ button
+        // and the mark with its margin.
+        let label = match free_grid {
+            true => {
+                let mark = crate::widgets::FREE_GRID_MARK.0 + 8;
+                let room = b.width.saturating_sub(16 + 48 + mark + 8);
+                crate::render::fit(&label, BODY, room as f32)
+            }
+            false => label,
+        };
         match checked {
             Some(checked) => {
                 crate::widgets::list_row(
@@ -732,6 +743,9 @@ fn presets(ui: &UiState, l: &mut Layout) {
                 selected,
                 Some(Control::PresetMenu(preset.id)),
             ),
+        }
+        if free_grid {
+            crate::widgets::row_free_grid_mark(l, b, true);
         }
     }
 }

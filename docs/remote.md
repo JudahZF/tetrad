@@ -142,8 +142,9 @@ using.
 
 - **Download backup** packs a backup on the unit, then the browser saves
   `QC-Backup-YYYYMMDD-HHMM.tar.gz` (UTC). The page removes the unit's copy after the download.
-- A backup holds the stock backup set, the same as a cloud backup: presets and setlists, IRs and
-  captures (in the library database), plugin presets, `ZenjackConfig.ini` and the favourites.
+- A backup holds the stock backup set, the same as a cloud backup: presets and setlists (with
+  the [Free Grid](free-grid.md#files) presets of a setlist), IRs and captures (in the library
+  database), plugin presets, `ZenjackConfig.ini` and the favourites.
   Tetrad's own settings (themes, mappings, footswitch layouts, extensions) are not in it.
 - **Restore**: drop a backup (`.tar.gz`, at most 512 MiB) on the box. The page sends it in
   pieces and then says to touch **RESTORE** on the unit. Nothing is restored before that touch:

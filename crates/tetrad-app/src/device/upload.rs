@@ -419,6 +419,16 @@ impl<P: Platform> Device<P> {
             name: name.to_owned(),
             reason,
         };
+        // (O) A Free Grid preset is never uploaded: the cloud and other units know only stock
+        // presets, so a download would play it as one.
+        if tetrad_storage::media::PresetKind::of(path)
+            == Some(tetrad_storage::media::PresetKind::FreeGrid)
+        {
+            return Err(refuse(
+                &name,
+                tetrad_library::Error::FreeGridExport.to_string(),
+            ));
+        }
         let (library, specs) = match (&self.state.library, &self.state.specs) {
             (Some(library), Some(specs)) => (library, specs),
             _ => return Err(refuse(&name, "the preset library is not open".into())),
@@ -614,7 +624,10 @@ impl<P: Platform> Device<P> {
 /// The file name of a preset path without `.pb`: its name until the record is read.
 fn preset_stem(path: &str) -> &str {
     let stem = path.rsplit('/').next().unwrap_or(path);
-    stem.strip_suffix(".pb").unwrap_or(stem)
+    (stem
+        .strip_suffix(".pb")
+        .or_else(|| stem.strip_suffix(".tfg")))
+    .unwrap_or(stem)
 }
 
 /// Review r31 D4: `0x7efc38` reads `date` with the format `yyyy-MM-ddThh:mm:ssZ`

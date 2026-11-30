@@ -11,6 +11,7 @@ use tetrad_catalog::{ModuleStats, Specs};
 
 use crate::fit::{Assignment, Fit, Globals, Inhibited, StoredMasks, fit, fit_stored};
 use crate::gate::GatePlan;
+use crate::graph::WireId;
 use crate::layout::collapse;
 use crate::routing::{RouteError, RoutingGraph, SidechainSource, route};
 use crate::{
@@ -133,6 +134,26 @@ pub enum Endpoint {
     FxReturn { slot: Slot, index: u8 },
     /// Looper channel `index` of a block (`+0x694` send, `+0x6a4` return).
     Looper { slot: Slot, index: u8 },
+    /// (O) Free Grid: the send that copies a wire's source to a new buffer, for a split
+    /// target or a wire level in series.
+    WireCopy(WireId),
+    /// (O) Free Grid: the receive that adds a wire's source into a mix.
+    WireMix(WireId),
+    /// (O) Free Grid: the alignment delay of a wire's source before a mix.
+    WireDelay(WireId),
+}
+
+/// (O) One router gain that a Free Grid wire level drives: the thru (5) or output (3) gain of
+/// a send, or the thru (7) or return (9) gain of a receive (the stock Splitter and Mixer
+/// mapping, `0x582278`, `0x581f98`). The sender converts `level` with the stock Mixer level
+/// law ([`crate::PlanOp::WireGain`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WireGain {
+    pub wire: WireId,
+    pub at: Placement,
+    pub index: u32,
+    /// Normalized level per scene.
+    pub level: Scened<f32>,
 }
 
 /// What one slot runs.
@@ -324,6 +345,8 @@ pub struct DeploymentPlan {
     pub lane_routes: Vec<RouterWrite>,
     /// The Input Gate module; `None` when the fit placed no gate.
     pub gate: Option<GatePlan>,
+    /// (O) Free Grid wire levels in push order; empty for a stock preset.
+    pub wire_gains: Vec<WireGain>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -351,6 +374,15 @@ pub enum CompileError {
     SidechainChannels(Pair),
     #[error("{site:?} model {model:?} has no recovered junction mapping")]
     Junction { site: Site, model: ModelId },
+    /// (O) A Free Grid that fails its check.
+    #[error(transparent)]
+    Graph(#[from] crate::graph::GraphError),
+    /// (O) A Free Grid block that the core assignment does not place.
+    #[error("block {0:?} has no core")]
+    Unassigned(Slot),
+    /// (O) No core assignment of a Free Grid fits the cores and the links.
+    #[error("no core assignment of the Free Grid fits")]
+    NoFit,
 }
 
 impl DeploymentPlan {
@@ -479,6 +511,7 @@ fn plan(
         delay_writes: alignment.writes,
         lane_routes,
         gate,
+        wire_gains: Vec::new(),
     })
 }
 

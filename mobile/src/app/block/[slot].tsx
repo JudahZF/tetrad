@@ -115,27 +115,30 @@ export default function BlockEditor() {
       <T size={11.5} tone="faint" center>
         {`Changes go to scene ${letter} when a value or the bypass is per scene.`}
       </T>
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <Button
-          label="Replace"
-          icon="swap"
-          kind="ghost"
-          style={{ flex: 1 }}
-          onPress={() => router.replace({ pathname: "/add/[slot]", params: { slot: `${slot.row}:${slot.column}` } })}
-        />
-        <Button
-          label="Remove"
-          icon="trash"
-          kind="ghost"
-          style={{ flex: 1 }}
-          onPress={() =>
-            confirm("Remove", `${block.name} leaves the Grid. Save the preset on the unit or here to keep the change.`, () => {
-              edit({ kind: "remove", at: slot });
-              router.back();
-            })
-          }
-        />
-      </View>
+      {/* A Free Grid preset changes its blocks on the unit only (O). */}
+      {preset.freeGrid == null && (
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <Button
+            label="Replace"
+            icon="swap"
+            kind="ghost"
+            style={{ flex: 1 }}
+            onPress={() => router.replace({ pathname: "/add/[slot]", params: { slot: `${slot.row}:${slot.column}` } })}
+          />
+          <Button
+            label="Remove"
+            icon="trash"
+            kind="ghost"
+            style={{ flex: 1 }}
+            onPress={() =>
+              confirm("Remove", `${block.name} leaves the Grid. Save the preset on the unit or here to keep the change.`, () => {
+                edit({ kind: "remove", at: slot });
+                router.back();
+              })
+            }
+          />
+        </View>
+      )}
     </Screen>
   );
 }

@@ -32,6 +32,7 @@ use tetrad_storage::media::Collection;
 use tetrad_ui::{Screen, SettingId, SettingValue};
 
 use super::features::refresh_expression;
+use super::free_grid::SlotPaths as _;
 use super::jacks::IoPresetLoad;
 use super::preset::{self, PresetError, SlotOperation, SlotState, UndoFrame};
 use super::services::PresetFile;
@@ -473,6 +474,28 @@ pub enum Action {
         store: tetrad_storage::stock::CaptureStore,
         id: String,
     },
+    /// (O) An edit of the loaded Free Grid preset's graph ([`super::free_grid::GridEdit`]);
+    /// wrap it in [`Action::Undoable`] as a structural edit.
+    FreeGrid(super::free_grid::GridEdit),
+    /// (O) The slot conflict rule of Free Grid presets for one setlist (a name), before the
+    /// setlist is shown ([`super::free_grid::FreeGridState::displaced`] gets the messages).
+    RepairFreeGrid {
+        setlist: String,
+    },
+    /// (O) The UI showed the slot conflict messages.
+    DismissDisplaced,
+    /// (O) "New Free Grid preset" in the first free slot of `setlist` (`None`: the selected
+    /// setlist). Refused unless the build has `--features dev`.
+    NewFreeGrid {
+        setlist: Option<String>,
+        name: String,
+    },
+    /// (O) "Convert to Free Grid" of the loaded stock preset into a new `.tfg` preset; the
+    /// stock preset stays. Refused unless the build has `--features dev`.
+    ConvertToFreeGrid {
+        setlist: Option<String>,
+        name: String,
+    },
 }
 
 /// The DSPErrorDialog buttons (`confirmSignal` → `rebootButtonSlot`, `cancelSignal` →
@@ -647,7 +670,9 @@ pub enum ActionError {
     Unsupported(&'static str),
     #[error(transparent)]
     Preset(#[from] PresetError),
-    #[error(transparent)]
+    /// A deploy that a rule or a DSP limit refuses shows the user text of
+    /// [`super::free_grid::deploy_message`].
+    #[error("{}", super::free_grid::deploy_message(.0))]
     Deploy(#[from] tetrad_engine::DeployError),
     #[error(transparent)]
     Setting(#[from] tetrad_settings::SettingError),
@@ -661,6 +686,9 @@ pub enum ActionError {
     PresetData(#[from] tetrad_preset::Error),
     #[error(transparent)]
     Database(#[from] tetrad_storage::Error),
+    /// (O) A Free Grid edit that the graph rules or limits refuse.
+    #[error(transparent)]
+    FreeGrid(#[from] super::free_grid::FreeGridError),
 }
 
 impl ActionError {
@@ -673,7 +701,8 @@ impl ActionError {
             | Self::Unsupported(_)
             | Self::Preset(_)
             | Self::PresetData(_)
-            | Self::Deploy(_) => Subsystem::Preset,
+            | Self::Deploy(_)
+            | Self::FreeGrid(_) => Subsystem::Preset,
         }
     }
 }
@@ -1107,7 +1136,7 @@ pub fn reduce(action: Action, state: &mut State) -> Result<Vec<Effect>, ActionEr
             name,
         } => {
             let library = library(state)?;
-            let old = library.slots(&setlist)?.get(slot).cloned().flatten();
+            let old = library.slot_paths(&setlist)?.get(slot).cloned().flatten();
             let renamed = library.rename_preset(&setlist, slot, &name)?;
             // The rename is done; a failed later step (favorites, recents, old files) is named.
             if let Some(error) = &renamed.tail_error {
@@ -1242,7 +1271,7 @@ pub fn reduce(action: Action, state: &mut State) -> Result<Vec<Effect>, ActionEr
             let loaded = path.as_deref().map(|path| (path, state.history.loaded()));
             let selected = is_selected(state, &setlist, slot);
             let library = library(state)?;
-            let deleted = library.slots(&setlist)?.get(slot).cloned().flatten();
+            let deleted = library.slot_paths(&setlist)?.get(slot).cloned().flatten();
             let before = preset::SlotState::read(library, &setlist, slot, loaded);
             let saved = library.delete(&setlist, slot)?;
             effects.extend(stale_index(saved.search_index));
@@ -1424,6 +1453,41 @@ pub fn reduce(action: Action, state: &mut State) -> Result<Vec<Effect>, ActionEr
             tetrad_library::stock::restore_quarantined_capture(user_database(state)?, store, &id)?;
             effects.push(Effect::RefreshDirectory);
         }
+        Action::FreeGrid(edit) => {
+            use super::free_grid::GridEdit;
+            let auto_assign = state.settings.settings().general.stomp_mode_auto_assign;
+            // A block add and a placement record media recents; only an add auto-assigns a
+            // stomp, as on the stock Grid (`0x59dd78`, `0x522d70`).
+            let (placed, added) = match &edit {
+                GridEdit::AddBlock { slot, .. } => (Some(*slot), Some(*slot)),
+                GridEdit::PlaceBlock { slot, .. } => (Some(*slot), None),
+                _ => (None, None),
+            };
+            let (specs, current) = loaded(state)?;
+            let mut change = super::free_grid::prepare(current, specs, edit)?;
+            if let Some(slot) = added {
+                change.assign_new_block(specs, slot, auto_assign)?;
+            }
+            let database = (state.library.as_ref()).and_then(|l| l.database.as_ref());
+            let recents = placed
+                .and_then(|slot| change.deployment().layout().instance(Site::Slot(slot)))
+                .map(|block| {
+                    super::media::recent_block_media(database, block, change.deployment().scene())
+                })
+                .unwrap_or_default();
+            effects.push(Effect::DeployLayout(change));
+            effects.extend(recents);
+        }
+        Action::RepairFreeGrid { setlist } => {
+            effects.extend(super::free_grid::repair(state, &setlist));
+        }
+        Action::DismissDisplaced => state.free_grid.dismiss(),
+        Action::NewFreeGrid { setlist, name } => {
+            effects.extend(create_free_grid(state, setlist, name, false)?);
+        }
+        Action::ConvertToFreeGrid { setlist, name } => {
+            effects.extend(create_free_grid(state, setlist, name, true)?);
+        }
     }
     effects.push(Effect::Present);
     Ok(effects)
@@ -1432,6 +1496,7 @@ pub fn reduce(action: Action, state: &mut State) -> Result<Vec<Effect>, ActionEr
 /// [`Action::EditLayout`]: layout edits in one compile, their junction defaults and stomp
 /// auto-assign, then the deploy and the media recents of a placed block.
 fn edit_layout(state: &mut State, edits: Vec<LayoutEdit>) -> Result<Vec<Effect>, ActionError> {
+    super::free_grid::check_layout_edits(state, &edits)?;
     let mut effects = Vec::new();
     let auto_assign = state.settings.settings().general.stomp_mode_auto_assign;
     // The commits follow only an edit that prepares (review r15 R14).
@@ -1479,6 +1544,11 @@ fn drop_block(
     to: Slot,
     side: tetrad_engine::DropSide,
 ) -> Result<Vec<Effect>, ActionError> {
+    if super::free_grid::is_loaded(state) {
+        return Err(
+            super::free_grid::FreeGridError::RowEdit("a block moved to another slot").into(),
+        );
+    }
     let (_, current) = loaded(state)?;
     let Some((moves, points)) = preset::drop_edits(current.deployment.layout(), from, to, side)
     else {
@@ -1714,7 +1784,7 @@ fn copy_preset(
     let library = library(state)?;
     if let Some(index) = to_slot
         && loaded.is_some()
-        && library.slots(to)?.get(index).cloned().flatten() == loaded
+        && library.slot_paths(to)?.get(index).cloned().flatten() == loaded
     {
         return Err(ActionError::Unsupported(
             "a copy or move onto the loaded preset's slot",
@@ -1723,7 +1793,7 @@ fn copy_preset(
     if from == to && to_slot == Some(slot) {
         return Err(PresetError::Unsupported("a copy onto its own slot").into());
     }
-    let old = library.slots(from)?.get(slot).cloned().flatten();
+    let old = library.slot_paths(from)?.get(slot).cloned().flatten();
     let source = match source {
         Some(source) => source,
         None => preset::copy_source(library, from, slot)?,
@@ -1817,7 +1887,7 @@ fn paste_presets(
 ) -> Result<Vec<Effect>, ActionError> {
     let loaded = (state.current.as_ref()).and_then(|current| current.path.clone());
     let library = library(state)?;
-    let targets = library.slots(to)?;
+    let targets = library.slot_paths(to)?;
     // Review r30 C8: the checked sources are the ones copied, so each is read once.
     let mut sources = Vec::with_capacity(pairs.len());
     for (index, &(slot, to_slot)) in pairs.iter().enumerate() {
@@ -2022,12 +2092,12 @@ fn swap_presets(
             .as_ref()
             .and_then(|current| current.path.clone());
         let presets = library(state)?;
-        let old = presets.slots(from)?;
+        let old = presets.slot_paths(from)?;
         let loaded = [*slot, *to_slot]
             .iter()
             .position(|&slot| path.is_some() && old.get(slot).cloned().flatten() == path);
         presets.swap_slots(from, *slot, *to_slot)?;
-        let slots = presets.slots(from)?;
+        let slots = presets.slot_paths(from)?;
         // The file stays; it now sits in the other slot.
         if let Some(side) = loaded {
             effects.extend(loaded_swapped(state, &sides, side, reload));
@@ -2040,7 +2110,12 @@ fn swap_presets(
         return Ok((effects, done));
     }
     let held = |library: &StockLibrary, (setlist, slot): &(String, usize)| {
-        library.slots(setlist).ok()?.get(*slot).cloned().flatten()
+        library
+            .slot_paths(setlist)
+            .ok()?
+            .get(*slot)
+            .cloned()
+            .flatten()
     };
     let presets = library(state)?;
     let old = sides.each_ref().map(|side| held(presets, side));
@@ -2063,7 +2138,7 @@ fn swap_presets(
                     .filter(|now| Some(now) != old[1 - side].as_ref());
                 let named = |path: &str| {
                     (library.setlists().into_iter().flatten()).any(|setlist| {
-                        (library.slots(&setlist.name).into_iter().flatten())
+                        (library.slot_paths(&setlist.name).into_iter().flatten())
                             .any(|slot| slot.as_deref() == Some(path))
                     })
                 };
@@ -2121,7 +2196,7 @@ fn loaded_swapped(
         .zip(state.current.as_ref())
         .is_some_and(|(clean, current)| clean.matches(current));
     if !(reload && clean) {
-        return follow_loaded(state, &sides[1 - side]).into_iter().collect();
+        return follow_loaded(state, &sides[1 - side]);
     }
     let (setlist, index) = &sides[side];
     vec![Effect::LoadPreset(PresetRef {
@@ -2134,13 +2209,16 @@ fn loaded_swapped(
 /// or REDO, an edited preset). `LastPreset` and the footswitch index follow the file, as
 /// after a Directory move, so the next save and the LEDs name the right slot (O; stock does
 /// not read the pointer after an UNDO).
-fn follow_loaded(state: &mut State, (setlist, index): &(String, usize)) -> Option<Effect> {
+fn follow_loaded(state: &mut State, (setlist, index): &(String, usize)) -> Vec<Effect> {
     let slot = PresetRef {
         setlist: setlist_key(state, Some(setlist.clone())),
         index: *index as u32,
     };
-    state.select_slot(&slot);
-    settings_flush(&state.settings)
+    let record = state.select_slot(&slot);
+    record
+        .into_iter()
+        .chain(settings_flush(&state.settings))
+        .collect()
 }
 
 /// Undo or redo of a library swap frame (`0x649330` case 2 → `0x1e3824`, then the swap push
@@ -2156,7 +2234,7 @@ fn step_swap(state: &mut State, redo: bool) -> Result<Vec<Effect>, ActionError> 
     let presets = library(state)?;
     let changed = sides.iter().find(|side| {
         let now = presets
-            .slots(&side.setlist)
+            .slot_paths(&side.setlist)
             .ok()
             .map(|slots| slots.get(side.slot).cloned());
         now != Some(Some(side.path.clone()))
@@ -2219,7 +2297,7 @@ fn step_slots(state: &mut State, redo: bool) -> Result<Vec<Effect>, ActionError>
         .collect();
     let library = library(state)?;
     let changed = slots.iter().find(|slot| {
-        let now = library.slots(&slot.setlist).ok();
+        let now = library.slot_paths(&slot.setlist).ok();
         now.map(|now| now.get(slot.slot).cloned()) != Some(Some(slot.expect.clone()))
     });
     if let Some(slot) = changed {
@@ -2748,7 +2826,7 @@ fn new_block(edit: &LayoutEdit) -> Option<Slot> {
 fn load_target(state: &State, mut target: PresetRef, reload: bool) -> Option<PresetRef> {
     target.setlist = setlist_key(state, target.setlist);
     let loaded = PresetRef {
-        setlist: state.settings.settings().last_preset.setlist.clone(),
+        setlist: state.selected_slot().setlist,
         index: state.performance.footswitch.current_preset,
     };
     (reload || state.current.is_none() || target != loaded).then_some(target)
@@ -2757,12 +2835,12 @@ fn load_target(state: &State, mut target: PresetRef, reload: bool) -> Option<Pre
 /// Whether `LastPreset` selects slot `slot` of setlist `setlist` (a name): the stock current
 /// folder (`0x7c4ba4` `+8`) and index (`0x7c28cc`) that `0x7c4c1c` and `0x5b2ce8` compare.
 fn is_selected(state: &State, setlist: &str, slot: usize) -> bool {
-    let last = &state.settings.settings().last_preset;
+    let selected = state.selected_slot();
     let Some(library) = state.library.as_ref() else {
         return false;
     };
-    usize::try_from(last.preset_index) == Ok(slot)
-        && preset::setlist(&library.presets, last.setlist.as_deref())
+    selected.index.and_then(|index| usize::try_from(index).ok()) == Some(slot)
+        && preset::setlist(&library.presets, selected.setlist.as_deref())
             .is_ok_and(|selected| selected.name == setlist)
 }
 
@@ -3064,4 +3142,39 @@ fn write_setting(
         _ => return Err(unsupported()),
     }
     Ok(())
+}
+
+/// (O) "New Free Grid preset" and "Convert to Free Grid": only a `--features dev` build makes a
+/// Free Grid preset until a unit confirms the build rules (plan section 08). The device runs the
+/// creation, which needs the wall clock ([`Effect::CreateFreeGrid`]).
+fn create_free_grid(
+    state: &State,
+    setlist: Option<String>,
+    name: String,
+    convert: bool,
+) -> Result<Vec<Effect>, ActionError> {
+    #[cfg(not(feature = "dev"))]
+    {
+        let _ = (state, setlist, name, convert);
+        Err(ActionError::Unsupported(
+            "Free Grid presets are made only in a dev build",
+        ))
+    }
+    #[cfg(feature = "dev")]
+    {
+        if name.is_empty() {
+            return Err(ActionError::Unsupported(
+                "a Free Grid preset without a name",
+            ));
+        }
+        if convert && super::free_grid::is_loaded(state) {
+            return Err(super::free_grid::FreeGridError::ConvertFreeGrid.into());
+        }
+        let setlist = setlist_key(state, setlist);
+        Ok(vec![Effect::CreateFreeGrid {
+            setlist,
+            name,
+            convert,
+        }])
+    }
 }

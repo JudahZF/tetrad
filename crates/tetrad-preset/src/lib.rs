@@ -14,6 +14,7 @@ pub mod community;
 mod create;
 mod diagnostic;
 mod edit;
+pub mod graph;
 mod migrate;
 pub mod model;
 pub mod schema;
@@ -86,6 +87,8 @@ pub enum Error {
     UnknownModel(u32),
     #[error("invalid Tetrad community block records: {0}")]
     CommunityRecords(String),
+    #[error("invalid Tetrad Free Grid field: {0}")]
+    GridRecord(String),
     #[error(transparent)]
     Core(#[from] tetrad_core::Error),
 }
