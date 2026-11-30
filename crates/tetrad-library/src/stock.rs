@@ -18,15 +18,28 @@
 //! resolves. Favorites and recents may then name old paths; ZenUI skips
 //! entries whose file is missing. The search index is a cache: it is updated
 //! last, and a failure there never fails a saved change (see [`Saved`]).
+//!
+//! Free Grid presets (O) live in the same setlist directories, hidden from stock:
+//! `<name>.tfg` + `<name>.tfg.json`, listed by the owned slot file `tetrad-setlist` (same
+//! line format, created with the first Free Grid preset of the setlist). Stock lists only
+//! `setlist`, where their slots stay `empty`. [`StockLibrary::merged_slots`] joins both
+//! files; the slot operations (`rename_preset`, `delete`, `swap_slots`, `move_slot`,
+//! `swap_between`) act on that merged view. The stock files never name a `.tfg` file: the
+//! one encoder of the slot files ([`encode_slots`]) and the one writer of favorites and
+//! recents refuse it, and the search index skips it. When both files name a preset for one
+//! slot (stock saved into a slot that it saw as empty), the stock preset keeps the slot and
+//! [`StockLibrary::repair_free_grid`] moves the Free Grid preset.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use tetrad_preset::PresetDocument;
+pub use tetrad_storage::media::PresetKind;
 use tetrad_storage::media::{
     Collection, MediaFile, MediaRoot, SETLIST_SLOTS, Staged, check_name, decode_lines,
-    decode_setlist, encode_lines, encode_setlist, is_temp_file, read_file, write_atomic,
+    decode_setlist, decode_slots, encode_lines, encode_slots, is_temp_file, read_file,
+    write_atomic,
 };
 use tetrad_storage::search_index::{SearchChanges, SearchIndex};
 use tetrad_storage::stock::{Download, DownloadKind, ProductType, StockProduct, StockView};
@@ -43,6 +56,9 @@ mod captures_tests;
 mod conversion;
 mod directory;
 mod downloads;
+mod free_grid;
+#[cfg(test)]
+mod free_grid_tests;
 mod legacy;
 mod media;
 pub mod media_query;
@@ -100,7 +116,100 @@ const FACTORY_SETLIST: &str = "Factory Library/setlist";
 /// The factory setlist directory below `/opt/neuraldsp`.
 const FACTORY_FOLDER: &str = "Factory Library";
 /// The slot file inside each setlist directory.
-const SETLIST_FILE: &str = "setlist";
+const SETLIST_FILE: &str = PresetKind::Stock.slot_file();
+/// The owned slot file of Free Grid presets inside each setlist directory (O).
+const FREE_GRID_SETLIST_FILE: &str = PresetKind::FreeGrid.slot_file();
+
+/// The preset in one slot of the merged view ([`StockLibrary::merged_slots`]), with its
+/// device path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlotPreset {
+    /// A `.pb` preset that `setlist` names.
+    Stock(String),
+    /// A `.tfg` preset that `tetrad-setlist` names (O).
+    FreeGrid(String),
+}
+
+impl SlotPreset {
+    pub fn kind(&self) -> PresetKind {
+        match self {
+            Self::Stock(_) => PresetKind::Stock,
+            Self::FreeGrid(_) => PresetKind::FreeGrid,
+        }
+    }
+
+    pub fn path(&self) -> &str {
+        match self {
+            Self::Stock(path) | Self::FreeGrid(path) => path,
+        }
+    }
+}
+
+/// What [`StockLibrary::repair_free_grid`] did with a Free Grid preset whose slot stock took
+/// (O). No file is removed: the UI shows a message for each.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Displaced {
+    /// The preset moved from slot `from` to slot `to`, the first slot that is empty in both
+    /// slot files.
+    Moved {
+        path: String,
+        from: usize,
+        to: usize,
+    },
+    /// The setlist is full: the line left `tetrad-setlist` and the file stays.
+    /// [`StockLibrary::unplaced_free_grid`] lists it and [`StockLibrary::place_free_grid`]
+    /// puts it back in a slot.
+    Unplaced { path: String, from: usize },
+}
+
+/// Both slot files of one setlist.
+#[derive(Debug, Clone)]
+struct SlotFiles {
+    stock: Vec<Option<String>>,
+    grid: Vec<Option<String>>,
+    /// (O) `tetrad-setlist` exists but does not read or decode: `grid` is empty, so the stock
+    /// presets work, and the file is never written or deleted ([`Error::FreeGridSlotsInvalid`]).
+    grid_invalid: bool,
+}
+
+impl SlotFiles {
+    /// The preset of `slot` in the merged view: when both files name one, the stock preset
+    /// keeps the slot (O, the slot conflict rule).
+    fn get(&self, slot: usize) -> Option<SlotPreset> {
+        match (self.stock.get(slot)?, self.grid.get(slot)?) {
+            (Some(path), _) => Some(SlotPreset::Stock(path.clone())),
+            (None, Some(path)) => Some(SlotPreset::FreeGrid(path.clone())),
+            (None, None) => None,
+        }
+    }
+
+    fn held(&self, slot: usize) -> Result<SlotPreset> {
+        if slot >= SETLIST_SLOTS {
+            return Err(Error::SlotRange(slot));
+        }
+        self.get(slot).ok_or(Error::SlotEmpty(slot))
+    }
+
+    /// Empty in both files.
+    fn is_free(&self, slot: usize) -> bool {
+        self.stock.get(slot).is_some_and(Option::is_none)
+            && self.grid.get(slot).is_some_and(Option::is_none)
+    }
+
+    fn file(&self, kind: PresetKind) -> &Vec<Option<String>> {
+        match kind {
+            PresetKind::Stock => &self.stock,
+            PresetKind::FreeGrid => &self.grid,
+        }
+    }
+
+    fn file_mut(&mut self, kind: PresetKind) -> &mut Vec<Option<String>> {
+        match kind {
+            PresetKind::Stock => &mut self.stock,
+            PresetKind::FreeGrid => &mut self.grid,
+        }
+    }
+}
 
 /// A folder that stock builds read-only (flag `+8`, `0x7054f0`). A save of a preset loaded
 /// from one stamps the account as its author (`0x5b7438`).
@@ -167,7 +276,7 @@ pub struct Setlist {
 /// nothing.
 #[derive(Debug, Clone)]
 pub struct StockPreset {
-    /// Device path of the `.pb` file.
+    /// Device path of the `.pb` file, or of the `.tfg` file of a Free Grid preset (O).
     pub path: String,
     pub document: PresetDocument,
     pub sidecar: Option<Sidecar>,
@@ -283,7 +392,15 @@ impl StockLibrary {
         )?)
     }
 
+    /// The one writer of the stock list files. A favorites or recents file never names a
+    /// Free Grid preset (O): such an entry is refused before anything is written.
     fn write_lines<S: AsRef<str>>(&self, file: MediaFile, lines: &[S]) -> Result<()> {
+        if matches!(file, MediaFile::Favorites(_) | MediaFile::Recents(_))
+            && let Some(line) = (lines.iter().map(AsRef::as_ref))
+                .find(|line| PresetKind::of(line) == Some(PresetKind::FreeGrid))
+        {
+            return Err(Error::FreeGridInStockFile(line.to_owned()));
+        }
         Ok(write_atomic(&self.media.file(file), &encode_lines(lines)?)?)
     }
 
@@ -294,11 +411,11 @@ impl StockLibrary {
             .device_path(&format!("{}/{name}", MediaFile::Presets.relative()))?)
     }
 
-    fn setlist_file(&self, name: &str) -> Result<PathBuf> {
+    fn slot_file_path(&self, name: &str, kind: PresetKind) -> Result<PathBuf> {
         Ok(self
             .media
             .resolve(&self.setlist_path(name)?)?
-            .join(SETLIST_FILE))
+            .join(kind.slot_file()))
     }
 
     /// Every directory below `Presets` is a setlist (`0x0076cd84`). Order:
@@ -338,11 +455,55 @@ impl StockLibrary {
     /// subset of the stock repair `0x0070dbc0`, which Tetrad applies in
     /// memory only (stock also copies a missing file over). The next write of
     /// the setlist stores the repair.
+    ///
+    /// Only the stock presets: [`Self::merged_slots`] adds the Free Grid presets.
     pub fn slots(&self, setlist: &str) -> Result<Vec<Option<String>>> {
+        self.read_slot_file(setlist, PresetKind::Stock)
+    }
+
+    /// The 256 slots of a setlist with both preset kinds (O). A slot that both files name
+    /// shows the stock preset: the stock preset keeps the slot, and
+    /// [`Self::repair_free_grid`] moves the Free Grid preset. This read writes nothing.
+    pub fn merged_slots(&self, setlist: &str) -> Result<Vec<Option<SlotPreset>>> {
+        let files = self.slot_files(setlist)?;
+        Ok((0..SETLIST_SLOTS).map(|slot| files.get(slot)).collect())
+    }
+
+    /// Both slot files. (O) A `tetrad-setlist` that does not read or decode reads as no Free
+    /// Grid slots, so an owned file can never take the stock presets of its setlist down; it is
+    /// rejected as a whole, because its lines are positions and one wrong line can mean that
+    /// the others are in the wrong slots. [`Self::free_grid_slots_error`] reports it.
+    fn slot_files(&self, setlist: &str) -> Result<SlotFiles> {
+        let stock = self.read_slot_file(setlist, PresetKind::Stock)?;
+        let (grid, grid_invalid) = match self.read_slot_file(setlist, PresetKind::FreeGrid) {
+            Ok(grid) => (grid, false),
+            Err(_) => (vec![None; SETLIST_SLOTS], true),
+        };
+        Ok(SlotFiles {
+            stock,
+            grid,
+            grid_invalid,
+        })
+    }
+
+    /// [`Error::FreeGridSlotsInvalid`] when the `tetrad-setlist` of `setlist` exists but does
+    /// not read or decode (O); then the setlist shows its stock presets only, and each Free Grid
+    /// write into it is refused until the file is fixed.
+    pub fn free_grid_slots_error(&self, setlist: &str) -> Result<()> {
+        match self.slot_files(setlist)?.grid_invalid {
+            true => Err(Error::FreeGridSlotsInvalid(setlist.to_owned())),
+            false => Ok(()),
+        }
+    }
+
+    /// One slot file, with the in-memory repair of [`Self::slots`]. A missing
+    /// `tetrad-setlist` reads as empty (O: it is made with the first Free Grid preset).
+    fn read_slot_file(&self, setlist: &str, kind: PresetKind) -> Result<Vec<Option<String>>> {
         let directory = self.setlist_path(setlist)?;
         let host = self.media.resolve(&directory)?;
-        let mut slots = match read_file(&host.join(SETLIST_FILE), self.limits.max_file_bytes)? {
-            Some(bytes) => decode_setlist(&bytes)?,
+        let file = host.join(kind.slot_file());
+        let mut slots = match read_file(&file, self.limits.max_file_bytes)? {
+            Some(bytes) => decode_slots(kind, &bytes)?,
             None if fs::symlink_metadata(&host).is_ok_and(|meta| meta.is_dir()) => {
                 vec![None; SETLIST_SLOTS]
             }
@@ -367,23 +528,44 @@ impl StockLibrary {
         Ok(slots)
     }
 
-    fn write_slots(&self, setlist: &str, slots: &[Option<String>]) -> Result<()> {
-        Ok(write_atomic(
-            &self.setlist_file(setlist)?,
-            &encode_setlist(slots)?,
-        )?)
+    /// Replaces one slot file atomically. A `tetrad-setlist` with no preset is not made when
+    /// it does not exist (O: a setlist without Free Grid presets keeps only stock files).
+    fn write_slot_file(
+        &self,
+        setlist: &str,
+        kind: PresetKind,
+        slots: &[Option<String>],
+    ) -> Result<()> {
+        let file = self.slot_file_path(setlist, kind)?;
+        if kind == PresetKind::FreeGrid
+            && slots.iter().all(Option::is_none)
+            && fs::symlink_metadata(&file).is_err()
+        {
+            return Ok(());
+        }
+        // (O) A `tetrad-setlist` that does not decode is never overwritten: its Free Grid
+        // presets would lose their slots.
+        if kind == PresetKind::FreeGrid
+            && fs::symlink_metadata(&file).is_ok()
+            && self.read_slot_file(setlist, kind).is_err()
+        {
+            return Err(Error::FreeGridSlotsInvalid(setlist.to_owned()));
+        }
+        Ok(write_atomic(&file, &encode_slots(kind, slots)?)?)
     }
 
-    /// True when a slot of any user setlist names `path`. A setlist that
-    /// cannot be read counts as naming it, so its files are kept.
+    /// True when a slot of any user setlist names `path`, in the slot file of its kind. A
+    /// setlist that cannot be read counts as naming it, so its files are kept.
     fn referenced(&self, path: &str) -> bool {
+        let kind = PresetKind::of(path).unwrap_or(PresetKind::Stock);
         let Ok(setlists) = self.setlists() else {
             return true;
         };
         setlists.iter().any(|setlist| {
-            self.slots(&setlist.name).map_or(true, |slots| {
-                slots.iter().flatten().any(|slot| slot == path)
-            })
+            self.read_slot_file(&setlist.name, kind)
+                .map_or(true, |slots| {
+                    slots.iter().flatten().any(|slot| slot == path)
+                })
         })
     }
 
@@ -401,7 +583,7 @@ impl StockLibrary {
         // A listed path without a directory is left by an interrupted delete.
         folders.retain(|folder| *folder != path);
         fs::create_dir(self.media.resolve(&path)?)?;
-        self.write_slots(name, &vec![None; SETLIST_SLOTS])?;
+        self.write_slot_file(name, PresetKind::Stock, &vec![None; SETLIST_SLOTS])?;
         folders.push(path.clone());
         self.write_lines(MediaFile::UserFolders(Collection::Presets), &folders)?;
         Ok(Setlist {
@@ -413,7 +595,8 @@ impl StockLibrary {
     /// Renames a setlist directory and rewrites every stored path below it:
     /// its slots, `user_preset_folders`, preset favorites and recents, then
     /// the search index. A crash after the directory move leaves slots that
-    /// [`Self::slots`] repairs.
+    /// [`Self::slots`] repairs. `tetrad-setlist` is rewritten after `setlist` (O), with the
+    /// same repair for a crash before it.
     pub fn rename_setlist(&mut self, from: &str, to: &str) -> Result<Saved<()>> {
         let old = self.setlist_path(from)?;
         let new = self.setlist_path(to)?;
@@ -421,18 +604,30 @@ impl StockLibrary {
             return Err(Error::SetlistExists(to.to_owned()));
         }
         let mut folders = self.read_lines(MediaFile::UserFolders(Collection::Presets))?;
-        let slots = self.slots(from)?;
+        let SlotFiles {
+            stock: slots,
+            grid,
+            grid_invalid,
+        } = self.slot_files(from)?;
         let moved = |path: &str| match path.strip_prefix(&old) {
             Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{new}{rest}"),
             _ => path.to_owned(),
         };
+        let renamed_in = |slots: &[Option<String>]| -> Vec<_> {
+            slots
+                .iter()
+                .map(|slot| slot.as_deref().map(moved))
+                .collect()
+        };
         fs::rename(self.media.resolve(&old)?, self.media.resolve(&new)?)?;
         self.crash_point("rename_setlist: slots")?;
-        let renamed: Vec<_> = slots
-            .iter()
-            .map(|slot| slot.as_deref().map(moved))
-            .collect();
-        self.write_slots(to, &renamed)?;
+        let renamed = renamed_in(&slots);
+        self.write_slot_file(to, PresetKind::Stock, &renamed)?;
+        self.crash_point("rename_setlist: grid")?;
+        // (O) A `tetrad-setlist` that does not decode moves with the directory, unchanged.
+        if !grid_invalid {
+            self.write_slot_file(to, PresetKind::FreeGrid, &renamed_in(&grid))?;
+        }
         self.crash_point("rename_setlist: folders")?;
         // An unlisted setlist directory becomes listed under its new path.
         folders.retain(|folder| *folder != new);
@@ -466,12 +661,17 @@ impl StockLibrary {
     /// files a crash left ([`is_temp_file`]), and removes only those. Any other
     /// entry may be a preset file that a slot elsewhere still names, so the
     /// delete is refused with [`Error::SetlistHasFiles`] and nothing changes.
-    /// `user_preset_folders` is updated last.
+    /// `user_preset_folders` is updated last. An empty `tetrad-setlist` goes with the
+    /// `setlist` file; a `.tfg` file that no slot names (unplaced) refuses the delete (O).
     pub fn delete_setlist(&mut self, name: &str) -> Result<()> {
         if name == DEFAULT_SETLIST {
             return Err(Error::Unsupported("the default setlist cannot be deleted"));
         }
-        if self.slots(name)?.iter().any(Option::is_some) {
+        let files = self.slot_files(name)?;
+        if files.grid_invalid {
+            return Err(Error::FreeGridSlotsInvalid(name.to_owned()));
+        }
+        if (files.stock.iter().chain(&files.grid)).any(Option::is_some) {
             return Err(Error::SetlistNotEmpty(name.to_owned()));
         }
         let path = self.setlist_path(name)?;
@@ -480,7 +680,8 @@ impl StockLibrary {
         for entry in fs::read_dir(&directory)? {
             let entry = entry?;
             let file = entry.file_name().to_string_lossy().into_owned();
-            if entry.file_type()?.is_file() && (file == SETLIST_FILE || is_temp_file(&file)) {
+            let slot_file = file == SETLIST_FILE || file == FREE_GRID_SETLIST_FILE;
+            if entry.file_type()?.is_file() && (slot_file || is_temp_file(&file)) {
                 removable.push(entry.path());
             } else {
                 extra.push(file);
@@ -505,13 +706,14 @@ impl StockLibrary {
         self.write_lines(MediaFile::UserFolders(Collection::Presets), &folders)
     }
 
-    /// Loads a `.pb` preset and its optional `.json` sidecar.
+    /// Loads a `.pb` preset and its optional `.json` sidecar, or a Free Grid `.tfg` preset and
+    /// its `.tfg.json` sidecar (O: the same formats).
     pub fn load(&self, path: &str) -> Result<StockPreset> {
         let file = self.preset_file_in(path, true)?;
         let raw = read_file(&file, self.limits.max_file_bytes)?
             .ok_or_else(|| Error::PresetMissing(path.to_owned()))?;
         let document = PresetDocument::parse(&raw, self.limits.preset)?;
-        let sidecar_raw = read_file(&file.with_extension("json"), self.limits.max_file_bytes)?;
+        let sidecar_raw = read_file(&sidecar_of(&file), self.limits.max_file_bytes)?;
         let sidecar = sidecar_raw.as_deref().map(Sidecar::parse).transpose()?;
         Ok(StockPreset {
             path: path.to_owned(),
@@ -522,9 +724,10 @@ impl StockLibrary {
         })
     }
 
-    /// The `.json` sidecar of a user or factory `.pb` preset; `None` when it is absent.
+    /// The sidecar of a user or factory `.pb` preset, or of a Free Grid preset; `None` when it
+    /// is absent.
     pub fn sidecar(&self, path: &str) -> Result<Option<Sidecar>> {
-        let file = self.preset_file_in(path, true)?.with_extension("json");
+        let file = sidecar_of(&self.preset_file_in(path, true)?);
         read_file(&file, self.limits.max_file_bytes)?
             .as_deref()
             .map(Sidecar::parse)
@@ -545,14 +748,15 @@ impl StockLibrary {
         }
     }
 
-    /// Resolves a user preset path, or a factory one when `factory` is allowed.
+    /// Resolves a user preset path, or a factory one when `factory` is allowed. A Free Grid
+    /// preset is always a user preset (O).
     fn preset_file_in(&self, path: &str, factory: bool) -> Result<PathBuf> {
-        if !path.ends_with(".pb") {
+        let Some(kind) = PresetKind::of(path) else {
             return Err(tetrad_storage::Error::DevicePath(path.to_owned()).into());
-        }
+        };
         match &self.factory {
             Some(root) if root.contains(path) => {
-                if factory {
+                if factory && kind == PresetKind::Stock {
                     Ok(root.resolve(path)?)
                 } else {
                     Err(tetrad_storage::Error::ReadOnly.into())
@@ -580,7 +784,7 @@ impl StockLibrary {
         if raw == preset.raw && !sidecar_changed {
             return Ok(StockSave::Unchanged);
         }
-        let json = file.with_extension("json");
+        let json = sidecar_of(&file);
         // The sidecar is staged before the document is renamed: a write error changes nothing,
         // so a sidecar never describes a document it did not come with (as `replace_committed`).
         let staged_sidecar = match (&sidecar, sidecar_changed) {
@@ -610,12 +814,22 @@ impl StockLibrary {
     /// while the file exists, a numeric `_<n>` suffix becomes `_<n+1>`, else
     /// `_1` is appended. The 20-character trim ZenUI then applies is not
     /// recovered exactly and is not applied.
-    fn free_preset_path(&self, directory: &str, name: &str) -> Result<String> {
+    ///
+    /// (O) A Free Grid preset takes a free `<name>.tfg` by the same rule: names are unique
+    /// per kind, so `Lead.pb` and `Lead.tfg` can exist together. Its sidecar must be free
+    /// too, and a stock name that ends in `.tfg` needs a free sidecar, because the sidecar of
+    /// `Lead.tfg.pb` is `Lead.tfg.json`, the sidecar name of `Lead.tfg`.
+    fn free_preset_path(&self, directory: &str, name: &str, kind: PresetKind) -> Result<String> {
+        let extension = kind.extension();
         let mut base = name.to_owned();
         for _ in 0..=SETLIST_SLOTS * 4 {
-            check_name(&format!("{base}.pb"))?;
-            let path = format!("{directory}/{base}.pb");
-            if fs::symlink_metadata(self.media.resolve(&path)?).is_err() {
+            check_name(&format!("{base}.{extension}"))?;
+            let path = format!("{directory}/{base}.{extension}");
+            let file = self.media.resolve(&path)?;
+            let shares_sidecar = kind == PresetKind::FreeGrid || base.ends_with(".tfg");
+            let free = fs::symlink_metadata(&file).is_err()
+                && !(shares_sidecar && fs::symlink_metadata(sidecar_of(&file)).is_ok());
+            if free {
                 return Ok(path);
             }
             base = match base.rsplit_once('_') {
@@ -632,7 +846,7 @@ impl StockLibrary {
     /// Stores a new preset file and its sidecar (ZenUI always writes one; see
     /// [`Sidecar::new_preset`]) in an empty slot, named after the preset by
     /// `free_preset_path`. The setlist is written after the files. Returns the
-    /// new path.
+    /// new path. A slot that holds a Free Grid preset is occupied (O).
     pub fn store(
         &mut self,
         setlist: &str,
@@ -641,18 +855,54 @@ impl StockLibrary {
         document: &PresetDocument,
         sidecar: &Sidecar,
     ) -> Result<Saved<String>> {
-        let mut slots = self.slots(setlist)?;
-        match slots.get(slot) {
-            None => return Err(Error::SlotRange(slot)),
-            Some(Some(_)) => return Err(Error::SlotOccupied(slot)),
-            Some(None) => {}
+        let path = self.store_kind(setlist, slot, name, document, sidecar, PresetKind::Stock)?;
+        let search_index = self.update_search_index(&[&path], &[]);
+        Ok(Saved {
+            value: path,
+            search_index,
+        })
+    }
+
+    /// [`Self::store`] for a Free Grid preset (O): a free `<name>.tfg` and its `.tfg.json`
+    /// sidecar, then the `tetrad-setlist` line (the file is made when it does not exist). The
+    /// slot must be empty in both slot files. Favorites, recents and search do not change.
+    pub fn store_free_grid(
+        &mut self,
+        setlist: &str,
+        slot: usize,
+        name: &str,
+        document: &PresetDocument,
+        sidecar: &Sidecar,
+    ) -> Result<String> {
+        self.store_kind(setlist, slot, name, document, sidecar, PresetKind::FreeGrid)
+    }
+
+    fn store_kind(
+        &mut self,
+        setlist: &str,
+        slot: usize,
+        name: &str,
+        document: &PresetDocument,
+        sidecar: &Sidecar,
+        kind: PresetKind,
+    ) -> Result<String> {
+        let mut files = self.slot_files(setlist)?;
+        if kind == PresetKind::FreeGrid && files.grid_invalid {
+            return Err(Error::FreeGridSlotsInvalid(setlist.to_owned()));
         }
-        let path = self.free_preset_path(&self.setlist_path(setlist)?, name)?;
+        if slot >= SETLIST_SLOTS {
+            return Err(Error::SlotRange(slot));
+        }
+        if !files.is_free(slot) {
+            return Err(Error::SlotOccupied(slot));
+        }
+        let path = self.free_preset_path(&self.setlist_path(setlist)?, name, kind)?;
         let file = self.media.resolve(&path)?;
         write_atomic(&file, &document.to_bytes())?;
-        write_atomic(&file.with_extension("json"), &sidecar.encode())?;
+        write_atomic(&sidecar_of(&file), &sidecar.encode())?;
+        let slots = files.file_mut(kind);
         slots[slot] = Some(path.clone());
-        if let Err(error) = self.write_slots(setlist, &slots) {
+        if let Err(error) = self.write_slot_file(setlist, kind, slots) {
             // The path was free, so both files are ours: no orphan stays. The setlist can be
             // in place when only its folder sync failed; then the slot names the files.
             if !self.referenced(&path) {
@@ -660,11 +910,7 @@ impl StockLibrary {
             }
             return Err(error);
         }
-        let search_index = self.update_search_index(&[&path], &[]);
-        Ok(Saved {
-            value: path,
-            search_index,
-        })
+        Ok(path)
     }
 
     /// Stores a preset into a slot and replaces what the slot holds (review r20 G4): the new
@@ -673,7 +919,8 @@ impl StockLibrary {
     /// names them). A write error leaves the slot and the old files as they were: both new
     /// files are staged before the sidecar, then the document, is renamed. The file is named
     /// after the preset (`free_preset_path`); when the old file is `<name>.pb` and only this
-    /// slot names it, it is written over in place. An empty slot is [`Self::store`]. A
+    /// slot names it, it is written over in place. An empty slot is [`Self::store`], so a slot
+    /// that holds a Free Grid preset is [`Error::SlotOccupied`] (O). A
     /// failed clean-up after the slot names the new file (favorites, recents, old files) is
     /// an `Err` here; [`Self::store_cloud_preset`] reports it as a `tail_error`.
     pub fn replace(
@@ -724,10 +971,12 @@ impl StockLibrary {
             && !self.named_by_another_slot(&old, setlist, slot);
         let path = match in_place {
             true => old.clone(),
-            false => self.free_preset_path(&self.setlist_path(setlist)?, name)?,
+            false => {
+                self.free_preset_path(&self.setlist_path(setlist)?, name, PresetKind::Stock)?
+            }
         };
         let file = self.media.resolve(&path)?;
-        let json = file.with_extension("json");
+        let json = sidecar_of(&file);
         let bytes = match rehash {
             true => hashed(document, &path)?.to_bytes(),
             false => document.to_bytes(),
@@ -754,7 +1003,7 @@ impl StockLibrary {
         }
         if !in_place {
             slots[slot] = Some(path.clone());
-            if let Err(error) = self.write_slots(setlist, &slots) {
+            if let Err(error) = self.write_slot_file(setlist, PresetKind::Stock, &slots) {
                 let _ = remove_preset_files(&file);
                 return Err(error);
             }
@@ -835,25 +1084,26 @@ impl StockLibrary {
     /// recents follow and the old files go (inferred from the stock naming
     /// rule). Returns the new path. The setlist write is the commit point: a
     /// later failed step is [`Committed::tail_error`], and the new path holds.
+    ///
+    /// A Free Grid preset (O) goes to a free `<name>.tfg` by the same steps, with
+    /// `tetrad-setlist` as the commit point; it has no favorites, recents or search entry.
     pub fn rename_preset(
         &mut self,
         setlist: &str,
         slot: usize,
         name: &str,
     ) -> Result<Committed<String>> {
-        let mut slots = self.slots(setlist)?;
-        let old = slots
-            .get(slot)
-            .ok_or(Error::SlotRange(slot))?
-            .clone()
-            .ok_or(Error::SlotEmpty(slot))?;
+        let mut files = self.slot_files(setlist)?;
+        let held = files.held(slot)?;
+        let (kind, old) = (held.kind(), held.path().to_owned());
         let mut preset = self.load(&old)?;
         preset.document.rename(name)?;
         preset
             .sidecar
             .get_or_insert_with(Sidecar::default)
             .set_text("name", name);
-        if old == format!("{}/{name}.pb", self.setlist_path(setlist)?) {
+        let directory = self.setlist_path(setlist)?;
+        if old == format!("{directory}/{name}.{}", kind.extension()) {
             self.save(&mut preset)?;
             return Ok(Committed {
                 value: old,
@@ -862,14 +1112,11 @@ impl StockLibrary {
             });
         }
         let old_file = self.preset_file(&old)?;
-        let new = self.free_preset_path(&self.setlist_path(setlist)?, name)?;
+        let new = self.free_preset_path(&directory, name, kind)?;
         let new_file = self.media.resolve(&new)?;
         // Both files are staged before either is renamed: a write error changes nothing.
         let staged_sidecar = match &preset.sidecar {
-            Some(sidecar) => Some(Staged::write(
-                &new_file.with_extension("json"),
-                &sidecar.encode(),
-            )?),
+            Some(sidecar) => Some(Staged::write(&sidecar_of(&new_file), &sidecar.encode())?),
             None => None,
         };
         Staged::write(&new_file, &preset.document.to_bytes())?.commit()?;
@@ -880,8 +1127,9 @@ impl StockLibrary {
             let _ = fs::remove_file(&new_file);
             return Err(error.into());
         }
+        let slots = files.file_mut(kind);
         slots[slot] = Some(new.clone());
-        if let Err(error) = self.write_slots(setlist, &slots) {
+        if let Err(error) = self.write_slot_file(setlist, kind, slots) {
             // The setlist can be in place when only its folder sync failed; then the slot
             // names the new files.
             if !self.referenced(&new) {
@@ -896,18 +1144,20 @@ impl StockLibrary {
             if !unnamed {
                 return Ok(());
             }
-            for list in PRESET_LISTS {
-                let entries: Vec<_> = self
-                    .items(list)?
-                    .into_iter()
-                    .map(|mut entry| {
-                        if entry.item == old {
-                            entry.item.clone_from(&new);
-                        }
-                        entry
-                    })
-                    .collect();
-                self.write_items(list, &entries)?;
+            if kind == PresetKind::Stock {
+                for list in PRESET_LISTS {
+                    let entries: Vec<_> = self
+                        .items(list)?
+                        .into_iter()
+                        .map(|mut entry| {
+                            if entry.item == old {
+                                entry.item.clone_from(&new);
+                            }
+                            entry
+                        })
+                        .collect();
+                    self.write_items(list, &entries)?;
+                }
             }
             remove_preset_files(&old_file)
         })();
@@ -919,14 +1169,27 @@ impl StockLibrary {
         })
     }
 
-    /// Swaps two slots of one setlist (a move onto an empty slot).
+    /// Swaps two slots of one setlist (a move onto an empty slot), in both slot files:
+    /// `setlist` first, then `tetrad-setlist` when a Free Grid preset moves (O). A crash
+    /// between the two writes leaves one slot that both files name; [`Self::repair_free_grid`]
+    /// resolves it, and no file is lost.
     pub fn swap_slots(&mut self, setlist: &str, a: usize, b: usize) -> Result<()> {
-        let mut slots = self.slots(setlist)?;
+        let SlotFiles {
+            mut stock,
+            mut grid,
+            ..
+        } = self.slot_files(setlist)?;
         if a >= SETLIST_SLOTS || b >= SETLIST_SLOTS {
             return Err(Error::SlotRange(a.max(b)));
         }
-        slots.swap(a, b);
-        self.write_slots(setlist, &slots)
+        stock.swap(a, b);
+        self.write_slot_file(setlist, PresetKind::Stock, &stock)?;
+        if grid[a] != grid[b] {
+            self.crash_point("swap_slots: grid")?;
+            grid.swap(a, b);
+            self.write_slot_file(setlist, PresetKind::FreeGrid, &grid)?;
+        }
+        Ok(())
     }
 
     /// Exchanges the presets of slot `slot_a` of setlist `a` and slot `slot_b` of setlist `b`
@@ -945,6 +1208,14 @@ impl StockLibrary {
     /// by no slot. Names stay (O: stock names the copy after its new file, `0x21efd8`, which
     /// write-first would turn into `<name>_1` while the old file still exists).
     ///
+    /// (O) Each preset keeps its kind: a Free Grid preset becomes a new `.tfg` and its line
+    /// goes to `tetrad-setlist`. When one side is a stock preset and the other a Free Grid
+    /// preset, all four slot files change. The writes that only add a line go first, so each
+    /// preset stays named after every single write; a crash then leaves at most slots that
+    /// both files name, which [`Self::repair_free_grid`] resolves. A rollback writes the
+    /// files back in reverse order. A receiving slot that both files name already is
+    /// [`Error::SlotConflict`].
+    ///
     /// Returns the new path of each preset: first the preset of `a` (now in `b`), then the
     /// preset of `b` (now in `a`). After the write of `b` the swap is done: a failed favorites,
     /// recents or old-file step is [`Committed::tail_error`] (review r30 C2). Both slots must
@@ -961,15 +1232,20 @@ impl StockLibrary {
                 "a swap between two slots of one setlist",
             ));
         }
-        let held = |slots: &[Option<String>], slot: usize| {
-            slots
-                .get(slot)
-                .ok_or(Error::SlotRange(slot))?
-                .clone()
-                .ok_or(Error::SlotEmpty(slot))
+        let (files_a, files_b) = (self.slot_files(a)?, self.slot_files(b)?);
+        let (held_a, held_b) = (files_a.held(slot_a)?, files_b.held(slot_b)?);
+        let (kind_a, kind_b) = (held_a.kind(), held_b.kind());
+        // The slot takes the other kind, and its line of that kind names another preset.
+        let conflict = |files: &SlotFiles, slot: usize, old: PresetKind, new: PresetKind| {
+            old != new && files.file(new)[slot].is_some()
         };
-        let (before_a, mut slots_b) = (self.slots(a)?, self.slots(b)?);
-        let (old_a, old_b) = (held(&before_a, slot_a)?, held(&slots_b, slot_b)?);
+        if conflict(&files_a, slot_a, kind_a, kind_b) {
+            return Err(Error::SlotConflict(slot_a));
+        }
+        if conflict(&files_b, slot_b, kind_b, kind_a) {
+            return Err(Error::SlotConflict(slot_b));
+        }
+        let (old_a, old_b) = (held_a.path().to_owned(), held_b.path().to_owned());
         let (preset_a, preset_b) = (self.load(&old_a)?, self.load(&old_b)?);
         let (dir_a, dir_b) = (self.setlist_path(a)?, self.setlist_path(b)?);
         let into_a = self.stage_new(&dir_a, &preset_b)?;
@@ -982,32 +1258,44 @@ impl StockLibrary {
                 return Err(error);
             }
         };
-        let mut slots_a = before_a.clone();
-        slots_a[slot_a] = Some(new_a.clone());
-        slots_b[slot_b] = Some(new_b.clone());
-        if let Err(error) = self.write_slots(a, &slots_a) {
-            let _ = remove_preset_files(&file_a);
-            let _ = remove_preset_files(&file_b);
-            return Err(error);
-        }
-        let second =
-            (self.crash_point("swap_between: b")).and_then(|()| self.write_slots(b, &slots_b));
-        if let Err(error) = second {
-            let dropped_b = remove_preset_files(&file_b).is_ok();
-            let back = (self.crash_point("swap_between: a back"))
-                .and_then(|()| self.write_slots(a, &before_a));
-            if back.is_ok() {
-                let _ = remove_preset_files(&file_a);
-                return Err(error);
+        let after = |files: &SlotFiles, slot: usize, old: PresetKind, new: (PresetKind, &str)| {
+            let mut after = files.clone();
+            after.file_mut(old)[slot] = None;
+            after.file_mut(new.0)[slot] = Some(new.1.to_owned());
+            after
+        };
+        let after_a = after(&files_a, slot_a, kind_a, (kind_b, &new_a));
+        let after_b = after(&files_b, slot_b, kind_b, (kind_a, &new_b));
+        let mut writes = Vec::with_capacity(4);
+        for (setlist, before, after) in [(a, &files_a, &after_a), (b, &files_b, &after_b)] {
+            for kind in [PresetKind::Stock, PresetKind::FreeGrid] {
+                if before.file(kind) != after.file(kind) {
+                    writes.push(SlotWrite {
+                        setlist,
+                        kind,
+                        before: before.file(kind),
+                        after: after.file(kind),
+                    });
+                }
             }
-            // `a` names the copy of `b`: preset `a` (and the copy of it, when it could not be
-            // dropped) is in no setlist now.
-            let orphans = std::iter::once(old_a).chain((!dropped_b).then_some(new_b));
-            return Err(Error::SwapIncomplete {
-                error: Box::new(error),
-                orphans: orphans.collect(),
-            });
         }
+        // Stable: a stock-only or Free-Grid-only swap keeps the order `a`, then `b`.
+        writes.sort_by_key(|write| !write.only_adds());
+        /// The crash points before the second, third and fourth write.
+        const STEPS: [&str; 3] = ["swap_between: b", "swap_between: c", "swap_between: d"];
+        for (index, write) in writes.iter().enumerate() {
+            let step = match index.checked_sub(1).and_then(|step| STEPS.get(step)) {
+                Some(step) => self.crash_point(step),
+                None => Ok(()),
+            };
+            let written =
+                step.and_then(|()| self.write_slot_file(write.setlist, write.kind, write.after));
+            if let Err(error) = written {
+                let new = [(&new_b, file_b.as_path()), (&new_a, file_a.as_path())];
+                return Err(self.undo_swap(&writes[..index], error, new, [&old_a, &old_b]));
+            }
+        }
+        drop(writes);
         let mut removed = Vec::new();
         let moves = [(&old_a, &new_b, &dir_b), (&old_b, &new_a, &dir_a)];
         let tail_error = self.swap_tail(moves, &mut removed).err();
@@ -1018,6 +1306,50 @@ impl StockLibrary {
             search_index,
             tail_error,
         })
+    }
+
+    /// The rollback of a [`Self::swap_between`] write that failed after the writes `done`. A
+    /// new file that no done write names goes first (review r30 C3: it frees space for the
+    /// next write); then the done writes go back in reverse order, then the other new files.
+    /// When a write-back fails, [`Error::SwapIncomplete`] names each old or new preset file
+    /// that is on disk and that no slot names now.
+    fn undo_swap(
+        &self,
+        done: &[SlotWrite<'_>],
+        error: Error,
+        new: [(&String, &Path); 2],
+        old: [&String; 2],
+    ) -> Error {
+        let named = |path: &str| {
+            done.iter()
+                .any(|write| write.after.iter().flatten().any(|named| named == path))
+        };
+        for (path, file) in new {
+            if !named(path) {
+                let _ = remove_preset_files(file);
+            }
+        }
+        let back = done.iter().rev().try_for_each(|write| {
+            self.crash_point("swap_between: a back")?;
+            self.write_slot_file(write.setlist, write.kind, write.before)
+        });
+        if back.is_ok() {
+            for (_, file) in new {
+                let _ = remove_preset_files(file);
+            }
+            return error;
+        }
+        let on_disk = |path: &str| {
+            (self.media.resolve(path)).is_ok_and(|file| fs::symlink_metadata(file).is_ok())
+        };
+        let orphans = (old.into_iter().chain(new.map(|(path, _)| path)))
+            .filter(|path| on_disk(path) && !self.referenced(path))
+            .cloned()
+            .collect();
+        Error::SwapIncomplete {
+            error: Box::new(error),
+            orphans,
+        }
     }
 
     /// The steps of [`Self::swap_between`] after both setlist writes, for each `(old, new,
@@ -1044,15 +1376,16 @@ impl StockLibrary {
         Ok(())
     }
 
-    /// Stages `preset` as a new file in `directory`: a free `<name>.pb` (`free_preset_path`)
-    /// named after the preset ([`stored_name`]), its hash the id of that path (`0x21ee8c` →
-    /// `0x2e1244`), and its sidecar (stock always writes one, `0x21eda0`). Nothing is renamed
-    /// into place yet.
+    /// Stages `preset` as a new file of its kind in `directory`: a free `<name>.pb` or
+    /// `<name>.tfg` (`free_preset_path`) named after the preset ([`stored_name`]), its hash the
+    /// id of that path (`0x21ee8c` → `0x2e1244`), and its sidecar (stock always writes one,
+    /// `0x21eda0`). Nothing is renamed into place yet.
     fn stage_new(&self, directory: &str, preset: &StockPreset) -> Result<NewPreset> {
         let sidecar = preset.sidecar.clone().unwrap_or_default();
         let name = stored_name(&preset.document, Some(&sidecar))
             .unwrap_or_else(|| stem(&preset.path).to_owned());
-        self.stage_named(directory, &name, &preset.document, &sidecar)
+        let kind = PresetKind::of(&preset.path).unwrap_or(PresetKind::Stock);
+        self.stage_named(directory, &name, &preset.document, &sidecar, kind)
     }
 
     fn stage_named(
@@ -1061,11 +1394,12 @@ impl StockLibrary {
         name: &str,
         document: &PresetDocument,
         sidecar: &Sidecar,
+        kind: PresetKind,
     ) -> Result<NewPreset> {
-        let path = self.free_preset_path(directory, name)?;
+        let path = self.free_preset_path(directory, name, kind)?;
         let file = self.media.resolve(&path)?;
         let document = Staged::write(&file, &hashed(document, &path)?.to_bytes())?;
-        let sidecar = Staged::write(&file.with_extension("json"), &sidecar.encode())?;
+        let sidecar = Staged::write(&sidecar_of(&file), &sidecar.encode())?;
         Ok(NewPreset {
             path,
             file,
@@ -1075,23 +1409,25 @@ impl StockLibrary {
     }
 
     /// Empties a slot. When no other slot names the same path, favorites and
-    /// recents that name it are dropped and its preset files are deleted.
+    /// recents that name it are dropped and its preset files are deleted. A Free Grid preset
+    /// (O) leaves `tetrad-setlist`; it has no favorites or recents.
     pub fn delete(&mut self, setlist: &str, slot: usize) -> Result<Saved<()>> {
-        let mut slots = self.slots(setlist)?;
-        let path = slots
-            .get_mut(slot)
-            .ok_or(Error::SlotRange(slot))?
-            .take()
-            .ok_or(Error::SlotEmpty(slot))?;
+        let mut files = self.slot_files(setlist)?;
+        let held = files.held(slot)?;
+        let (kind, path) = (held.kind(), held.path().to_owned());
         let file = self.preset_file(&path)?;
-        self.write_slots(setlist, &slots)?;
+        let slots = files.file_mut(kind);
+        slots[slot] = None;
+        self.write_slot_file(setlist, kind, slots)?;
         if self.referenced(&path) {
             return Ok(Saved {
                 value: (),
                 search_index: None,
             });
         }
-        self.forget_items(&path)?;
+        if kind == PresetKind::Stock {
+            self.forget_items(&path)?;
+        }
         remove_preset_files(&file)?;
         Ok(Saved {
             value: (),
@@ -1182,7 +1518,8 @@ impl StockLibrary {
     /// point there). The user search index is rebuilt empty (`0x007699e8`);
     /// its files go first, because [`Self::rebuild_search_index`] keeps earlier
     /// capture entries and the captures go with `zenui.db`, which the caller
-    /// recreates. `recentSearches` is a separate reset step.
+    /// recreates. `recentSearches` is a separate reset step. The Free Grid files go with the
+    /// `Presets` tree, as the user presets do (O).
     pub fn factory_reset(&mut self) -> Result<Saved<()>> {
         remove_if_present(&self.media.file(MediaFile::UserFolders(Collection::Presets)))?;
         for collection in [Collection::Presets, Collection::Captures, Collection::Irs] {
@@ -1229,10 +1566,39 @@ fn remove_if_present(file: &std::path::Path) -> Result<()> {
     }
 }
 
-/// Removes a `.pb` file and its sidecar; absent files are fine.
-fn remove_preset_files(file: &std::path::Path) -> Result<()> {
-    remove_if_present(&file.with_extension("json"))?;
+/// Removes a `.pb` or `.tfg` file and its sidecar; absent files are fine.
+fn remove_preset_files(file: &Path) -> Result<()> {
+    remove_if_present(&sidecar_of(file))?;
     remove_if_present(file)
+}
+
+/// The sidecar of a preset file: `<name>.json` beside `<name>.pb` (stock), and
+/// `<name>.tfg.json` beside `<name>.tfg` (O), so that `Lead.pb` and `Lead.tfg` never share
+/// one.
+fn sidecar_of(file: &Path) -> PathBuf {
+    if file.extension().is_some_and(|extension| extension == "tfg") {
+        let mut sidecar = file.as_os_str().to_owned();
+        sidecar.push(".json");
+        PathBuf::from(sidecar)
+    } else {
+        file.with_extension("json")
+    }
+}
+
+/// One slot file write of [`StockLibrary::swap_between`], with the content to write back.
+struct SlotWrite<'a> {
+    setlist: &'a str,
+    kind: PresetKind,
+    before: &'a [Option<String>],
+    after: &'a [Option<String>],
+}
+
+impl SlotWrite<'_> {
+    /// The write only adds lines, so it leaves every preset that the file named before.
+    fn only_adds(&self) -> bool {
+        (self.before.iter().zip(self.after))
+            .all(|(before, after)| before.is_none() || before == after)
+    }
 }
 
 /// A preset staged at a free path by `StockLibrary::stage_new`.
@@ -1249,7 +1615,7 @@ impl NewPreset {
     fn commit(self) -> Result<(String, PathBuf)> {
         self.sidecar.commit()?;
         if let Err(error) = self.document.commit() {
-            let _ = fs::remove_file(self.file.with_extension("json"));
+            let _ = fs::remove_file(sidecar_of(&self.file));
             return Err(error.into());
         }
         Ok((self.path, self.file))
@@ -1281,10 +1647,12 @@ fn stored_name(document: &PresetDocument, sidecar: Option<&Sidecar>) -> Option<S
     }
 }
 
-/// The file stem of a `.pb` device path.
+/// The file stem of a `.pb` or `.tfg` device path.
 fn stem(path: &str) -> &str {
     let file = path.rsplit('/').next().unwrap_or(path);
-    file.strip_suffix(".pb").unwrap_or(file)
+    (file.strip_suffix(".pb"))
+        .or_else(|| file.strip_suffix(".tfg"))
+        .unwrap_or(file)
 }
 
 /// Where a capture key resolves (`local_nc_root` items, preset references).

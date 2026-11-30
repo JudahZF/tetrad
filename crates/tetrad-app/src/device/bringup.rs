@@ -472,6 +472,10 @@ impl RunOptions {
             {
                 Some("a preset save without --persist")
             }
+            #[cfg(feature = "dev")]
+            Effect::CreateFreeGrid { .. } if !self.persist => {
+                Some("a Free Grid preset write without --persist")
+            }
             Effect::Action(
                 Action::CreateSetlist(_)
                 | Action::DeletePreset { .. }
@@ -491,7 +495,10 @@ impl RunOptions {
                 | Action::DuplicateMediaFolder { .. }
                 | Action::SetSavingDestination { .. }
                 | Action::PinModel { .. }
-                | Action::RestoreQuarantinedCapture { .. },
+                | Action::RestoreQuarantinedCapture { .. }
+                | Action::RepairFreeGrid { .. }
+                | Action::NewFreeGrid { .. }
+                | Action::ConvertToFreeGrid { .. },
             ) if !self.persist => Some("a library write without --persist"),
             Effect::Hal(HalCommand::Set(setting, _))
                 if !self.allow_phantom

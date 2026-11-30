@@ -4,6 +4,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, TextInput, View } from "react-native";
 import type { BlockModel } from "@/lib/preset/edit";
+import { STRUCTURAL_REFUSAL } from "@/lib/preset/free-grid";
 import { CATEGORIES, type Category, blockAt, parseSlot } from "@/lib/preset/model";
 import { useUnit } from "@/state/unit";
 import { BlockTile } from "@/ui/BlockTile";
@@ -37,6 +38,13 @@ export default function AddBlock() {
   }, [blocks, query, category]);
 
   if (!slot) return null;
+  if (preset?.freeGrid != null) {
+    return (
+      <Screen title="Add block" right={<Button icon="close" kind="ghost" onPress={() => router.back()} />}>
+        <Empty icon="grid" title="Add blocks on the unit" detail={STRUCTURAL_REFUSAL} />
+      </Screen>
+    );
+  }
 
   const add = (model: BlockModel) => {
     edit({ kind: "add", to: slot, model: model.model });

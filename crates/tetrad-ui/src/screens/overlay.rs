@@ -50,6 +50,7 @@ pub(super) fn layout(ui: &UiState, l: &mut Layout) {
             Overlay::Confirm(Confirm::CaptureOverwrite) => capture_overwrite(ui, l),
             Overlay::Confirm(Confirm::CaptureUploadOverwrite) => capture_upload_overwrite(ui, l),
             Overlay::Confirm(Confirm::UpdateBackup(id)) => update_backup(ui, l, *id),
+            Overlay::Confirm(Confirm::MoveCanvasBlock { wires, .. }) => move_block(l, *wires),
             Overlay::IrExists { .. } => ir_exists(l),
             Overlay::DownloadOverwrite { .. } => download_overwrite(ui, l),
             Overlay::Confirm(Confirm::InternetCheck) => internet_check(ui, l),
@@ -147,6 +148,9 @@ fn trigger(overlay: &Overlay) -> Option<Control> {
             row: *row,
             output: true,
         },
+        Overlay::Choice(ChoicePurpose::CanvasAdd(cell)) => {
+            Control::FreeGrid(FreeGridControl::Cell(*cell))
+        }
         Overlay::Choice(ChoicePurpose::SettingsGroup) => Control::Setting(SettingControl::Groups),
         Overlay::Choice(ChoicePurpose::Extension(setting)) => {
             Control::Extension(ExtensionControl::Setting(*setting))
@@ -332,6 +336,28 @@ fn main_menu(ui: &UiState, l: &mut Layout, _anchor: Option<Rect>) {
         // tap on its block.
         item(MenuAction::Settings, "Settings".into(), Icon::Gear, true),
     ];
+    // Owned (Tetrad): the Free Grid entries, after Create New, while the device offers them
+    // (dev builds). Convert takes a loaded stock preset.
+    if s.free_grid_menu {
+        let stock = s.preset_id.is_some() && s.free_grid.is_none();
+        rows.splice(
+            2..2,
+            [
+                item(
+                    MenuAction::NewFreeGrid,
+                    "New Free Grid preset".into(),
+                    Icon::Spark,
+                    true,
+                ),
+                item(
+                    MenuAction::ConvertToFreeGrid,
+                    "Convert to Free Grid".into(),
+                    Icon::Grid,
+                    stock,
+                ),
+            ],
+        );
+    }
     // Owned (Tetrad): while Remote runs and its "Show PIN in menu" switch is on, the PIN is the
     // first row of the menu, so that it shows as soon as the menu opens. A tap opens
     // Settings → Tetrad → Remote.
@@ -447,14 +473,21 @@ fn popup(ui: &UiState, l: &mut Layout, kind: &MenuKind, anchor: Option<Rect>) {
             (MenuAction::AddDevice, "Add device", true),
             (MenuAction::PasteDevice, "Paste device", s.clipboard),
         ],
-        MenuKind::Port { output, .. } => vec![
-            if *output {
+        MenuKind::Port { output, .. } => {
+            let mut items = vec![if *output {
                 (MenuAction::ChangeOutput, "CHANGE OUTPUT", true)
             } else {
                 (MenuAction::ChangeInput, "CHANGE INPUT", true)
-            },
-            (MenuAction::Routing, "Split / Mix", true),
-        ],
+            }];
+            // (O) A Free Grid preset has no stock split or mix points: wires do that. Its
+            // I/O blocks are removed as blocks are.
+            if s.free_grid.is_none() {
+                items.push((MenuAction::Routing, "Split / Mix", true));
+            } else {
+                items.push((MenuAction::RemoveBlock, "Remove block from the grid", true));
+            }
+            items
+        }
         MenuKind::Backup(_) => vec![
             (MenuAction::InstallBackup, "Install backup", true),
             (MenuAction::EditBackupName, "Edit name", true),
@@ -570,6 +603,7 @@ fn confirm(l: &mut Layout, confirm: Confirm) {
             "ACCEPT",
             false,
         ),
+        Confirm::MoveCanvasBlock { .. } => unreachable!("the block move confirm counts its wires"),
         Confirm::Expression(_) => (
             "Expression pedal",
             "Please press the expression pedal up and down to the maximum position then press Save",
@@ -579,6 +613,16 @@ fn confirm(l: &mut Layout, confirm: Confirm) {
     };
     let panel = message_panel(l, title, body);
     confirm_buttons(l, panel, "CANCEL", primary, danger);
+}
+
+/// (O) A Free Grid block move that removes wires: CANCEL / MOVE.
+fn move_block(l: &mut Layout, wires: u8) {
+    let body = match wires {
+        1 => "This move removes 1 connection. A connection must go from left to right.".to_owned(),
+        n => format!("This move removes {n} connections. A connection must go from left to right."),
+    };
+    let panel = message_panel(l, "Move block", &body);
+    confirm_buttons(l, panel, "CANCEL", "MOVE", true);
 }
 
 /// "Automatic internet connectivity check" (`0x5d3818`): the stock text and one button that
@@ -1213,6 +1257,20 @@ fn choice(ui: &UiState, l: &mut Layout, purpose: ChoicePurpose, anchor: Option<R
             Some((options, selected)) => ("", options, selected),
             None => return,
         },
+        ChoicePurpose::CanvasAdd(_) => {
+            let options: Vec<String> = (ui.canvas_add_options().into_iter())
+                .map(|option| match option {
+                    None => "Add device".to_owned(),
+                    Some(WireEnd::Input(row)) => format!("Add Input {}", row.get() + 1),
+                    Some(WireEnd::Output(row)) => format!("Add Output {}", row.get() + 1),
+                    Some(WireEnd::Block(_)) => String::new(),
+                })
+                .collect();
+            let options: Vec<&str> = options.iter().map(String::as_str).collect();
+            let anchor = anchor.unwrap_or_else(|| pointer_anchor(ui));
+            crate::widgets::dropdown_list(l, anchor, &options, None, ui.offset(ListId::Choice));
+            return;
+        }
         ChoicePurpose::SettingsGroup => {
             if let Screen::Settings(page) = ui.screen() {
                 super::settings::group_menu(ui, l, page.group());

@@ -1198,8 +1198,10 @@ version = "0.1.0"
 dependencies = [
  "qc-format",
  "sha2",
+ "tetrad-catalog",
  "tetrad-core",
  "tetrad-dsp-protocol",
+ "tetrad-engine",
  "tetrad-firmware",
  "tetrad-loader",
  "tetrad-media",

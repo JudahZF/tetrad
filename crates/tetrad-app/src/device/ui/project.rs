@@ -264,6 +264,9 @@ pub(super) fn snapshot(state: &State, local: &Local) -> UiSnapshot {
         scene_copy: state.perform.scene_clipboard.is_some(),
         notice: local.notice.clone(),
         dsp_error: state.dsp_fault.is_some_and(|fault| fault.dialog),
+        // (O) Free Grid presets are made only in dev builds until a unit confirms the build
+        // rules (plan section 08).
+        free_grid_menu: cfg!(feature = "dev"),
         ..UiSnapshot::default()
     };
     project_tempo_settings(state, &mut snapshot.settings);
@@ -316,6 +319,7 @@ pub(super) fn snapshot(state: &State, local: &Local) -> UiSnapshot {
                 &local.media,
             );
             project_stomps(&mut snapshot, current, layout, scene);
+            snapshot.free_grid = super::super::free_grid::view(state).map(|view| canvas(&view));
             snapshot.selected_block = local
                 .selected
                 .filter(|&position| instance(layout, position).is_some());
@@ -327,7 +331,8 @@ pub(super) fn snapshot(state: &State, local: &Local) -> UiSnapshot {
                 })
             });
             if let (Some(position), Some(specs)) = (snapshot.selected_block, &state.specs) {
-                snapshot.parameters = parameters(layout, position, scene, specs, &local.media);
+                snapshot.parameters =
+                    parameters(&current.deployment, position, specs, &local.media);
                 if let Some(block) = instance(layout, position) {
                     snapshot.editor_parameters = editor_parameters(block, scene, specs);
                 }
@@ -468,10 +473,14 @@ fn project_library(snapshot: &mut UiSnapshot, library: &LibraryView, bank: u16, 
     };
 }
 
-/// `/media/p4/Presets/My Presets/Light.pb` → `Light`.
+/// `/media/p4/Presets/My Presets/Light.pb` → `Light`; (O) a Free Grid `Light.tfg` too.
 pub(crate) fn preset_title(path: &str) -> String {
     let file = path.rsplit('/').next().unwrap_or(path);
-    file.strip_suffix(".pb").unwrap_or(file).to_owned()
+    (file
+        .strip_suffix(".pb")
+        .or_else(|| file.strip_suffix(".tfg")))
+    .unwrap_or(file)
+    .to_owned()
 }
 
 pub(super) fn slot_of(position: GridPosition) -> Option<Slot> {
@@ -568,6 +577,55 @@ pub(in crate::device) fn project_grid(
                 .find(|port| chain.out_portid == Some(*port as u32))
                 .unwrap_or_default();
         }
+    }
+}
+
+/// (O) The canvas of a Free Grid preset as tetrad-ui shows it: a block is `connected` when it
+/// is deployed (it is on a path from an input to an output and loads DSP code), the wire id is the graph
+/// index, the level is the one of the shown scene.
+fn canvas(view: &super::super::free_grid::GridView) -> tetrad_ui::FreeGridView {
+    use tetrad_engine::graph::Node;
+    let end = |node: Node| {
+        Some(match node {
+            Node::Input(row) => {
+                tetrad_ui::WireEnd::Input(tetrad_ui::Row::new(row.index() as u8).ok()?)
+            }
+            Node::Block(slot) => tetrad_ui::WireEnd::Block(position(slot)?),
+            Node::Output(row) => {
+                tetrad_ui::WireEnd::Output(tetrad_ui::Row::new(row.index() as u8).ok()?)
+            }
+        })
+    };
+    tetrad_ui::FreeGridView {
+        blocks: (view.blocks.iter())
+            .filter_map(|block| {
+                Some(tetrad_ui::CanvasBlock {
+                    slot: position(block.slot)?,
+                    cell: tetrad_ui::CanvasCell::new(block.cell.column(), block.cell.row()).ok()?,
+                    connected: block.deployed,
+                })
+            })
+            .collect(),
+        io: (view.io.iter())
+            .filter_map(|&(node, cell)| {
+                Some(tetrad_ui::IoBlock {
+                    end: end(node)?,
+                    cell: tetrad_ui::CanvasCell::new(cell.column(), cell.row()).ok()?,
+                })
+            })
+            .collect(),
+        wires: (view.wires.iter())
+            .filter_map(|wire| {
+                Some(tetrad_ui::WireView {
+                    id: tetrad_ui::WireId::new(wire.id.index())?,
+                    from: end(wire.from)?,
+                    to: end(wire.to)?,
+                    level: wire.level.clamp(0.0, 1.0),
+                    scene_mode: wire.scene_mode,
+                })
+            })
+            .collect(),
+        latency: view.latency,
     }
 }
 
@@ -777,17 +835,17 @@ pub(crate) fn parameter_kind(scale: &ParameterScale, normalized: f32) -> Option<
 /// parameters show even when the catalog hides them (the stock IR/capture browser is not
 /// recovered; I), with the picked item's name as value text.
 pub(crate) fn parameters(
-    layout: &Layout,
+    deployment: &tetrad_engine::Deployment,
     position: GridPosition,
-    scene: EngineScene,
     specs: &Specs,
     media: &[MediaEntry],
 ) -> Vec<ParameterView> {
+    let (layout, scene) = (deployment.layout(), deployment.scene());
     let (Some(block), Some(slot)) = (instance(layout, position), slot_of(position)) else {
         return Vec::new();
     };
     let mut views = instance_parameters(block, scene, specs, media);
-    sidechain_source(&mut views, layout, slot, block, scene, specs);
+    sidechain_source(&mut views, deployment, slot, block, specs);
     views
 }
 
@@ -796,12 +854,12 @@ pub(crate) fn parameters(
 /// `tetrad_engine::sidechain_steps`). Its list and value text follow the engine's step.
 fn sidechain_source(
     views: &mut [ParameterView],
-    layout: &Layout,
+    deployment: &tetrad_engine::Deployment,
     slot: Slot,
     block: &Instance,
-    scene: EngineScene,
     specs: &Specs,
 ) {
+    let (layout, scene) = (deployment.layout(), deployment.scene());
     let Some(spec) = specs.model(block.model.0) else {
         return;
     };
@@ -817,11 +875,20 @@ fn sidechain_source(
     };
     let names = &param.scale.labels.step_names;
     let fixed = (0..14).map(|step| names.get(step).cloned().unwrap_or_else(|| step.to_string()));
-    let blocks = layout.sidechain_sources(slot).into_iter().map(|source| {
+    // (O) A Free Grid sink lists the blocks in lower canvas columns, named by their cell.
+    let graph = deployment.graph();
+    let sources = super::super::free_grid::sidechain_sources(deployment, slot);
+    let blocks = sources.into_iter().map(|source| {
         let name = (layout.instance(Site::Slot(source)))
             .and_then(|block| specs.model(block.model.0))
             .map_or("", |spec| spec.name.as_str());
-        let (row, column) = (source.row.index() + 1, source.column.index() + 1);
+        let cell = graph
+            .and_then(|graph| graph.blocks.get(&source))
+            .map(|block| block.cell);
+        let (row, column) = match cell {
+            Some(cell) => (usize::from(cell.row()) + 1, usize::from(cell.column()) + 1),
+            None => (source.row.index() + 1, source.column.index() + 1),
+        };
         format!("{name} (R{row} C{column})")
     });
     let choices: Vec<String> = fixed.chain(blocks).collect();

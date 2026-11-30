@@ -1,11 +1,13 @@
-/** Rig: the loaded preset, its scenes and the Grid, live from the unit. */
+/** Rig: the loaded preset, its scenes and the Grid (a block list for a Free Grid preset), live from the unit. */
 
 import { router } from "expo-router";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { View } from "react-native";
+import { readFreeGrid } from "@/lib/preset/free-grid";
 import { CATEGORIES, type Slot, blockAt, liveBypass, liveValue, slotKey } from "@/lib/preset/model";
 import { useUnit } from "@/state/unit";
 import { BlockTile } from "@/ui/BlockTile";
+import { FreeGridList } from "@/ui/FreeGridList";
 import { Grid, SceneStrip } from "@/ui/Grid";
 import { Knob } from "@/ui/Knob";
 import { Button, Card, Empty, Screen, Spinner, T, Toggle } from "@/ui/kit";
@@ -16,6 +18,7 @@ export default function Rig() {
   const palette = usePalette();
   const [selected, setSelected] = useState<Slot | null>({ row: 0, column: 2 });
   const [copying, setCopying] = useState<Slot | null>(null);
+  const freeGrid = useMemo(() => (preset ? readFreeGrid(preset) : null), [preset]);
 
   if (!client?.has("preset")) {
     return (
@@ -61,9 +64,21 @@ export default function Rig() {
     </View>
   );
 
+  const saveButton = <Button label="Save" icon="save" kind="action" disabled={!preset.edited || sending} onPress={() => void save()} />;
+  const scenes = <SceneStrip preset={preset} onScene={(scene) => edit({ kind: "scene", scene })} />;
+
+  if (freeGrid) {
+    return (
+      <Screen title={header} right={saveButton}>
+        {scenes}
+        <FreeGridList preset={preset} grid={freeGrid} onBypass={(at, bypass) => edit({ kind: "bypass", at, bypass })} />
+      </Screen>
+    );
+  }
+
   return (
-    <Screen title={header} right={<Button label="Save" icon="save" kind="action" disabled={!preset.edited || sending} onPress={() => void save()} />} scroll={false}>
-      <SceneStrip preset={preset} onScene={(scene) => edit({ kind: "scene", scene })} />
+    <Screen title={header} right={saveButton} scroll={false}>
+      {scenes}
       <Grid
         preset={preset}
         selected={selected}

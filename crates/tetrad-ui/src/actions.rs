@@ -1,6 +1,7 @@
 //! What each control does once it is known to be visible and enabled.
 
 use crate::layout::ListId;
+use crate::screens::free_grid::Selection;
 use crate::settings::{DeviceAction, SettingKind, SettingsPage};
 use crate::state::{
     ChoicePurpose, Confirm, DirectoryNameEdit, InhibitStatus, LooperSwap, MappingsPage, MediaPick,
@@ -32,6 +33,8 @@ impl UiState {
                 None => return vec![UiCommand::SelectScene { scene }],
             },
             Control::SelectCell(position) => {
+                // (O) A block tap replaces a Free Grid wire or input selection.
+                self.free_grid.selection = None;
                 if !snapshot.occupied(position) {
                     // Stock opens the device list only from a slot in `stateClickable`
                     // (`slotReleasedSlot` `0x59a9c0`); a slot of a row without input stays
@@ -82,6 +85,14 @@ impl UiState {
             Control::SavePreset => return vec![UiCommand::SavePreset],
             Control::Undo => return vec![UiCommand::Undo],
             Control::Redo => return vec![UiCommand::Redo],
+            // (O) On the Free Grid a first tap on an Input block selects it: its port handle
+            // shows. A tap on the selected one opens its menu, as on the stock Grid.
+            Control::Port { row, output: false }
+                if snapshot.free_grid.is_some()
+                    && self.free_grid.selection != Some(Selection::Input(row)) =>
+            {
+                return self.select_on_canvas(Selection::Input(row));
+            }
             Control::Port { row, output } => {
                 self.overlay = Some(Overlay::Menu(MenuKind::Port { row, output }));
             }
@@ -285,6 +296,7 @@ impl UiState {
                 }
             }
             // `0x596c50` clears the mode after any cell tap; `0x59470c` after a tap outside.
+            Control::FreeGrid(control) => return self.free_grid_control(control),
             Control::AddToGrid(cell) => {
                 let Some(media) = self.add_to_grid.take() else {
                     return Vec::new();
@@ -402,6 +414,7 @@ impl UiState {
             });
         self.picker = crate::state::Picker {
             target: Some(position),
+            cell: None,
             replace,
             category,
             query: String::new(),
@@ -418,6 +431,26 @@ impl UiState {
         if self.capture_browser() {
             self.open_capture_browser();
         }
+    }
+
+    /// (O) The device list for a new block on an empty Free Grid cell: the block goes in the
+    /// first empty slot ([`FreeGridCommand::Place`]).
+    pub(crate) fn open_canvas_picker(&mut self, cell: CanvasCell) {
+        let Some(slot) = self.free_slot() else {
+            self.show_toast(crate::screens::free_grid::FULL);
+            return;
+        };
+        self.open_picker(slot, false);
+        self.picker.cell = Some(cell);
+    }
+
+    /// The [`FreeGridCommand::Place`] that comes before a picker add on the Free Grid.
+    pub(crate) fn place(&self) -> Option<UiCommand> {
+        let (position, cell) = (self.picker.target?, self.picker.cell?);
+        (!self.picker.replace).then_some(UiCommand::FreeGrid(FreeGridCommand::Place {
+            position,
+            cell,
+        }))
     }
 
     /// Opens on the folder that holds the current item (matched by display name). A capture
@@ -499,7 +532,8 @@ impl UiState {
                 } else {
                     UiCommand::AddBlock { position, model_id }
                 };
-                let mut commands = vec![command];
+                let mut commands: Vec<_> = self.place().into_iter().collect();
+                commands.push(command);
                 commands.extend(self.pop());
                 return commands;
             }
@@ -512,7 +546,8 @@ impl UiState {
                 let Some(position) = self.picker.target else {
                     return Vec::new();
                 };
-                let mut commands = vec![UiCommand::PasteBlock { position }];
+                let mut commands: Vec<_> = self.place().into_iter().collect();
+                commands.push(UiCommand::PasteBlock { position });
                 commands.extend(self.pop());
                 return commands;
             }
@@ -738,6 +773,7 @@ impl UiState {
                 .get(index)
                 .map(|port| vec![UiCommand::SetRowOutput { row, port: *port }])
                 .unwrap_or_default(),
+            ChoicePurpose::CanvasAdd(cell) => self.choose_canvas_add(cell, index),
             ChoicePurpose::SaveAsSetlist => {
                 match (self.save_as.take(), self.snapshot.setlists.get(index)) {
                     (Some((name, instrument)), Some(setlist)) => vec![UiCommand::SavePresetAs {
@@ -1058,6 +1094,11 @@ impl UiState {
             } else {
                 DevicePresetRequest::Overwrite(preset)
             }),
+            Confirm::MoveCanvasBlock { end, cell, .. } => {
+                vec![UiCommand::FreeGrid(
+                    crate::screens::free_grid::move_command(end, cell),
+                )]
+            }
             Confirm::SettingsPreset {
                 page,
                 preset,
@@ -1197,6 +1238,12 @@ impl UiState {
         let snapshot = &self.snapshot;
         match (kind, action) {
             (_, MenuAction::CreateNew) => return vec![UiCommand::CreatePreset],
+            (_, MenuAction::NewFreeGrid) => {
+                return vec![UiCommand::FreeGrid(FreeGridCommand::NewPreset)];
+            }
+            (_, MenuAction::ConvertToFreeGrid) => {
+                return vec![UiCommand::FreeGrid(FreeGridCommand::Convert)];
+            }
             (_, MenuAction::SaveAs) => {
                 let title = snapshot.preset_title.clone();
                 self.open_keyboard(TextTarget::PresetSaveAs, title);
@@ -1288,6 +1335,15 @@ impl UiState {
             (MenuKind::Port { row, .. }, MenuAction::ChangeOutput) => {
                 let output = snapshot.rows[usize::from(row.get())].output;
                 self.open_choice(ChoicePurpose::RowOutput(row), output as usize);
+            }
+            // (O) "Remove block from the grid" of a Free Grid I/O block.
+            (MenuKind::Port { row, output }, MenuAction::RemoveBlock) => {
+                let end = if output {
+                    WireEnd::Output(row)
+                } else {
+                    WireEnd::Input(row)
+                };
+                return vec![UiCommand::FreeGrid(FreeGridCommand::RemoveIo { end })];
             }
             (MenuKind::Port { row, .. }, MenuAction::Routing) => {
                 self.overlay = Some(Overlay::Routing(row.pair()));

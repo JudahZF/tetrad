@@ -19,5 +19,10 @@ tetrad-media.workspace = true
 # Replies carry signing material, the client id and licence data: receive buffers are zeroed.
 zeroize.workspace = true
 
+[dev-dependencies]
+# The wire level test compares the stock junction push with the engine's Free Grid levels.
+tetrad-catalog.workspace = true
+tetrad-engine.workspace = true
+
 [lints]
 workspace = true

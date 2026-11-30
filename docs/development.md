@@ -180,6 +180,13 @@ Make them again after a UI change:
 cargo run --locked -p tetrad-ui --example render_owned -- readme docs/images
 ```
 
+The `free-grid-*.png` images of [free-grid.md](free-grid.md) come from the frames of a test.
+Make them again in a temporary folder and copy the ones that the page uses:
+
+```sh
+mkdir -p /tmp/frames && TETRAD_FRAME_DIR=/tmp/frames cargo test --locked -p tetrad-ui canvas_frames
+```
+
 `render_owned` with one view name writes that view as PPM to stdout, for a quick look at one
 screen. `render_owned themes <dir>` writes a few views in every built-in theme as PNG.
 

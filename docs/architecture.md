@@ -50,7 +50,7 @@ the stock SHARC DSP firmware that is on the unit.
 | `tetrad-theme` | Themes: the palette of UI colours, the stock palette, built-in themes, and the checked schema of theme files and extension themes |
 | `tetrad-dsp-host` | Shared-memory ring transport, the DSP session, model blob placement, per-model block drivers |
 | `tetrad-loader` | SHARC boot: LDR parsing and the boot plans of both DSP chips |
-| `tetrad-engine` | Preset-to-DSP compiler: routing, core assignment, run lists, latency alignment |
+| `tetrad-engine` | Preset-to-DSP compiler: routing, core assignment, run lists, latency alignment; the owned graph compiler of Free Grid presets (`graph/`) |
 | `tetrad-dsp-protocol` | DSP message codecs |
 | `tetrad-control` | Cortex Control link: report framing, payload codecs, the dispatcher |
 | `tetrad-midi` | MIDI receive and transmit, assignments, clock, program changes |
@@ -120,6 +120,34 @@ sends the generated blob for each core through the stock `BlobLoad` path. A pres
 (`preset::exported`) puts each block's stock placeholder in its slot and a record in field 7002
 (`tetrad_preset::community`); `preset::prepare` restores it. When the set of blocks changes,
 the loaded preset leaves with the old catalog and is recalled with the new one.
+
+## Free Grid compiler
+
+A Free Grid preset ([free-grid.md](free-grid.md)) keeps its blocks in the stock slots and adds a
+graph in the preset field 7004 (`tetrad_preset::graph`): a canvas cell for each block, a cell
+for each Input and Output block on the canvas (at most one of each for each lane), and the
+wires, each with a level for each scene. A lane input or output with no Input or Output block
+is not used. An edit that only moves Input or Output blocks gives the same plan, so it sends no
+DSP operation; it still changes the preset (an undo step, the dirty mark, the saved cells). `tetrad-engine` has two compilers with one output:
+
+- A stock preset takes the ported stock compiler (`route`, `fit`, the router builder), so its
+  plan stays equal to the one of CorOS.
+- A Free Grid preset takes the owned compiler in `tetrad-engine/src/graph/` (owned): `check`
+  (left to right, the limits), `fit` (a bounded search over all 4 cores that keeps the stored
+  or running cores while they fit), `build` (the stock router emitters of `routers.rs`) and
+  `align` (the delays at each mix and output, for each scene).
+
+Both give the same `DeploymentPlan`, so `tetrad-dsp-host` pushes them with the same code. A
+wire level is a router gain (`PlanOp::WireGain`): a level edit, its undo and a scene change are
+gain writes while the routers stay. The test `converted_stock_layouts_compile_to_the_stock_plan`
+(`tetrad-engine/tests/graph.rs`) converts each stock test layout to a graph and compiles it with
+the stock cores: the plan must equal the stock plan. Only new shapes need a unit test.
+
+In `tetrad-app`, `device/free_grid.rs` holds the graph edits (`GridEdit`, each one undo frame;
+a move or removal names a `Node`, so blocks and Input and Output blocks share them),
+the canvas view and the slot conflict rule of the library (`tetrad-library`
+`stock/free_grid.rs`); the UI bridge turns the canvas gestures of `tetrad-ui`
+(`screens/free_grid.rs`) into those edits.
 
 ## Custom footswitch mode
 

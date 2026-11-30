@@ -67,6 +67,18 @@ fn guard(model: &StateModel<'_>) -> DeviceResult<()> {
     Ok(())
 }
 
+/// (O) A Free Grid preset takes no structural edit from Cortex Control (a block added,
+/// changed, moved or deleted, the ports, split and mix points), as a capture preset takes no
+/// Grid edit: Cortex Control shows its blocks in their stock slots without the wires, so it
+/// cannot place them. Value and bypass edits work.
+fn guard_structure(model: &StateModel<'_>) -> DeviceResult<()> {
+    guard(model)?;
+    if crate::device::free_grid::is_loaded(model.state) {
+        return Err(refused("a structural grid edit on a Free Grid preset"));
+    }
+    Ok(())
+}
+
 fn row_of(raw: Option<u32>) -> Option<Row> {
     raw.and_then(|raw| u8::try_from(raw).ok())
         .and_then(|raw| Row::new(raw).ok())
@@ -168,6 +180,7 @@ pub(super) fn delete(model: &mut StateModel<'_>, message: &GridMessage) -> Devic
     let Some(chain) = preset.chains.first() else {
         return stomp_assignments(model, &preset.stomp_mode_assignments, None);
     };
+    guard_structure(model)?;
     let row = row_of(chain.row);
     let column = chain
         .models
@@ -199,7 +212,7 @@ pub(super) fn move_grid(
     model: &mut StateModel<'_>,
     message: &GridMoveMessage,
 ) -> DeviceResult<GridMoved> {
-    guard(model)?;
+    guard_structure(model)?;
     let slot = |row: Option<u32>, column: Option<u32>| {
         Some(Slot {
             row: row_of(Some(row.unwrap_or(0)))?,
@@ -367,6 +380,8 @@ fn chain_update(
     if row.index() % 2 == 1 {
         return Ok(());
     }
+    // A Free Grid preset has no split or mix point.
+    guard_structure(model)?;
     let pair = row.pair();
     if let Some(points) = chain.split_control_points.first() {
         return junction_points(model, row, points, echo);
@@ -433,6 +448,7 @@ fn set_block(
     hash: u32,
     block: &Model,
 ) -> DeviceResult<()> {
+    guard_structure(model)?;
     if let Some(id) = &message.model_preset_to_load {
         return set_model_preset(model, slot, hash, id);
     }
@@ -1111,6 +1127,7 @@ fn notify(model: &mut StateModel<'_>, slot: Slot, echo: &mut GridEcho) -> Device
 /// `0x59d4b4` (input below 15) and `0x59ccc4` (output up to 22), each with a direct undo
 /// frame (`0x59d4e0`, `0x59ccec`; one here), in one compile. No echo.
 fn ports(model: &mut StateModel<'_>, row: Row, chain: &Chain) -> DeviceResult<()> {
+    guard_structure(model)?;
     let mut edits = Vec::new();
     if let Some(raw) = chain.in_portid.filter(|&raw| raw < 0xf) {
         let port = InputPort::from_raw(raw).ok_or_else(|| refused(format!("input {raw}")))?;

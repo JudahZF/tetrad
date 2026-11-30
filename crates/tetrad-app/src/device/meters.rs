@@ -159,7 +159,12 @@ pub fn gate_meters(state: &State) -> [Option<tetrad_ui::GateMeter>; 4] {
         return [None; 4];
     };
     let layout = current.deployment.layout();
-    let fed = tetrad_engine::fed_rows(layout);
+    // (O) No row feeds another in a Free Grid preset: each lane input has its gate, which its
+    // Input block shows when it is on the canvas.
+    let fed = match current.deployment.graph() {
+        Some(_) => [false; 4],
+        None => tetrad_engine::fed_rows(layout),
+    };
     std::array::from_fn(|index| {
         let row = Row::new(index as u8).ok()?;
         let shown = layout.lane(row).input != InputPort::Empty && !fed[index];
