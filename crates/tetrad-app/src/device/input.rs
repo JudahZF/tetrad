@@ -699,7 +699,15 @@ impl Input {
                     act(load(state, stepped_preset(footswitch.current_preset, step)))
                 }),
             FootswitchAction::SelectScene(scene) => match SceneIndex::new(scene.get()) {
-                Ok(scene) => act(Action::SelectScene(scene)),
+                Ok(scene) => {
+                    // In Scene mode switch A..H is scene A..H: the press also sends that
+                    // switch's Preset MIDI Out (the mini sends on the release, not here).
+                    let mut effects = act(Action::SelectScene(scene));
+                    if !state.platform.is_atma() {
+                        effects.extend(stomp_midi(state, scene.index() as u8));
+                    }
+                    effects
+                }
                 Err(_) => Vec::new(),
             },
             // `0x20eec4`: a scene other than the clipboard source takes the copy or swap
