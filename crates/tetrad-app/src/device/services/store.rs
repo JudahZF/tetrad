@@ -487,7 +487,8 @@ impl<P: super::platform::Platform> super::Device<P> {
     ) -> Result<Vec<Effect>, super::DeviceError> {
         let library = (self.state.library.as_ref())
             .ok_or(super::DeviceError::Unavailable("the preset library"))?;
-        let slots = library.presets.slots(setlist)?;
+        // (O) Both slot files: a download never lands on a Free Grid preset's slot.
+        let slots = crate::device::free_grid::SlotPaths::slot_paths(&library.presets, setlist)?;
         let loaded = (self.state.current.as_ref()).and_then(|current| current.path.as_deref());
         let mut checked = Vec::with_capacity(items.len());
         for (index, (id, slot)) in items.iter().enumerate() {
@@ -500,7 +501,9 @@ impl<P: super::platform::Platform> super::Device<P> {
                 None => return Err(tetrad_library::Error::SlotRange(*slot).into()),
                 Some(held) => held.clone(),
             };
-            if held.is_some() && !overwrite {
+            let free_grid = (held.as_deref()).and_then(tetrad_library::stock::PresetKind::of)
+                == Some(tetrad_library::stock::PresetKind::FreeGrid);
+            if held.is_some() && (!overwrite || free_grid) {
                 return Err(tetrad_library::Error::SlotOccupied(*slot).into());
             }
             if held.is_some() && held.as_deref() == loaded {

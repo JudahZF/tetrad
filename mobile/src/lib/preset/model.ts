@@ -85,6 +85,11 @@ export interface Preset {
   grid: (Block | null)[][];
   /** Edits since the last save. */
   edited: boolean;
+  /**
+   * Field 7004 of a Free Grid preset (O), as the unit read it: unchecked data. Absent or null
+   * for a stock preset. Read it with `readFreeGrid` (free-grid.ts).
+   */
+  freeGrid?: unknown;
 }
 
 export type Edit =

@@ -315,6 +315,7 @@ impl<'a> Context<'a> {
             nopoll: self.nopoll,
             preset: self.preset,
             licences,
+            graph: self.deployment.graph(),
         }
     }
 }
@@ -346,6 +347,20 @@ struct Push<'a> {
     nopoll: bool,
     preset: Option<&'a tetrad_preset::Preset>,
     licences: Licences,
+    /// (O) The graph of a Free Grid preset, dormant blocks included: the sidechain source
+    /// lists come from it ([`dsp_graph`]).
+    graph: Option<&'a tetrad_engine::graph::Graph>,
+}
+
+/// (O) The graph the DSP runs: the Free Grid without the blocks that [`Push::layout`] does not
+/// hold (dormant models). Its sidechain source lists are the ones the selectors encode.
+fn dsp_graph(push: Push) -> Option<tetrad_engine::graph::Graph> {
+    let graph = push.graph?;
+    let dormant = (graph.blocks.keys())
+        .filter(|&&slot| push.layout.instance(Site::Slot(slot)).is_none())
+        .copied()
+        .collect();
+    Some(graph.without(&dormant))
 }
 
 /// One grid block after setup.
@@ -1604,6 +1619,9 @@ impl<P: Platform> Dsp<P> {
                     self.blocks.insert(at, setup);
                 }
                 PlanOp::PushJunctions { pair } => push_junctions(push, pair, &mut writes)?,
+                PlanOp::WireGain { at, index, level } => {
+                    writes.push(preblock::wire_gain(target(at)?, index, level));
+                }
                 PlanOp::SetParam { at, index, value } => {
                     writes.push(parameter(target(at)?, index, value));
                 }
@@ -1931,6 +1949,9 @@ impl<P: Platform> Dsp<P> {
                     self.edit_text(push, at, index, &mut writes, &mut pending);
                 }
                 PlanOp::PushJunctions { pair } => push_junctions(push, pair, &mut writes)?,
+                PlanOp::WireGain { at, index, level } => {
+                    writes.push(preblock::wire_gain(target(at)?, index, level));
+                }
                 PlanOp::Junction { site, index } => {
                     let (pair, junction_site, instance) = match site {
                         Site::Splitter(pair) => (pair, JunctionSite::Splitter, site),
@@ -2075,7 +2096,18 @@ impl<P: Platform> Dsp<P> {
                         })
                     })
         });
-        let mut chunks = vec![Vec::new()];
+        // (O) The Free Grid wire levels of the new scene come first, before the blocks, as in
+        // the push. A stock preset has no wire gains.
+        let first = (plan.wire_gains.iter())
+            .map(|gain| {
+                Ok(preblock::wire_gain(
+                    target(gain.at)?,
+                    gain.index,
+                    gain.level.at(push.scene),
+                ))
+            })
+            .collect::<Result<Vec<_>, DspError>>()?;
+        let mut chunks = vec![first];
         let mut open: Option<Placement> = None;
         let mut second_pass = false;
         for step in steps {
@@ -2417,7 +2449,11 @@ fn catalog_parameters(push: Push, slot: Slot, spec: &ModelSpec) -> Vec<CatalogPa
                 piecewise: param.scale.piecewise.clone(),
             };
             if source == Some(param.index) {
-                let steps = tetrad_engine::sidechain_steps(push.layout, slot);
+                // (O) A Free Grid selector lists the blocks to its left on the canvas.
+                let steps = match dsp_graph(push) {
+                    Some(graph) => 14 + graph.sidechain_sources(slot).len() as u32,
+                    None => tetrad_engine::sidechain_steps(push.layout, slot),
+                };
                 info.steps = steps as i32;
                 info.step = 1.0 / steps.saturating_sub(1).max(1) as f32;
             }
@@ -2560,10 +2596,15 @@ fn sidechain_sinks(push: Push) -> Result<Vec<SidechainSink>, DspError> {
             }
         }
     }
-    let live_routes = live_layout
-        .as_ref()
-        .map(|layout| tetrad_engine::route(layout, push.specs))
-        .transpose()?;
+    // (O) A Free Grid decodes the live selector over the graph's source lists.
+    let live_routes = match (live_layout.as_ref(), dsp_graph(push)) {
+        (None, _) => None,
+        (Some(layout), Some(graph)) => Some(
+            tetrad_engine::graph::sidechain_routes(layout, &graph, push.specs)
+                .map_err(|error| DspError::Feature(error.to_string()))?,
+        ),
+        (Some(layout), None) => Some(tetrad_engine::route(layout, push.specs)?.sidechains),
+    };
     let router = |at: Placement| -> Result<LaneRouter, DspError> {
         Ok(LaneRouter {
             target: target(at)?,
@@ -2594,7 +2635,7 @@ fn sidechain_sinks(push: Push) -> Result<Vec<SidechainSink>, DspError> {
             });
         let source = live_routes
             .as_ref()
-            .and_then(|routes| routes.sidechains.iter().find(|route| route.sink == site))
+            .and_then(|routes| routes.iter().find(|route| route.sink == site))
             .map_or(sink.scenes[push.scene.index()].source, |route| {
                 route.scenes[push.scene.index()]
             });

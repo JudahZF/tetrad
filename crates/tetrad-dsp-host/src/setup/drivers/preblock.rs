@@ -92,6 +92,13 @@ fn router_level(value: f32) -> f32 {
     }
 }
 
+/// (O) One Free Grid wire level on a router gain (tetrad-engine `PlanOp::WireGain`): the
+/// thru (5) or output (3) gain of a send, the thru (7) or return (9) gain of a receive. The
+/// level takes the stock Mixer level law, as the Splitter A/B and Mixer levels do.
+pub fn wire_gain(target: DeploymentTarget, index: u32, level: f32) -> DspWrite {
+    DspWrite::parameter(target, index, router_level(level))
+}
+
 /// The junction model a value belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JunctionSite {
@@ -239,6 +246,169 @@ mod tests {
     use tetrad_dsp_protocol::{DspCore, ModuleSlot};
 
     use super::*;
+
+    mod free_grid {
+        use tetrad_catalog::{Catalog, Specs};
+        use tetrad_engine::graph::{GraphFit, compile_graph_with, convert_layout};
+        use tetrad_engine::{
+            Column, CompileOptions, Globals, InputPort, Layout, ModelId, OutputPort, Pair,
+            Placement, Row, SceneIndex, Scened, Slot, compile,
+        };
+
+        use super::*;
+
+        const MODELS: &str = "<Models><Category id='0' name='Drive'>\
+<Model id='1' name='Light' blob='light'><Parameter name='GAIN' type='float' min='0' max='10' defaultValue='5'/></Model></Category>\
+<Category id='10' name='Splitter' hidden='true'><Model id='10004' name='Splitter'><Parameter name='TYPE' type='switch' min='0' max='2' steps='3' defaultValue='0'/><Parameter name='STEREO' type='switch' min='0' max='1' defaultValue='0'/><Parameter name='BALANCE' type='float' min='0' max='10' defaultValue='5'/><Parameter name='LEVEL TO A' type='float' min='MIN_MIXER_DB' max='MAX_MIXER_DB' defaultValue='0'/><Parameter name='LEVEL TO B' type='float' min='MIN_MIXER_DB' max='MAX_MIXER_DB' defaultValue='0'/><Parameter name='FREQUENCY' type='float' min='20' max='20000' defaultValue='400'/><Parameter name='MODE' type='switch' min='0' max='1' defaultValue='0'/></Model><Model id='10003' name='LR Crossover' blob='lr' hidden='true'><Parameter name='FREQ' type='float' min='20' max='20000' defaultValue='20'/><Parameter name='MODE' type='switch' min='0' max='1' defaultValue='0'/></Model></Category>\
+<Category id='11' name='Mixer' hidden='true'><Model id='11000' name='Mixer'><Parameter name='LEVEL A' type='float' min='MIN_MIXER_DB' max='MAX_MIXER_DB' defaultValue='0'/><Parameter name='PAN A' type='float' min='0' max='10' defaultValue='5'/><Parameter name='LEVEL B' type='float' min='MIN_MIXER_DB' max='MAX_MIXER_DB' defaultValue='0'/></Model></Category></Models>";
+        const REPORT: &str = "<ModuleReport><Kernel core='1' cpu='2' dm_heap='0' pm_heap='0' sd_heap='0'/>\
+<Module id='1' name='Light' blob_name='light' category='0' dm_heap='100' pm_heap='10' sd_heap='0' dma='0' dm='10' pm='0' sw='100' nw='0' Latency='16'><Test name='Stimulus High' avg='10'/></Module>\
+<Module id='10003' name='LR Crossover' blob_name='lr' category='10' dm_heap='100' pm_heap='10' sd_heap='0' dma='0' dm='10' pm='0' sw='100' nw='0' Latency='0'><Test name='Stimulus High' avg='1'/></Module></ModuleReport>";
+
+        fn at(placement: Placement) -> DeploymentTarget {
+            target(
+                DspCore::try_from(placement.core.index() as u8).unwrap(),
+                placement.slot.index() as u32,
+            )
+        }
+
+        /// Row 0 splits at column 1 and mixes at column 4 with a block on each path.
+        fn junction_layout(
+            specs: &Specs,
+            splitter: &[(usize, Scened<f32>)],
+            level_a: f32,
+        ) -> Layout {
+            let slot = |row, column| Slot {
+                row: Row::new(row).unwrap(),
+                column: Column::new(column).unwrap(),
+            };
+            let mut layout = Layout::default();
+            layout.lane_mut(Row::new(0).unwrap()).input = InputPort::Input1;
+            layout.lane_mut(Row::new(0).unwrap()).output = OutputPort::Xlr1And2;
+            for (row, column) in [(0, 0), (0, 2), (1, 3), (0, 5)] {
+                layout
+                    .add_block(slot(row, column), ModelId(1), specs)
+                    .unwrap();
+            }
+            let pair = layout.pair_mut(Pair::Upper);
+            pair.split = Some(Column::new(1).unwrap());
+            pair.merge = Some(Column::new(4).unwrap());
+            let mut instance = tetrad_engine::new_instance(specs.model(10_004).unwrap());
+            for &(index, value) in splitter {
+                instance.params[index] = value;
+            }
+            pair.splitter = Some(instance);
+            let mut mixer = tetrad_engine::new_instance(specs.model(11_000).unwrap());
+            mixer.params[0] = Scened::Fixed(level_a);
+            mixer.params[2] = Scened::PerScene([0.2, 0.0, 1.0, 0.5, 0.9, 0.1, 0.3, 0.7]);
+            let mut bypass = [false; 8];
+            bypass[6] = true;
+            mixer.bypass = Scened::PerScene(bypass);
+            pair.mixer = Some(mixer);
+            layout
+        }
+
+        /// Phase 4: a stock Balance or A/B splitter with a Mixer, converted to wire levels,
+        /// gives the stock junction push's gain writes (split 5 and 3, merge 7 and 9) in each
+        /// scene. A/B and Mixer levels are the same values, so the writes are equal bits; a
+        /// Balance level is the nearest wire level to the Balance law, within 1 ppm.
+        #[test]
+        fn wire_levels_give_the_stock_junction_gains() {
+            let specs = Specs::resolve(&Catalog::parse(MODELS, REPORT).unwrap()).unwrap();
+            let options = CompileOptions {
+                globals: Globals {
+                    input_gate: false,
+                    global_eq: false,
+                },
+                ddc: true,
+            };
+            let balance = [(
+                2,
+                Scened::PerScene([0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0, 0.33]),
+            )];
+            let ab = [
+                (0, Scened::Fixed(0.5)),
+                (
+                    3,
+                    Scened::PerScene([0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0, 0.33]),
+                ),
+                (4, Scened::Fixed(0.8)),
+            ];
+            for (name, splitter, exact) in
+                [("balance", &balance[..], false), ("a/b", &ab[..], true)]
+            {
+                let layout = junction_layout(&specs, splitter, 0.6);
+                let stock = compile(&layout, &specs, options).unwrap();
+                let converted = convert_layout(&layout, &specs).unwrap();
+                let fit = GraphFit::from_plan(&stock);
+                let free =
+                    compile_graph_with(&converted.layout, &converted.graph, &specs, options, &fit)
+                        .unwrap();
+                let junction = Junction {
+                    split: stock.routers.split[0].map(at),
+                    merge: stock.routers.merge[0].map(at),
+                    heads: [None, None],
+                };
+                for scene in 0..8u8 {
+                    let scene = SceneIndex::new(scene).unwrap();
+                    let pair = layout.pair(Pair::Upper);
+                    let mut writes = Vec::new();
+                    junction.push_splitter(
+                        &pair.splitter.as_ref().unwrap().dsp_values(scene),
+                        &mut writes,
+                    );
+                    junction
+                        .push_mixer(&pair.mixer.as_ref().unwrap().dsp_values(scene), &mut writes);
+                    let gains =
+                        |writes: &[DspWrite], merge: Option<DeploymentTarget>| -> Vec<(u32, f32)> {
+                            writes
+                                .iter()
+                                .filter_map(|write| match *write {
+                                    DspWrite::Parameter {
+                                        target,
+                                        index,
+                                        value_bits,
+                                    } => {
+                                        let split = Some(target) != merge;
+                                        let gain = if split {
+                                            matches!(index, 3 | 5)
+                                        } else {
+                                            matches!(index, 7 | 9)
+                                        };
+                                        gain.then(|| (index, f32::from_bits(value_bits)))
+                                    }
+                                    _ => None,
+                                })
+                                .collect()
+                        };
+                    let expected = gains(&writes, junction.merge);
+                    let free_merge = free
+                        .wire_gains
+                        .iter()
+                        .find(|g| g.index == 9)
+                        .map(|g| at(g.at));
+                    let written: Vec<DspWrite> = (free.wire_gains.iter())
+                        .map(|gain| wire_gain(at(gain.at), gain.index, gain.level.at(scene)))
+                        .collect();
+                    let actual = gains(&written, free_merge);
+                    assert_eq!(expected.len(), 4, "{name}");
+                    for ((index, want), (got_index, got)) in expected.iter().zip(&actual) {
+                        assert_eq!(index, got_index, "{name}");
+                        let close = (want - got).abs() <= 1e-6 * want.max(1.0);
+                        assert!(
+                            if exact || matches!(index, 7 | 9) {
+                                want.to_bits() == got.to_bits()
+                            } else {
+                                close
+                            },
+                            "{name} scene {} index {index}: stock {want}, wire {got}",
+                            scene.index()
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     fn target(core: DspCore, slot: u32) -> DeploymentTarget {
         DeploymentTarget {

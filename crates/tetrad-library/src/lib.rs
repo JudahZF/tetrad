@@ -91,6 +91,26 @@ pub enum Error {
     SlotEmpty(usize),
     #[error("setlist slot {0} changed after the download started")]
     SlotChanged(usize),
+    /// Both slot files name a preset for this slot (O): run
+    /// [`StockLibrary::repair_free_grid`](crate::stock::StockLibrary::repair_free_grid) first.
+    #[error("setlist slot {0} holds a stock and a Free Grid preset")]
+    SlotConflict(usize),
+    /// A stock file (favorites, recents) would name a Free Grid preset (O). Nothing is
+    /// written.
+    #[error("a stock file cannot name the Free Grid preset {0}")]
+    FreeGridInStockFile(String),
+    /// A copy, move, export or upload would take a Free Grid preset out of its `.tfg` form
+    /// (O): stock CorOS and other units would play it as a stock preset. Nothing is written.
+    #[error("A Free Grid preset cannot leave its own file. Stock units cannot play it.")]
+    FreeGridExport,
+    /// The `tetrad-setlist` file of this setlist does not read or decode (O). The setlist
+    /// shows its stock presets only; Free Grid writes into it are refused, and the file is
+    /// never changed or deleted until it is fixed.
+    #[error(
+        "The Free Grid slot file of setlist \"{0}\" is damaged. Its stock presets work. Fix or \
+         remove the file tetrad-setlist to use its Free Grid presets."
+    )]
+    FreeGridSlotsInvalid(String),
     #[error("unsupported: {0}")]
     Unsupported(&'static str),
     /// The library has no factory root, so it has no factory presets (review r35 G5).

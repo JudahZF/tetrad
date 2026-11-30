@@ -6,8 +6,8 @@ use std::time::Duration;
 use rusqlite::Connection;
 
 use super::media::{
-    MediaRoot, SETLIST_SLOTS, decode_lines, decode_setlist, encode_lines, encode_setlist,
-    write_atomic,
+    MediaRoot, PresetKind, SETLIST_SLOTS, decode_lines, decode_setlist, decode_slots, encode_lines,
+    encode_setlist, encode_slots, write_atomic,
 };
 use super::search_index::{SearchEntry, SearchIndex};
 use super::stock::*;
@@ -306,6 +306,22 @@ fn setlist_files_have_256_slots_with_empty_tokens() {
     assert!(decode_setlist(b"empty\n").is_err());
     assert!(decode_setlist(&b"empty\n".repeat(SETLIST_SLOTS + 1)).is_err());
     assert!(encode_setlist(&slots[1..]).is_err());
+}
+
+/// (O) Each slot file names only presets of its kind: stock `setlist` never names a `.tfg`
+/// file, and `tetrad-setlist` names nothing else.
+#[test]
+fn each_slot_file_names_only_its_own_preset_kind() {
+    let mut stock = vec![None; SETLIST_SLOTS];
+    stock[0] = Some("/media/p4/Presets/A/x.pb".to_owned());
+    let mut grid = vec![None; SETLIST_SLOTS];
+    grid[1] = Some("/media/p4/Presets/A/x.tfg".to_owned());
+    assert!(encode_setlist(&grid).is_err());
+    assert!(encode_slots(PresetKind::FreeGrid, &stock).is_err());
+    let bytes = encode_slots(PresetKind::FreeGrid, &grid).unwrap();
+    assert_eq!(decode_slots(PresetKind::FreeGrid, &bytes).unwrap(), grid);
+    let stock_bytes = encode_setlist(&stock).unwrap();
+    assert!(decode_slots(PresetKind::FreeGrid, &stock_bytes).is_err());
 }
 
 #[test]

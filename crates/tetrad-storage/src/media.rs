@@ -19,6 +19,49 @@ pub const SETLIST_SLOTS: usize = 256;
 /// Token for an unused setlist slot.
 pub const EMPTY_SLOT: &str = "empty";
 
+/// The two preset file types of a setlist directory, each with its own slot file.
+///
+/// (O) Free Grid presets are Tetrad's own: `<name>.tfg` with a `<name>.tfg.json` sidecar,
+/// listed by `tetrad-setlist`. Stock CorOS lists a preset only when a line of `setlist`
+/// names it, so it never sees a Free Grid preset. [`encode_slots`] keeps each kind in its
+/// own file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PresetKind {
+    /// `<name>.pb`, listed by `setlist`.
+    Stock,
+    /// `<name>.tfg`, listed by `tetrad-setlist` (O).
+    FreeGrid,
+}
+
+impl PresetKind {
+    /// The kind of a preset path by its extension; `None` for any other path.
+    pub fn of(path: &str) -> Option<Self> {
+        if path.ends_with(".pb") {
+            Some(Self::Stock)
+        } else if path.ends_with(".tfg") {
+            Some(Self::FreeGrid)
+        } else {
+            None
+        }
+    }
+
+    /// The preset file extension, without the dot.
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Stock => "pb",
+            Self::FreeGrid => "tfg",
+        }
+    }
+
+    /// The slot file of this kind in each setlist directory.
+    pub const fn slot_file(self) -> &'static str {
+        match self {
+            Self::Stock => "setlist",
+            Self::FreeGrid => "tetrad-setlist",
+        }
+    }
+}
+
 /// Fixed stock files directly under `/media/p4` (ZenUI string table VAs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaFile {
@@ -320,8 +363,33 @@ pub fn decode_setlist(bytes: &[u8]) -> Result<Vec<Option<String>>> {
     Ok(slots)
 }
 
-/// Encodes exactly [`SETLIST_SLOTS`] lines, each ended by `\n`.
+/// Decodes the slot file of `kind`: [`decode_setlist`], and for `tetrad-setlist` a line that
+/// names anything but a `.tfg` file is a format error (O: Tetrad writes only those).
+pub fn decode_slots(kind: PresetKind, bytes: &[u8]) -> Result<Vec<Option<String>>> {
+    let slots = decode_setlist(bytes)?;
+    if kind == PresetKind::FreeGrid
+        && slots
+            .iter()
+            .flatten()
+            .any(|path| PresetKind::of(path) != Some(PresetKind::FreeGrid))
+    {
+        return Err(Error::Format(
+            "tetrad-setlist names a file that is not .tfg",
+        ));
+    }
+    Ok(slots)
+}
+
+/// Encodes the stock `setlist` file: exactly [`SETLIST_SLOTS`] lines, each ended by `\n`. A
+/// Free Grid path is refused, so the stock file never names one (O).
 pub fn encode_setlist(slots: &[Option<String>]) -> Result<Vec<u8>> {
+    encode_slots(PresetKind::Stock, slots)
+}
+
+/// Encodes the slot file of `kind` in the stock line format. The stock file refuses a `.tfg`
+/// path; `tetrad-setlist` takes only `.tfg` paths (O). This is the one encoder of both files,
+/// so neither can name a preset of the other kind.
+pub fn encode_slots(kind: PresetKind, slots: &[Option<String>]) -> Result<Vec<u8>> {
     if slots.len() != SETLIST_SLOTS {
         return Err(Error::Format("setlist must have 256 slots"));
     }
@@ -331,6 +399,13 @@ pub fn encode_setlist(slots: &[Option<String>]) -> Result<Vec<u8>> {
         .any(|path| path.is_empty() || path == EMPTY_SLOT)
     {
         return Err(Error::Identity);
+    }
+    let foreign = |path: &String| match kind {
+        PresetKind::Stock => PresetKind::of(path) == Some(PresetKind::FreeGrid),
+        PresetKind::FreeGrid => PresetKind::of(path) != Some(PresetKind::FreeGrid),
+    };
+    if slots.iter().flatten().any(foreign) {
+        return Err(Error::Format("a slot names a preset of the other kind"));
     }
     let lines: Vec<&str> = slots
         .iter()

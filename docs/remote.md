@@ -146,7 +146,8 @@ using.
   because the page cannot tell if the browser kept the file. **Save** (**Save again** after a
   download) reads the same backup again, with no new pack.
 - A backup holds the stock backup set, the same as a cloud backup: presets and setlists (with
-  each preset's own mappings and Custom switches), IRs and captures (in the library database),
+  each preset's own mappings and Custom switches, and the [Free Grid](free-grid.md#files)
+  presets of a setlist), IRs and captures (in the library database),
   plugin presets, the favourites and the stock settings (`ZenjackConfig.ini`). Tetrad's own
   settings (themes, Global mappings, ALL PRESETS switches, extensions, Bluetooth pairings, Remote
   and SSH keys), the Wi-Fi networks, the Cortex Cloud sign-in and plugin licences are not in it.

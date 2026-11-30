@@ -30,6 +30,14 @@ All notable changes to Tetrad are in this file. The version numbers follow
   after the one that the tile names). Double press and combo hints say that only the footswitch
   does them, and mark an unchanged time **(default)**. Gig View shows a double press as
   **Foot 2×** ([docs/footswitch-modes.md](docs/footswitch-modes.md)).
+- **Free Grid** presets, in dev builds only (not tested on a unit yet): blocks on a 12 × 6
+  canvas, with connections from any block to any block to its right, splits and mixes of any
+  size, and a level on each connection that can change with the scene. The input and the
+  output of each lane are Input and Output blocks that you add, move and remove on the canvas.
+  Make one with
+  **⋮ → New Free Grid preset** or **⋮ → Convert to Free Grid**. Stock CorOS does not see these
+  presets; Cortex Control shows their blocks without the connections
+  ([docs/free-grid.md](docs/free-grid.md)).
 
 ### Changed
 

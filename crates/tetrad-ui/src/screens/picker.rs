@@ -63,11 +63,21 @@ fn backdrop(ui: &UiState, l: &mut Layout) {
     l.push(Rect::new(0, 0, WIDTH, HEIGHT), "", Look::Fill(p.canvas));
     super::main_bar(ui, l);
     super::grid::layout(ui, l);
-    let target = ui
-        .picker
-        .target
-        .filter(|_| !ui.picker.replace)
-        .and_then(|target| l.anchor(Control::SelectCell(target)));
+    // On the Free Grid the new block goes on a canvas cell (O).
+    let target = match ui.picker.cell {
+        Some(cell) => l
+            .anchor(Control::FreeGrid(FreeGridControl::Cell(cell)))
+            .map(|area| {
+                let (x, y) = area.center();
+                let size = area.width.min(area.height).saturating_sub(16);
+                Rect::new(x - size as i32 / 2, y - size as i32 / 2, size, size)
+            }),
+        None => ui
+            .picker
+            .target
+            .and_then(|target| l.anchor(Control::SelectCell(target))),
+    }
+    .filter(|_| !ui.picker.replace);
     l.veil((p.tone(GREY_VEIL.0), GREY_VEIL.1));
     // The capture browser covers the Grid (shot sn-4).
     if ui.picker.presets.is_some() || ui.capture_browser() {

@@ -490,10 +490,9 @@ impl UiState {
                 else {
                     return Vec::new();
                 };
-                let mut commands = vec![UiCommand::AddCapture {
-                    position,
-                    key: capture.value.clone(),
-                }];
+                let key = capture.value.clone();
+                let mut commands: Vec<_> = self.place().into_iter().collect();
+                commands.push(UiCommand::AddCapture { position, key });
                 commands.extend(self.pop());
                 return commands;
             }

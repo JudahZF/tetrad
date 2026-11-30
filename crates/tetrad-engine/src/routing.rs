@@ -156,7 +156,7 @@ pub fn route(layout: &Layout, specs: &Specs) -> Result<RoutingGraph, RouteError>
     }
     link_rows(layout, &mut sources, &mut sinks)?;
     let order = source_order(layout);
-    let sidechains = sidechains(layout, specs, &order)?;
+    let sidechains = sidechains(layout, specs, &order, |sink| preceding(layout, sink))?;
     Ok(RoutingGraph {
         sources,
         sinks,
@@ -165,7 +165,11 @@ pub fn route(layout: &Layout, specs: &Specs) -> Result<RoutingGraph, RouteError>
     })
 }
 
-fn check_instance(site: Site, instance: &Instance, specs: &Specs) -> Result<(), RouteError> {
+pub(crate) fn check_instance(
+    site: Site,
+    instance: &Instance,
+    specs: &Specs,
+) -> Result<(), RouteError> {
     let model = instance.model;
     let spec = specs
         .model(model.0)
@@ -374,14 +378,33 @@ pub fn sidechain_steps(layout: &Layout, sink: Slot) -> u32 {
 /// of `stripped` is re-encoded for its shorter source list, so it names the same source. A
 /// selector on a removed block becomes Off.
 pub(crate) fn keep_sidechain_sources(full: &Layout, stripped: &mut Layout, specs: &Specs) {
-    let slots = (0..ROWS).flat_map(|row| {
+    let lists: Vec<(Slot, Vec<Slot>, Vec<Slot>)> = all_slots()
+        .filter(|&slot| stripped.instance(Site::Slot(slot)).is_some())
+        .map(|slot| (slot, preceding(full, slot), preceding(stripped, slot)))
+        .collect();
+    remap_sidechain_sources(stripped, specs, &lists);
+}
+
+pub(crate) fn all_slots() -> impl Iterator<Item = Slot> {
+    (0..ROWS).flat_map(|row| {
         (0..COLUMNS).map(move |column| Slot {
             row: Row(row as u8),
             column: Column(column as u8),
         })
-    });
-    for slot in slots {
-        let Some(instance) = stripped.instance(Site::Slot(slot)) else {
+    })
+}
+
+/// Re-encodes each sidechain selector of `layout` so that it names the same source after its
+/// source list changes. `lists` holds per sink its list before and after; a selector whose
+/// source is not in the new list becomes Off.
+pub(crate) fn remap_sidechain_sources(
+    layout: &mut Layout,
+    specs: &Specs,
+    lists: &[(Slot, Vec<Slot>, Vec<Slot>)],
+) {
+    for (slot, before, after) in lists {
+        let slot = *slot;
+        let Some(instance) = layout.instance(Site::Slot(slot)) else {
             continue;
         };
         let Some((sidechain, param)) = specs.model(instance.model.0).and_then(|spec| {
@@ -390,8 +413,7 @@ pub(crate) fn keep_sidechain_sources(full: &Layout, stripped: &mut Layout, specs
         }) else {
             continue;
         };
-        let (before, after) = (preceding(full, slot), preceding(stripped, slot));
-        if before.len() == after.len() {
+        if before == after {
             continue;
         }
         let (mut old, mut new) = (param.scale.clone(), param.scale.clone());
@@ -407,7 +429,7 @@ pub(crate) fn keep_sidechain_sources(full: &Layout, stripped: &mut Layout, specs
             };
             new.step_value(step).unwrap_or(0.0)
         };
-        let instance = stripped
+        let instance = layout
             .instance_mut(Site::Slot(slot))
             .expect("checked above");
         let selector = &mut instance.params[sidechain.source_param as usize];
@@ -426,10 +448,12 @@ impl Layout {
     }
 }
 
-fn sidechains(
+/// Decodes the selector of each sidechain sink in `order` over its source list `preceding`.
+pub(crate) fn sidechains(
     layout: &Layout,
     specs: &Specs,
     order: &[Slot],
+    preceding: impl Fn(Slot) -> Vec<Slot>,
 ) -> Result<Vec<SidechainRoute>, RouteError> {
     let mut routes = Vec::new();
     for &slot in order {
@@ -440,7 +464,7 @@ fn sidechains(
         else {
             continue;
         };
-        let sources = preceding(layout, slot);
+        let sources = preceding(slot);
         let steps = 14 + sources.len() as u32;
         let selector = instance.params[sidechain.source_param as usize];
         // The grid sets the step count (`setSteps`); the step is

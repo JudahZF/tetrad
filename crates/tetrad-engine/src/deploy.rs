@@ -19,11 +19,12 @@
 //! [`DeploymentPlan::gate_messages`]). Junction and lane output values stay
 //! normalized: the sender converts them with the stock fused laws.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use tetrad_catalog::{Specs, ids};
 
 use crate::gate::{GateMessage, INPUT_GAIN, input_gain, input_gain_index, stored_input_gain};
+use crate::graph::{Graph, GraphError, WireId, compile_graph_keeping};
 use crate::plan::{ROUTERLESS_SIDECHAIN, SidechainScene, compile_keeping, compile_stored};
 use crate::{
     COLUMNS, CompileError, CompileOptions, DeploymentPlan, DspCore, Endpoint, Layout, ModelId,
@@ -73,6 +74,15 @@ pub enum PlanOp {
     /// case 0x59d8); the sender re-reads the lanes. The push's lane values
     /// come from the sender's lane I/O step, not from ops.
     Lane { row: Row, index: u32 },
+    /// (O) A Free Grid wire level of the current scene for one router gain
+    /// ([`crate::WireGain`]): a ParameterChange with the stock Mixer level law, which
+    /// the sender applies (tetrad-dsp-host `preblock::wire_gain`). Pushed at a deploy and
+    /// a scene change, before the blocks, as the stock junction step; and at a level edit.
+    WireGain {
+        at: Placement,
+        index: u32,
+        level: f32,
+    },
 }
 
 /// What a change requires of the DSP.
@@ -107,6 +117,11 @@ pub enum DeployError {
     Compile(#[from] CompileError),
     #[error(transparent)]
     Edit(#[from] crate::EditError),
+    #[error(transparent)]
+    Graph(#[from] GraphError),
+    /// (O) A Free Grid edit on a stock preset.
+    #[error("the deployed preset is not a Free Grid preset")]
+    NotFreeGrid,
     #[error("{0:?} holds no deployed model")]
     NotDeployed(Site),
     #[error("{site:?} has no parameter {index}")]
@@ -135,6 +150,25 @@ pub struct Deployment {
     plan: DeploymentPlan,
     scene: SceneIndex,
     options: CompileOptions,
+    /// (O) The Free Grid of a Free Grid preset; `None` for a stock preset.
+    free: Option<FreeGrid>,
+}
+
+/// (O) The graph of a Free Grid deployment, whole and without the dormant blocks.
+#[derive(Debug, Clone, PartialEq)]
+struct FreeGrid {
+    graph: Graph,
+    dsp_graph: Graph,
+}
+
+/// What a recompile keeps.
+enum Keep<'a> {
+    /// A stock edit: unchanged pairs keep their masks.
+    Assignment(&'a crate::Assignment),
+    /// A stock load: the preset's stored masks.
+    Stored(StoredMasks),
+    /// A Free Grid: these cores while they fit.
+    Cores(BTreeMap<Slot, DspCore>),
 }
 
 impl Deployment {
@@ -175,9 +209,76 @@ impl Deployment {
                 plan,
                 scene,
                 options,
+                free: None,
             },
             update,
         ))
+    }
+
+    /// (O) Compiles a Free Grid preset for an empty DSP. The stored cores of the graph are kept
+    /// when they fit, as a stock load keeps its stored masks.
+    pub fn new_free(
+        layout: Layout,
+        graph: Graph,
+        specs: &Specs,
+        options: CompileOptions,
+        scene: SceneIndex,
+        dormant: BTreeSet<ModelId>,
+    ) -> Result<(Self, Update), DeployError> {
+        let kept = graph.stored_cores();
+        let compiled = compile(
+            &layout,
+            Some(&graph),
+            &dormant,
+            specs,
+            options,
+            Keep::Cores(kept),
+        )?;
+        let ops = push_ops(&compiled.plan, &compiled.dsp_layout, scene);
+        let update = Update::Redeploy {
+            clear: Vec::new(),
+            plan: Box::new(compiled.plan.clone()),
+            ops,
+        };
+        let free = compiled
+            .dsp_graph
+            .map(|dsp_graph| FreeGrid { graph, dsp_graph });
+        Ok((
+            Self {
+                layout,
+                dormant,
+                dsp_layout: compiled.dsp_layout,
+                plan: compiled.plan,
+                scene,
+                options,
+                free,
+            },
+            update,
+        ))
+    }
+
+    /// (O) The Free Grid of a Free Grid preset, dormant blocks included.
+    pub fn graph(&self) -> Option<&Graph> {
+        self.free.as_ref().map(|free| &free.graph)
+    }
+
+    /// (O) The Free Grid with the core of each deployed block stored, for the save of field
+    /// 7004: the next load keeps these cores.
+    pub fn graph_to_save(&self) -> Option<Graph> {
+        let mut graph = self.graph()?.clone();
+        let cores = (self.plan.blocks.iter())
+            .map(|(&slot, at)| (slot, at.core))
+            .collect();
+        graph.store_cores(&cores);
+        Some(graph)
+    }
+
+    /// What a recompile of a value edit keeps: the cores, or the stock masks.
+    fn keep(&self) -> Keep<'_> {
+        match self.free {
+            Some(_) => Keep::Cores(plan_cores(&self.plan)),
+            None => Keep::Assignment(&self.plan.assignment),
+        }
     }
 
     /// The whole layout, dormant blocks included: what the grid shows and a save writes.
@@ -200,14 +301,14 @@ impl Deployment {
 
     /// Compiles an edited layout for a value edit: the DSP layout and its plan.
     fn recompile(&self, layout: &Layout, specs: &Specs) -> Result<Compiled, DeployError> {
-        let dsp_layout = without_dormant(layout, &self.dormant, specs);
-        let plan = compile_keeping(
-            &dsp_layout,
+        compile(
+            layout,
+            self.graph(),
+            &self.dormant,
             specs,
             self.options,
-            Some(&self.plan.assignment),
-        )?;
-        Ok(Compiled { dsp_layout, plan })
+            self.keep(),
+        )
     }
 
     /// The plan placement of a grid block. `None` for a dormant block, which has none.
@@ -526,6 +627,9 @@ impl Deployment {
         self.layout = layout;
         self.dsp_layout = compiled.dsp_layout;
         self.plan = compiled.plan;
+        if let (Some(free), Some(dsp_graph)) = (&mut self.free, compiled.dsp_graph) {
+            free.dsp_graph = dsp_graph;
+        }
     }
 
     /// Selects a scene: stock pushes every value of the new scene, undiffed.
@@ -546,11 +650,120 @@ impl Deployment {
         let mut layout = self.layout.clone();
         edit(&mut layout)?;
         let previous = self.plan.assignment.clone();
-        let options = self.options;
         let dormant = self.dormant.clone();
-        self.redeploy(specs, layout, dormant, |layout| {
-            compile_keeping(layout, specs, options, Some(&previous))
-        })
+        let (graph, keep) = match self.graph() {
+            Some(graph) => (Some(graph.clone()), Keep::Cores(plan_cores(&self.plan))),
+            None => (None, Keep::Assignment(&previous)),
+        };
+        self.redeploy(specs, layout, graph, dormant, keep)
+    }
+
+    /// (O) A structural Free Grid edit (blocks, Input and Output blocks, cells, wires): the edit
+    /// gets the layout and the graph ([`Graph::add_node`], [`Graph::move_node`],
+    /// [`Graph::remove_node`], wires). Each block keeps its core while the result fits; a new block goes to the core of
+    /// its source. When the result does not compile, the deployed preset stays.
+    pub fn edit_graph(
+        &mut self,
+        specs: &Specs,
+        edit: impl FnOnce(&mut Layout, &mut Graph) -> Result<(), DeployError>,
+    ) -> Result<Update, DeployError> {
+        let running = self.graph().ok_or(DeployError::NotFreeGrid)?;
+        let mut graph = running.clone();
+        let mut layout = self.layout.clone();
+        edit(&mut layout, &mut graph)?;
+        // An edit that changes wire levels or scene modes only (the undo of a level edit) is
+        // gain writes while the routers stay, as the level edit itself was: no audio gap.
+        if layout == self.layout && same_shape(running, &graph) {
+            return self.change_levels(specs, graph);
+        }
+        let keep = Keep::Cores(plan_cores(&self.plan));
+        let dormant = self.dormant.clone();
+        self.redeploy(specs, layout, Some(graph), dormant, keep)
+    }
+
+    /// (O) Sets a wire level with the scene-mode rule of the wire. When the plan keeps its
+    /// routers, the update is the wire's gain writes of the current scene; a series wire that
+    /// leaves or reaches 0 dB changes its routers and redeploys.
+    pub fn set_wire_level(
+        &mut self,
+        specs: &Specs,
+        wire: WireId,
+        level: f32,
+    ) -> Result<Update, DeployError> {
+        let mut graph = self.graph().ok_or(DeployError::NotFreeGrid)?.clone();
+        graph.set_wire_level(wire, self.scene, level)?;
+        self.change_levels(specs, graph)
+    }
+
+    /// (O) Turns the scene mode of a wire on or off. Off keeps the level of the current scene
+    /// in every scene, as a parameter does (`0x00522674`). The update follows
+    /// [`Self::set_wire_level`]: gain writes while the routers stay.
+    pub fn set_wire_scene_mode(
+        &mut self,
+        specs: &Specs,
+        wire: WireId,
+        scene_mode: bool,
+    ) -> Result<Update, DeployError> {
+        let mut graph = self.graph().ok_or(DeployError::NotFreeGrid)?.clone();
+        let edited = (graph.wires.get_mut(wire.index())).ok_or(GraphError::NoWire(wire))?;
+        if !scene_mode {
+            edited.level = Scened::Fixed(edited.level.at(self.scene));
+        }
+        edited.scene_mode = scene_mode;
+        self.change_levels(specs, graph)
+    }
+
+    /// `graph` is the running graph with other wire levels or scene modes: the gain writes of
+    /// the changed wires in the current scene when the plan keeps its routers, else a redeploy
+    /// that keeps the cores.
+    fn change_levels(&mut self, specs: &Specs, graph: Graph) -> Result<Update, DeployError> {
+        let running = self.graph().ok_or(DeployError::NotFreeGrid)?;
+        let changed: Vec<WireId> = (running.wires.iter().zip(&graph.wires).enumerate())
+            .filter(|(_, (old, new))| old != new)
+            .filter_map(|(index, _)| WireId::new(index))
+            .collect();
+        let keep = Keep::Cores(plan_cores(&self.plan));
+        let compiled = compile(
+            &self.layout,
+            Some(&graph),
+            &self.dormant,
+            specs,
+            self.options,
+            keep,
+        )?;
+        let same_routers = DeploymentPlan {
+            wire_gains: self.plan.wire_gains.clone(),
+            ..compiled.plan.clone()
+        } == self.plan
+            && (compiled
+                .plan
+                .wire_gains
+                .iter()
+                .map(|g| (g.wire, g.at, g.index)))
+            .eq(self.plan.wire_gains.iter().map(|g| (g.wire, g.at, g.index)));
+        if !same_routers {
+            let dormant = self.dormant.clone();
+            let layout = self.layout.clone();
+            let keep = Keep::Cores(plan_cores(&self.plan));
+            return self.redeploy(specs, layout, Some(graph), dormant, keep);
+        }
+        let edited: Vec<WireId> = (changed.into_iter())
+            .filter_map(|wire| dsp_wire(&graph, compiled.dsp_graph.as_ref(), wire))
+            .collect();
+        let ops = (compiled.plan.wire_gains.iter())
+            .filter(|gain| edited.contains(&gain.wire))
+            .map(|gain| PlanOp::WireGain {
+                at: gain.at,
+                index: gain.index,
+                level: gain.level.at(self.scene),
+            })
+            .collect();
+        if let Some(free) = &mut self.free {
+            free.graph = graph;
+        }
+        let layout = self.layout.clone();
+        self.commit(layout, compiled);
+        Ok(Update::Ops(ops))
     }
 
     /// Loads another preset with the same dormant models. A layout the DSP already runs
@@ -558,6 +771,18 @@ impl Deployment {
     pub fn load(&mut self, specs: &Specs, layout: Layout) -> Result<Update, DeployError> {
         let dormant = self.dormant.clone();
         self.load_stored(specs, layout, StoredMasks::default(), dormant)
+    }
+
+    /// (O) Loads a Free Grid preset. Its stored cores are kept when they fit.
+    pub fn load_free(
+        &mut self,
+        specs: &Specs,
+        layout: Layout,
+        graph: Graph,
+        dormant: BTreeSet<ModelId>,
+    ) -> Result<Update, DeployError> {
+        let keep = Keep::Cores(graph.stored_cores());
+        self.redeploy(specs, layout, Some(graph), dormant, keep)
     }
 
     /// [`Deployment::load`] with the preset's stored core masks and the dormant models now.
@@ -568,32 +793,43 @@ impl Deployment {
         stored: StoredMasks,
         dormant: BTreeSet<ModelId>,
     ) -> Result<Update, DeployError> {
-        let options = self.options;
-        self.redeploy(specs, layout, dormant, |layout| {
-            compile_stored(layout, specs, options, stored)
-        })
+        self.redeploy(specs, layout, None, dormant, Keep::Stored(stored))
     }
 
-    /// Reuses the loaded models when the DSP layout is the one it runs (a layout that only
-    /// differs in dormant blocks included), else compiles it and clears the cores.
+    /// Reuses the loaded models when the DSP layout (and the DSP graph of a Free Grid) is the
+    /// one it runs (a layout that only differs in dormant blocks included), else compiles it
+    /// and clears the cores.
     fn redeploy(
         &mut self,
         specs: &Specs,
         layout: Layout,
+        graph: Option<Graph>,
         dormant: BTreeSet<ModelId>,
-        compile: impl FnOnce(&Layout) -> Result<DeploymentPlan, CompileError>,
+        keep: Keep,
     ) -> Result<Update, DeployError> {
-        let dsp_layout = without_dormant(&layout, &dormant, specs);
-        if dsp_layout == self.dsp_layout {
+        let dsp_graph = graph
+            .as_ref()
+            .map(|graph| graph.without(&dormant_slots(&layout, &dormant)));
+        let running = self.free.as_ref().map(|free| &free.dsp_graph);
+        let dsp_layout = match &graph {
+            Some(graph) => graph_dsp_layout(&layout, graph, &dormant, specs),
+            None => without_dormant(&layout, &dormant, specs),
+        };
+        // A wire level change alone keeps the routers: the push carries the new levels.
+        if dsp_layout == self.dsp_layout && dsp_graph.as_ref() == running {
             self.layout = layout;
             self.dormant = dormant;
+            self.free = graph
+                .zip(dsp_graph)
+                .map(|(graph, dsp_graph)| FreeGrid { graph, dsp_graph });
             return Ok(Update::Reuse(push_ops(
                 &self.plan,
                 &self.dsp_layout,
                 self.scene,
             )));
         }
-        let plan = compile(&dsp_layout)?;
+        let compiled = compile(&layout, graph.as_ref(), &dormant, specs, self.options, keep)?;
+        let plan = compiled.plan;
         // Stock clears every core that holds models (`0x582570`).
         let clear = self
             .plan
@@ -607,6 +843,9 @@ impl Deployment {
         self.dormant = dormant;
         self.dsp_layout = dsp_layout;
         self.plan = plan.clone();
+        self.free = graph
+            .zip(compiled.dsp_graph)
+            .map(|(graph, dsp_graph)| FreeGrid { graph, dsp_graph });
         Ok(Update::Redeploy {
             clear,
             plan: Box::new(plan),
@@ -619,6 +858,113 @@ impl Deployment {
 struct Compiled {
     dsp_layout: Layout,
     plan: DeploymentPlan,
+    /// The DSP graph of a Free Grid.
+    dsp_graph: Option<Graph>,
+}
+
+/// Compiles the DSP layout (and graph) of a preset with what it keeps.
+fn compile(
+    layout: &Layout,
+    graph: Option<&Graph>,
+    dormant: &BTreeSet<ModelId>,
+    specs: &Specs,
+    options: CompileOptions,
+    keep: Keep,
+) -> Result<Compiled, DeployError> {
+    let Some(graph) = graph else {
+        let dsp_layout = without_dormant(layout, dormant, specs);
+        let plan = match keep {
+            Keep::Stored(stored) => compile_stored(&dsp_layout, specs, options, stored),
+            Keep::Assignment(previous) => {
+                compile_keeping(&dsp_layout, specs, options, Some(previous))
+            }
+            Keep::Cores(_) => compile_keeping(&dsp_layout, specs, options, None),
+        }?;
+        return Ok(Compiled {
+            dsp_layout,
+            plan,
+            dsp_graph: None,
+        });
+    };
+    let dsp_graph = graph.without(&dormant_slots(layout, dormant));
+    let dsp_layout = graph_dsp_layout(layout, graph, dormant, specs);
+    let kept = match keep {
+        Keep::Cores(cores) => cores,
+        _ => BTreeMap::new(),
+    };
+    let plan = compile_graph_keeping(&dsp_layout, &dsp_graph, specs, options, &kept)?;
+    Ok(Compiled {
+        dsp_layout,
+        plan,
+        dsp_graph: Some(dsp_graph),
+    })
+}
+
+/// The core of each deployed block of a plan.
+fn plan_cores(plan: &DeploymentPlan) -> BTreeMap<Slot, DspCore> {
+    (plan.blocks.iter())
+        .map(|(&slot, at)| (slot, at.core))
+        .collect()
+}
+
+/// The slots that hold a dormant model.
+fn dormant_slots(layout: &Layout, dormant: &BTreeSet<ModelId>) -> BTreeSet<Slot> {
+    (layout.sites())
+        .filter_map(|(site, instance)| match site {
+            Site::Slot(slot) if dormant.contains(&instance.model) => Some(slot),
+            _ => None,
+        })
+        .collect()
+}
+
+/// (O) A Free Grid layout without its dormant blocks; sidechain selectors keep their sources
+/// over the graph's source lists.
+fn graph_dsp_layout(
+    layout: &Layout,
+    graph: &Graph,
+    dormant: &BTreeSet<ModelId>,
+    specs: &Specs,
+) -> Layout {
+    let slots = dormant_slots(layout, dormant);
+    if slots.is_empty() {
+        return layout.clone();
+    }
+    let mut stripped = layout.clone();
+    for &slot in &slots {
+        stripped.set_instance(Site::Slot(slot), None);
+    }
+    let dsp_graph = graph.without(&slots);
+    let lists: Vec<(Slot, Vec<Slot>, Vec<Slot>)> = (dsp_graph.blocks.keys())
+        .map(|&slot| {
+            let before = graph.sidechain_sources(slot);
+            (slot, before, dsp_graph.sidechain_sources(slot))
+        })
+        .collect();
+    crate::routing::remap_sidechain_sources(&mut stripped, specs, &lists);
+    stripped
+}
+
+/// The same blocks on the same cells and cores, and the same wire ends in the same order:
+/// the two graphs differ at most in wire levels, scene modes and the cells of the Input and
+/// Output blocks. Those cells are view data, so such an edit keeps the routers.
+fn same_shape(a: &Graph, b: &Graph) -> bool {
+    a.blocks == b.blocks
+        && (a.wires.iter().map(|wire| (wire.from, wire.to)))
+            .eq(b.wires.iter().map(|wire| (wire.from, wire.to)))
+}
+
+/// The index of `wire` of `graph` in its DSP graph (the graph without the dormant blocks);
+/// `None` when the wire touches a dormant block.
+fn dsp_wire(graph: &Graph, dsp_graph: Option<&Graph>, wire: WireId) -> Option<WireId> {
+    let edited = graph.wire(wire)?;
+    let Some(dsp_graph) = dsp_graph else {
+        return Some(wire);
+    };
+    (dsp_graph
+        .wires
+        .iter()
+        .position(|w| (w.from, w.to) == (edited.from, edited.to)))
+    .and_then(WireId::new)
 }
 
 /// `layout` without the grid blocks of `dormant` models; sidechain selectors keep their
@@ -682,6 +1028,11 @@ pub fn push_ops(plan: &DeploymentPlan, layout: &Layout, scene: SceneIndex) -> Ve
             ops.push(PlanOp::PushJunctions { pair });
         }
     }
+    ops.extend(plan.wire_gains.iter().map(|gain| PlanOp::WireGain {
+        at: gain.at,
+        index: gain.index,
+        level: gain.level.at(scene),
+    }));
     for row in 0..ROWS {
         for column in 0..COLUMNS {
             let slot = Slot {

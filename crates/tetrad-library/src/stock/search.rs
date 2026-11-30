@@ -11,7 +11,7 @@ use tetrad_storage::search_index::{
     folder_key,
 };
 
-use super::{StaleSearchIndex, StockLibrary, remove_if_present};
+use super::{PresetKind, StaleSearchIndex, StockLibrary, remove_if_present};
 use crate::Result;
 
 /// The factory index files below `/opt/neuraldsp`.
@@ -190,13 +190,25 @@ impl StockLibrary {
 
     /// The last step of a saved change. A failure drops both user index files
     /// (best effort), so the index is rebuilt later, and comes back as a
-    /// warning instead of an error.
+    /// warning instead of an error. A Free Grid path is skipped: the stock
+    /// search files never name one (O).
     pub(super) fn update_search_index(
         &mut self,
         added: &[&str],
         removed: &[&str],
     ) -> Option<StaleSearchIndex> {
-        let error = self.record_search_changes(added, removed).err()?;
+        fn stock<'a>(paths: &[&'a str]) -> Vec<&'a str> {
+            (paths.iter().copied())
+                .filter(|path| PresetKind::of(path) != Some(PresetKind::FreeGrid))
+                .collect()
+        }
+        let count = added.len() + removed.len();
+        let (added, removed) = (stock(added), stock(removed));
+        if count > 0 && added.is_empty() && removed.is_empty() {
+            // A Free Grid change only: the stock search files stay as they are.
+            return None;
+        }
+        let error = self.record_search_changes(&added, &removed).err()?;
         for file in [
             MediaFile::SearchIndexUser,
             MediaFile::SearchRecentChangesUser,

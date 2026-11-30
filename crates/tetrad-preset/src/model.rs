@@ -81,6 +81,10 @@ pub const TETRAD_BLOCKS_FIELD: u32 = 7002;
 /// field when it saves.
 pub const TETRAD_FOOTSWITCH_FIELD: u32 = 7003;
 
+/// Owned (Tetrad): the preset field that holds the Free Grid of a Free Grid preset (UTF-8 JSON,
+/// see [`crate::graph`]). Stock CorOS does not list a Free Grid preset, so it does not read it.
+pub const TETRAD_GRID_FIELD: u32 = 7004;
+
 /// A protobuf map that keeps stored entry order. A repeated key keeps its
 /// first position and its last value, as the stock map parser keeps one entry.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -36,6 +36,11 @@ impl<P: Platform> Device<P> {
                 // frame (`0x4dea3c`, C). It calls `0x5b2f40` directly: no load frame (C).
                 ResetEffect::LoadFactoryPreset => {
                     self.state.history.clear_all();
+                    // (O) The owned Free Grid record goes with the stock `LastPreset`, also
+                    // when the factory preset does not load.
+                    self.state.free_grid.selected = None;
+                    self.state.free_grid.settings.set_last(None);
+                    self.save_free_grid();
                     let factory = PresetRef {
                         setlist: Some(FACTORY_SETLIST.into()),
                         index: 0,

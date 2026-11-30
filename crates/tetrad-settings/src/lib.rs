@@ -12,6 +12,7 @@ pub mod account;
 pub mod capture;
 pub mod controls;
 pub mod device;
+pub mod free_grid;
 pub mod general;
 pub mod ini;
 pub mod io;

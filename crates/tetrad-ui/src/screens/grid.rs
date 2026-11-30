@@ -100,18 +100,18 @@ fn ink_width(font: Font, text: &str) -> f32 {
     (right - left).max(0.0)
 }
 
-const ROW_Y: [i32; GRID_ROWS] = [8, 102, 196, 290];
-const ROW_HEIGHT: u32 = 86;
+pub(super) const ROW_Y: [i32; GRID_ROWS] = [8, 102, 196, 290];
+pub(super) const ROW_HEIGHT: u32 = 86;
 const SLOT_X: [i32; GRID_COLUMNS] = [66, 152, 236, 322, 408, 494, 580, 666];
-const SLOT: u32 = 70;
+pub(super) const SLOT: u32 = 70;
 /// Row I/O tiles: 44 × 76, centred on the row. Stock QC shots `sn-0`, `st0`, `sl-2` and
 /// `gd-s1` put them at x 8–51 and 750–793 (shot 013 of the manual reads 748 for the output).
-const PORT_X: [i32; 2] = [8, 750];
-const PORT: (u32, u32) = (44, 76);
+pub(super) const PORT_X: [i32; 2] = [8, 750];
+pub(super) const PORT: (u32, u32) = (44, 76);
 /// Space between a cable and the I/O tile it meets (`sn-0`, `gd-s1`: the cable runs x 54 to
 /// 747 between tiles that end at 51 and start at 750). At a block the cable stops at the
 /// 70 px slot, 3 px from the 64 px tile (x 65 | tile 69–132 | 136).
-const PORT_GAP: i32 = 2;
+pub(super) const PORT_GAP: i32 = 2;
 /// Block editor top while a block is selected: the stock editor covers the
 /// bottom half (y ≈ 197–480, spec `w4-ui-spec-grid` §4).
 pub(super) const PANEL_TOP: i32 = 196;
@@ -153,11 +153,11 @@ const SCENE_MENU_RADIUS: f32 = 10.0;
 const SCENE_LETTER: Font = Font::new(TextSize::Px23, Weight::Medium);
 /// Row port clip light (`InputPortItem` paint `0x5a177c`, `0x5a1a8c`): the tile filled
 /// `#510909` with a 2 px `0xff2727` (danger) border on its edge.
-const CLIP_FILL: Rgb = Rgb(0x51, 0x09, 0x09);
+pub(super) const CLIP_FILL: Rgb = Rgb(0x51, 0x09, 0x09);
 /// Input Gate meter reduction (`0x5a43e8`: `QColor(0xff7000)`; reads `#ff7100` on the QC).
 const GATE_REDUCTION: Rgb = Rgb(0xff, 0x70, 0x00);
 /// The Add to Grid gray block (`icons/grid/gray_block.png`; I: its gray).
-const GRAY_BLOCK: Rgb = Rgb(0x5a, 0x5a, 0x5a);
+pub(super) const GRAY_BLOCK: Rgb = Rgb(0x5a, 0x5a, 0x5a);
 
 /// Drop target while a block is dragged: the header area (stock TrashCan
 /// "Drop to delete", `0x11faa58`; placement inferred).
@@ -253,7 +253,7 @@ pub(super) fn layout(ui: &UiState, l: &mut Layout) {
         );
     }
     let dragging = ui.dragging();
-    if dragging.is_some() {
+    if dragging.is_some() || ui.dragging_io().is_some() {
         let active = trash_zone().contains(ui.pointer.0, ui.pointer.1);
         l.push(trash_zone(), "Drop to delete", Look::DropZone { active });
     } else if ui.screen() == Screen::Grid {
@@ -261,8 +261,11 @@ pub(super) fn layout(ui: &UiState, l: &mut Layout) {
         header(ui, l);
     }
 
-    let editing = ui.editing_block();
-    let site = ui.editing_site();
+    let free = s.free_grid.as_ref();
+    // (O) A wire drag on the Free Grid hides the docked editor: the whole canvas is a target.
+    let editor = free.is_none() || ui.canvas_editor();
+    let editing = ui.editing_block().filter(|_| editor);
+    let site = ui.editing_site().filter(|_| editor);
     let editor_row = editing
         .map(GridPosition::row)
         .or(site.map(|site| site.row().get()));
@@ -277,7 +280,10 @@ pub(super) fn layout(ui: &UiState, l: &mut Layout) {
         (row_bottom - (bottom - 6)).max(0)
     });
     let viewport = Rect::new(0, HEADER, WIDTH, (bottom - HEADER) as u32);
-    l.clipped(viewport, |l| grid(ui, l, HEADER - shift));
+    match free {
+        Some(view) => super::free_grid::canvas(ui, l, view),
+        None => l.clipped(viewport, |l| grid(ui, l, HEADER - shift)),
+    }
 
     if let Some(position) = editing {
         // The header and Grid sit under the veil; the editor panel below is drawn after it.
@@ -292,6 +298,14 @@ pub(super) fn layout(ui: &UiState, l: &mut Layout) {
         parameter_panel(ui, l, position);
     } else if let Some(site) = site {
         site_panel(ui, l, site);
+    } else if free.is_some() {
+        super::free_grid::wire_panel(ui, l);
+    }
+    if let Some(view) = free {
+        super::free_grid::overlay(ui, l, view);
+    }
+    if let (Some(view), Some(end)) = (free, ui.dragging_io()) {
+        super::free_grid::io_ghost(ui, l, view, end);
     }
     if let Some(from) = dragging {
         let (x, y) = ui.pointer;
@@ -305,7 +319,10 @@ pub(super) fn layout(ui: &UiState, l: &mut Layout) {
         scene_menu(ui, l);
     }
     if let (true, Some(cells)) = (ui.add_to_grid.is_some(), &s.add_to_grid) {
-        add_to_grid(l, HEADER - shift, cells);
+        match free {
+            Some(view) => super::free_grid::add_to_grid(ui, l, view),
+            None => add_to_grid(l, HEADER - shift, cells),
+        }
     }
 }
 
@@ -480,6 +497,10 @@ pub(super) fn header(ui: &UiState, l: &mut Layout) {
     // `left` is now 8 px left of the leftmost header button; the mode row under the
     // undo slot bounds it when undo is hidden.
     left = (left + ICON as i32 - 4).min(undo.x - 8);
+    // (O) The Free Grid zoom: the next header item left of undo and redo.
+    if s.free_grid.is_some() && !preview {
+        left = super::free_grid::zoom_button(ui, l, left, ICON_Y) - 8;
+    }
     if ui.show_cpu {
         let cpu = s
             .cpu_percent
@@ -618,7 +639,7 @@ fn inhibit_status(ui: &UiState, l: &mut Layout, x: i32) {
 
 /// Stock two-word I/O tile text ("In 1", "Prev. Row", "Multi Out"); empty
 /// for an unassigned port, which shows "+".
-fn input_text(port: InputPort) -> &'static str {
+pub(super) fn input_text(port: InputPort) -> &'static str {
     match port {
         InputPort::Empty => "",
         InputPort::Input1 => "In 1",
@@ -638,7 +659,7 @@ fn input_text(port: InputPort) -> &'static str {
     }
 }
 
-fn output_text(port: OutputPort) -> &'static str {
+pub(super) fn output_text(port: OutputPort) -> &'static str {
     match port {
         OutputPort::Empty => "",
         OutputPort::Xlr1And2 => "Out 1/2",
@@ -666,7 +687,7 @@ fn output_text(port: OutputPort) -> &'static str {
     }
 }
 
-fn block_look(
+pub(super) fn block_look(
     p: &Palette,
     s: &UiSnapshot,
     position: GridPosition,
@@ -711,7 +732,7 @@ fn gap_x(gap: u8) -> f32 {
 const PATH_B_ENDS: (f32, f32) = (66.0, 736.0);
 /// Bend radius of a junction cable that turns at an inner gap: twice the 4.0 of
 /// `convertSplitLineToPath` `0x5c1620` (`stock-home-20261015.png`: 8 px turns).
-const BEND: f32 = 8.0;
+pub(super) const BEND: f32 = 8.0;
 /// The port of path B (`output` false: its input) that the pair's Splitter (Mixer) replaces.
 /// Stock draws it at opacity 0.2 with the label of the stored port, or "+" when none is
 /// stored ([`RowView::replaced_output`]; `st-mp1g.png` row 4: a faded "Multi Out").
@@ -818,10 +839,15 @@ fn junction_path(
     (corners, BEND)
 }
 
-/// A 2 px cable through `corners` (each leg horizontal or vertical), every inner corner
-/// rounded to a quarter circle of `radius`.
-fn rounded_cable(l: &mut Layout, corners: &[(f32, f32)], radius: f32) {
-    let p = l.palette;
+/// A cable of `width` px through `corners` (each leg horizontal or vertical), every inner
+/// corner rounded to a quarter circle of `radius`. Stock cables are 2 px in [`Palette::cable`].
+pub(super) fn rounded_cable(
+    l: &mut Layout,
+    corners: &[(f32, f32)],
+    radius: f32,
+    color: Rgb,
+    width: f32,
+) {
     let unit = |(ax, ay): (f32, f32), (bx, by): (f32, f32)| {
         let length = (bx - ax).abs() + (by - ay).abs();
         ((bx - ax) / length, (by - ay) / length, length)
@@ -834,7 +860,7 @@ fn rounded_cable(l: &mut Layout, corners: &[(f32, f32)], radius: f32) {
         if length > head + tail {
             let from = (leg[0].0 + dx * head, leg[0].1 + dy * head);
             let to = (leg[1].0 - dx * tail, leg[1].1 - dy * tail);
-            l.line(from, to, 2.0, p.cable);
+            l.line(from, to, width, color);
         }
     }
     for turn in corners.windows(3) {
@@ -858,10 +884,10 @@ fn rounded_cable(l: &mut Layout, corners: &[(f32, f32)], radius: f32) {
             size as u32,
         );
         let look = Look::Arc {
-            width: 2.0,
+            width,
             start,
             sweep: 90.0,
-            color: p.cable,
+            color,
         };
         l.push(at, "", look);
     }
@@ -872,6 +898,7 @@ fn rounded_cable(l: &mut Layout, corners: &[(f32, f32)], radius: f32) {
 /// `0x595b6c` → `0x5c5728`); a tap on a cable opens the junction editor
 /// (`showSplitterMixerEditorSignal`).
 fn junctions(l: &mut Layout, pair: PairView, rows: RowPair, (upper, lower): (f32, f32)) {
+    let cable = l.palette.cable;
     let cables = [
         (pair.split, EditorSite::Splitter(rows)),
         (pair.mix, EditorSite::Mixer(rows)),
@@ -881,7 +908,7 @@ fn junctions(l: &mut Layout, pair: PairView, rows: RowPair, (upper, lower): (f32
             continue;
         };
         let (corners, radius) = junction_path(site, column, (upper, lower));
-        rounded_cable(l, &corners, radius);
+        rounded_cable(l, &corners, radius, cable, 2.0);
         // The tap area: the drop at the junction's gap.
         let x = corners[1].0;
         let half = SLOT as f32 / 2.0;
@@ -1007,56 +1034,62 @@ fn grid(ui: &UiState, l: &mut Layout, top: i32) {
                 }
             }
         }
-        // Stock `0x005a6004`: `plugin_lock.png` (24 px) at (4, 54) of an unlicensed
-        // plugin block; bypassed it sits on a black silhouette at 20 % opacity. That item
-        // is 82 px with the 64 px tile at (9, 9): its marks are symmetric about x 41 and
-        // the sidechain marks sit on the tile edges at mid-height (shot 026). So the lock
-        // overhangs the tile's lower left corner.
-        let locked = s.blocks[position.index()]
-            .model_id
-            .is_some_and(|id| s.locked_models.contains(&id));
-        if locked && s.occupied(position) {
-            let at = slot(position);
-            let lock = Rect::new(at.x - 5, at.y + 45, 24, 24);
-            let color = if s.cell(position).bypassed {
-                p.text.mix(p.canvas, 204)
-            } else {
-                p.text
-            };
-            l.push(
-                lock,
-                "",
-                Look::Glyph {
-                    icon: Icon::Lock,
-                    size: IconSize::Medium,
-                    color,
-                },
-            );
-        }
-        let (at, dim) = (slot(position), s.cell(position).bypassed);
-        let index = position.index();
-        if s.occupied(position) {
-            plugin_tag(l, at, s.blocks[index], s.captures[index], dim);
-        }
-        // `capture_type.png` (24 px) at item (4, 54). Bypassed, stock paints a black 24 px
-        // disc, then the badge at opacity 0.2. The 565 shot reads white as 47 (`st-mp1a.png`):
-        // I: Qt's RGB16 blend keeps 5 bits of alpha, so 0.2 acts as 6/32.
-        if s.occupied(position) && s.blocks[index].capture_badge(s.captures[index]) {
-            let color = if dim {
-                p.text.mix(p.canvas, 208)
-            } else {
-                p.text
-            };
-            capture_badge(l, at, color);
-        }
-        // The sidechain marks sit at item (3, 31) and (60, 31): tile x − 6 and + 51.
-        let center = at.y + SLOT as i32 / 2;
-        if s.sidechain.sinks[position.index()] {
-            sidechain_mark(l, at.x - 1, center, Icon::SidechainSink, dim);
-        }
-        if s.sidechain.sources[position.index()] {
-            sidechain_mark(l, at.x + 56, center, Icon::SidechainSource, dim);
-        }
+        tile_marks(l, s, position, slot(position));
+    }
+}
+
+/// The marks over the tile of slot `position` in its 70 px box `at`: the plugin lock, the
+/// plugin tag, the capture badge and the sidechain marks. The Free Grid canvas shares them.
+pub(super) fn tile_marks(l: &mut Layout, s: &UiSnapshot, position: GridPosition, at: Rect) {
+    let p = l.palette;
+    // Stock `0x005a6004`: `plugin_lock.png` (24 px) at (4, 54) of an unlicensed
+    // plugin block; bypassed it sits on a black silhouette at 20 % opacity. That item
+    // is 82 px with the 64 px tile at (9, 9): its marks are symmetric about x 41 and
+    // the sidechain marks sit on the tile edges at mid-height (shot 026). So the lock
+    // overhangs the tile's lower left corner.
+    let locked = s.blocks[position.index()]
+        .model_id
+        .is_some_and(|id| s.locked_models.contains(&id));
+    if locked && s.occupied(position) {
+        let lock = Rect::new(at.x - 5, at.y + 45, 24, 24);
+        let color = if s.cell(position).bypassed {
+            p.text.mix(p.canvas, 204)
+        } else {
+            p.text
+        };
+        l.push(
+            lock,
+            "",
+            Look::Glyph {
+                icon: Icon::Lock,
+                size: IconSize::Medium,
+                color,
+            },
+        );
+    }
+    let dim = s.cell(position).bypassed;
+    let index = position.index();
+    if s.occupied(position) {
+        plugin_tag(l, at, s.blocks[index], s.captures[index], dim);
+    }
+    // `capture_type.png` (24 px) at item (4, 54). Bypassed, stock paints a black 24 px
+    // disc, then the badge at opacity 0.2. The 565 shot reads white as 47 (`st-mp1a.png`):
+    // I: Qt's RGB16 blend keeps 5 bits of alpha, so 0.2 acts as 6/32.
+    if s.occupied(position) && s.blocks[index].capture_badge(s.captures[index]) {
+        let color = if dim {
+            p.text.mix(p.canvas, 208)
+        } else {
+            p.text
+        };
+        capture_badge(l, at, color);
+    }
+    // The sidechain marks sit at item (3, 31) and (60, 31): tile x − 6 and + 51.
+    let center = at.y + SLOT as i32 / 2;
+    if s.sidechain.sinks[index] {
+        sidechain_mark(l, at.x - 1, center, Icon::SidechainSink, dim);
+    }
+    if s.sidechain.sources[index] {
+        sidechain_mark(l, at.x + 56, center, Icon::SidechainSource, dim);
     }
 }
 
@@ -1142,7 +1175,7 @@ fn sidechain_mark(l: &mut Layout, x: i32, center: i32, icon: Icon, dim: bool) {
 
 /// The clip light over a port tile; the port label is drawn again on top, as `Look::Port`
 /// lays it out (stock paints the text after the fill).
-fn clip_light(l: &mut Layout, bounds: Rect, text: &str) {
+pub(super) fn clip_light(l: &mut Layout, bounds: Rect, text: &str) {
     let p = l.palette;
     // `0x5a177c` strokes the tile path itself (item rect inset 3, radius 14) with a 2 px pen
     // on its centre line: the border runs 1 px out of the tile and 1 px into it.
@@ -1170,7 +1203,7 @@ fn clip_light(l: &mut Layout, bounds: Rect, text: &str) {
 /// radius 3; over it the gain reduction in orange `0xff7000` from the open px to the end, also
 /// radius 3; and a 1 px orange mark at the open edge while it is more than 1 px from either
 /// end (`0x5a163c`). Stock paints these child items over the port and its clip light.
-fn gate_meter(l: &mut Layout, port: Rect, meter: GateMeter) {
+pub(super) fn gate_meter(l: &mut Layout, port: Rect, meter: GateMeter) {
     let p = l.palette;
     let (width, open) = (u32::from(GateMeter::WIDTH), u32::from(meter.open()));
     let bar = Rect::new(port.x + 10, port.y + 7, width, 4);

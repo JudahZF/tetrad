@@ -5,6 +5,7 @@
 
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type BlockModel, applyEdit } from "@/lib/preset/edit";
+import { STRUCTURAL_EDITS, STRUCTURAL_REFUSAL } from "@/lib/preset/free-grid";
 import type { Edit, Preset } from "@/lib/preset/model";
 import { EditQueue } from "@/lib/preset/queue";
 import { BUILTIN_THEMES, STOCK } from "@/lib/themes";
@@ -156,6 +157,11 @@ export function UnitProvider({ children }: { children: ReactNode }) {
       edit: (edit) => {
         const edits = queue.current;
         if (!edits) return;
+        // The queue sends an edit that fails here too: a Free Grid refusal must stop before it.
+        if (preset?.freeGrid != null && STRUCTURAL_EDITS.has(edit.kind)) {
+          toast.error(STRUCTURAL_REFUSAL);
+          return;
+        }
         // Show the change at once; the unit's reply (or a reload after a refusal) settles it.
         // The confirmed preset (presetRef) keeps the load id the unit knows.
         setPreset((shown) => {
