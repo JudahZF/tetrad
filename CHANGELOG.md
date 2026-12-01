@@ -5,6 +5,27 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ## Unreleased
 
+## [0.1.0](https://github.com/JudahZF/tetrad/releases/tag/v0.1.0) (2026-12-01)
+
+The first stable release. It has all the changes since 0.1.0-alpha.10. From this release, a
+stable release has a `v` tag and the untested `nightly` build of `main` is for testers
+([docs/releases.md](docs/releases.md)).
+
+### Upgrade notes
+
+- A unit on 0.1.0-alpha.5 to 0.1.0-alpha.10 gets 0.1.0 from its own Tetrad Updates
+  (Settings → Tetrad → Tetrad Updates, CHECK TETRAD; on 0.1.0-alpha.8 and earlier, Settings →
+  System → Tetrad Updates). You do not need to install again. After
+  this update, the unit offers only stable releases until you set the Update channel to Nightly.
+- A unit on 0.1.0-alpha.10 or earlier refuses a Nightly, also over USB (`tetrad-usb install
+  --channel nightly` or the desktop installer). Install 0.1.0 first, then change to Nightly.
+- 0.1.x releases keep extension API 8 and footswitch layout format 2. An extension for API 8
+  and a layout that 0.1.0 writes work with each later 0.1.x release.
+- Tetrad 0.1.0-alpha.10 and earlier do not read footswitch layout format 2. 0.1.0 writes the
+  Custom mode layout in this format, so make a backup before the update if you can go back to
+  an alpha.
+- Bluetooth (BLE MIDI and the Tetrad Link, on Tetrad's own BLE host) is still experimental.
+
 ### Added
 
 - Native GPUI desktop installer (`installer/`, binary `tetrad-installer`) for installing or
@@ -22,34 +43,6 @@ All notable changes to Tetrad are in this file. The version numbers follow
   starts off.
 - **Settings → Tetrad → SSH** lets you turn root SSH access on or off on the unit, turn password
   login on or off, and set, change or clear the root SSH password from the touchscreen.
-
-### Fixed
-
-- In Scene mode, a press of footswitch A–H sends the switch's Preset MIDI Out messages again,
-  so external MIDI gear follows the scene change. It sends nothing on the Tuner screen or with
-  an overlay open.
-
-## [0.1.0](https://github.com/JudahZF/tetrad/releases/tag/v0.1.0) (2026-11-12)
-
-The first stable release. It has all the changes since 0.1.0-alpha.10. From this release, a
-stable release has a `v` tag and the untested `nightly` build of `main` is for testers
-([docs/releases.md](docs/releases.md)).
-
-### Upgrade notes
-
-- A unit on 0.1.0-alpha.5 to 0.1.0-alpha.10 gets 0.1.0 from its own Tetrad Updates
-  (Settings → Tetrad → Tetrad Updates, CHECK TETRAD; on 0.1.0-alpha.8 and earlier, Settings →
-  System → Tetrad Updates). You do not need to install again. After
-  this update, the unit offers only stable releases until you set the Update channel to Nightly.
-- 0.1.x releases keep extension API 8 and footswitch layout format 2. An extension for API 8
-  and a layout that 0.1.0 writes work with each later 0.1.x release.
-- Tetrad 0.1.0-alpha.10 and earlier do not read footswitch layout format 2. 0.1.0 writes the
-  Custom mode layout in this format, so make a backup before the update if you can go back to
-  an alpha.
-- Bluetooth (BLE MIDI and the Tetrad Link, on Tetrad's own BLE host) is still experimental.
-
-### Added
-
 - Tetrad Updates has an **Update channel**: Stable (the default, tested releases) or Nightly
   (the newest build of `main`, not tested). The phone app can set it on the Unit tab, and the
   Remote API has `GET /api/updates` and `POST /api/updates/channel`. Both channels have the
@@ -117,6 +110,9 @@ stable release has a `v` tag and the untested `nightly` build of `main` is for t
 
 ### Fixed
 
+- In Scene mode, a press of footswitch A–H sends the switch's Preset MIDI Out messages again,
+  so external MIDI gear follows the scene change. It sends nothing on the Tuner screen or with
+  an overlay open.
 - Extensions: a package or a program file larger than 1 MiB now downloads from a repository.
   Before, the install failed with "output of curl is larger than 1048576 bytes"
   ([docs/extensions.md](docs/extensions.md)).
