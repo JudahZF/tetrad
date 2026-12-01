@@ -140,6 +140,12 @@ pub enum Handoff {
     RemoteBackup { restore: Option<u64> },
     /// The Boot Selector page switch → `Device::set_boot_selector`.
     BootSelector { shown: bool },
+    /// Settings › Tetrad › SSH switches → `Device::set_ssh`.
+    Ssh { enabled: bool, password_auth: bool },
+    /// Settings › Tetrad › SSH password set → `Device::set_ssh_password`.
+    SetSshPassword(tetrad_services::exec::Secret),
+    /// Settings › Tetrad › SSH password clear → `Device::clear_ssh_password`.
+    ClearSshPassword,
     /// The Bluetooth page switches → `Device::set_bluetooth`.
     Bluetooth {
         enabled: bool,
@@ -849,6 +855,17 @@ impl Ui {
             C::SetBootSelector { shown } => {
                 vec![Request::Handoff(Handoff::BootSelector { shown })]
             }
+            C::SetSsh {
+                enabled,
+                password_auth,
+            } => vec![Request::Handoff(Handoff::Ssh {
+                enabled,
+                password_auth,
+            })],
+            C::SetSshPassword { password } => vec![Request::Handoff(Handoff::SetSshPassword(
+                tetrad_services::exec::Secret::new(password.into_bytes()),
+            ))],
+            C::ClearSshPassword => vec![Request::Handoff(Handoff::ClearSshPassword)],
             C::SetBluetooth {
                 enabled,
                 host_mode,

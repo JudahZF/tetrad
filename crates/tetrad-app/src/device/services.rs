@@ -61,6 +61,7 @@ use tetrad_services::internet::{
     InternetManager, InternetNotice, InternetProbe, InternetResult, InternetStatus, InternetWork,
     Recovery, RecoveryStep, STOCK_NTP_WAIT, STOCK_PROBE_TIMEOUT, STOCK_RECHECK_INTERVAL, TimeSync,
 };
+use tetrad_services::ssh::{self, SshConfig, SshState};
 use tetrad_services::updater::cloud::{CheckOutcome, UpdateError, UpdateOffer, download_update};
 use tetrad_services::updater::install::{
     self, InstallError, InstallOutcome, InstallPoll, STATUS_POLL_MS,
@@ -214,6 +215,17 @@ pub enum ServiceJob {
     TetradCheck(Channel),
     /// Owned: a Tetrad release downloaded, checked, installed and armed ([`tetrad::install`]).
     TetradInstall(Offer),
+    /// Owned: SSH state load, `sshd` start/stop, or root password update ([`ssh`]).
+    Ssh(SshJob),
+}
+
+/// One SSH job run on the system service worker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SshJob {
+    Load,
+    Apply(SshConfig),
+    SetPassword(Secret),
+    ClearPassword,
 }
 
 /// The platform worker a job runs on. A platform with workers runs each lane on its own
@@ -236,7 +248,9 @@ impl Lane {
 impl ServiceJob {
     pub fn lane(&self) -> Lane {
         match self {
-            Self::Dhcp(_) | Self::Internet(_) | Self::ResetInterface(_) => Lane::System,
+            Self::Dhcp(_) | Self::Internet(_) | Self::ResetInterface(_) | Self::Ssh(_) => {
+                Lane::System
+            }
             Self::Cloud(_) => Lane::Cloud,
             Self::Download(_)
             | Self::Install
@@ -265,6 +279,7 @@ pub enum ServiceNotice {
     /// The channel that was checked, and what the check found on it.
     TetradChecked(Channel, Result<Found, String>),
     TetradInstalled(Result<(), String>),
+    Ssh(Result<SshState, String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -307,6 +322,7 @@ impl ServiceJob {
                 ServiceNotice::TetradChecked(channel, Err(stopped.to_string()))
             }
             Self::TetradInstall(_) => ServiceNotice::TetradInstalled(Err(stopped.to_string())),
+            Self::Ssh(_) => ServiceNotice::Ssh(Err(stopped.to_string())),
             Self::Cloud(job) => ServiceNotice::Cloud(Handoff::new(
                 job.take().map_or_else(CloudReply::gone, CloudJob::lost),
             )),
@@ -815,6 +831,7 @@ impl Services {
             ServiceNotice::Backup(result) => self.backup_done(io.files, settings, result, now),
             ServiceNotice::TetradChecked(channel, result) => self.tetrad_checked(channel, result),
             ServiceNotice::TetradInstalled(result) => self.tetrad_installed(result),
+            ServiceNotice::Ssh(_) => Vec::new(),
         }
         .into_iter()
         .chain(self.due_check(io.files, settings, now))

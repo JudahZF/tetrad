@@ -2119,6 +2119,8 @@ pub struct UiSnapshot {
     /// Settings › Tetrad › Boot Selector: the launcher shows the boot selector. `None` until
     /// the application read it, or when it could not.
     pub boot_selector: Option<bool>,
+    /// Settings › Tetrad › SSH (`crate::ssh`).
+    pub ssh: crate::SshView,
     /// The application's last toast (`crate::remote::ToastView`).
     pub toast: Option<crate::ToastView>,
     pub updater: UpdaterView,
@@ -2341,6 +2343,7 @@ impl Default for UiSnapshot {
             remote: crate::RemoteView::default(),
             bluetooth: crate::BluetoothView::default(),
             boot_selector: None,
+            ssh: crate::SshView::default(),
             toast: None,
             updater: UpdaterView::default(),
             tetrad_update: TetradUpdateView::default(),

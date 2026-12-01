@@ -59,6 +59,10 @@ pub fn run_job(backends: &mut impl ServiceBackends, job: ServiceJob) -> ServiceN
             }
             None => Err(JobError::NoBackends.to_string()),
         }),
+        ServiceJob::Ssh(job) => ServiceNotice::Ssh(match backends.lend() {
+            Some(io) => run_ssh(io, job),
+            None => Err(JobError::NoBackends.to_string()),
+        }),
         ServiceJob::Cloud(job) => {
             let reply = job.take().map(|job| match backends.lend() {
                 Some(io) => job.run(io.http, io.files),
@@ -67,6 +71,45 @@ pub fn run_job(backends: &mut impl ServiceBackends, job: ServiceJob) -> ServiceN
             ServiceNotice::Cloud(Handoff::new(reply.unwrap_or_else(CloudReply::gone)))
         }
     }
+}
+
+fn run_ssh<B: ServiceBackends + ?Sized>(
+    io: ServiceIo<'_, B>,
+    job: SshJob,
+) -> Result<SshState, String> {
+    match job {
+        SshJob::Load => {
+            let state = ssh::load_state(io.files, io.runner).map_err(|e| e.to_string())?;
+            if state.config.enabled && !state.running {
+                ssh::apply(io.files, io.runner, state.config).map_err(|e| e.to_string())
+            } else {
+                Ok(state)
+            }
+        }
+        SshJob::Apply(config) => ssh::apply(io.files, io.runner, config).map_err(|e| e.to_string()),
+        SshJob::SetPassword(secret) => {
+            let password = std::str::from_utf8(secret.expose())
+                .map_err(|_| "password is not UTF-8".to_owned())?;
+            let salt = ssh_random_salt(io.files);
+            ssh::set_password(io.files, io.runner, password, &salt).map_err(|e| e.to_string())
+        }
+        SshJob::ClearPassword => {
+            ssh::clear_password(io.files, io.runner).map_err(|e| e.to_string())
+        }
+    }
+}
+
+/// Reads 12 random bytes from `/dev/urandom` via the injected [`Files`] backend; falls back to
+/// deterministic bytes in offline fake-filesystem tests where `/dev/urandom` does not exist.
+fn ssh_random_salt(files: &mut impl Files) -> [u8; 12] {
+    if let Ok(Some(bytes)) = files.read_bounded(Path::new("/dev/urandom"), 12)
+        && bytes.len() >= 12
+    {
+        let mut salt = [0u8; 12];
+        salt.copy_from_slice(&bytes[..12]);
+        return salt;
+    }
+    [0x5a; 12]
 }
 
 /// A cloud backup body can be large; the transfer gets this long (O).

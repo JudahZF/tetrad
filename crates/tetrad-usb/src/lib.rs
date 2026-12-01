@@ -18,7 +18,13 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 #[cfg(feature = "host")]
+pub mod bootstrap;
+#[cfg(feature = "host")]
 pub mod host;
+#[cfg(feature = "host")]
+pub mod release;
+#[cfg(feature = "host")]
+pub mod stock;
 
 pub const REPORT_BYTES: usize = 128;
 pub const MAGIC: [u8; 4] = *b"TTRD";

@@ -1389,11 +1389,20 @@ dependencies = [
 name = "tetrad-usb"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "clap",
+ "ed25519-dalek",
+ "flate2",
  "hidapi",
+ "md-5",
+ "semver",
  "serde",
  "serde_json",
+ "sha2",
+ "tetrad-control",
+ "tetrad-services",
  "thiserror",
+ "zeroize",
 ]
 
 [[package]]

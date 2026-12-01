@@ -38,6 +38,7 @@ pub mod midi;
 pub mod owned;
 #[cfg(feature = "dev")]
 mod perf;
+pub mod ssh;
 
 /// Turns on the `perf` log line (`tetrad run --dev`).
 #[cfg(feature = "dev")]
@@ -1021,6 +1022,7 @@ pub struct Bridges {
     pub remote: remote::Remote,
     pub bluetooth: bluetooth::Bluetooth,
     pub boot_selector: boot_selector::BootSelector,
+    pub ssh: ssh::Ssh,
 }
 
 pub struct Device<P: Platform> {
@@ -1116,6 +1118,7 @@ impl<P: Platform> Device<P> {
                 remote: remote::Remote::default(),
                 bluetooth: bluetooth::Bluetooth::default(),
                 boot_selector: boot_selector::BootSelector::default(),
+                ssh: ssh::Ssh::default(),
             },
             state: State::new(product, hal_platform, settings),
             platform,
@@ -1820,6 +1823,10 @@ impl<P: Platform> Device<P> {
                 self.bridges.control.record_drop(&action, state);
                 actions::reduce(action, state)?
             }
+            Event::Service(services::ServiceNotice::Ssh(result)) => {
+                self.on_ssh_notice(result);
+                Vec::new()
+            }
             Event::Service(notice) => self.bridges.services.on_notice(
                 self.platform.services(),
                 notice,
@@ -2340,6 +2347,12 @@ impl<P: Platform> Device<P> {
                 self.set_boot_selector(shown);
                 Vec::new()
             }
+            ui::Handoff::Ssh {
+                enabled,
+                password_auth,
+            } => self.set_ssh(enabled, password_auth),
+            ui::Handoff::SetSshPassword(password) => self.set_ssh_password(password),
+            ui::Handoff::ClearSshPassword => self.clear_ssh_password(),
             ui::Handoff::Bluetooth {
                 enabled,
                 host_mode,

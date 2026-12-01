@@ -44,18 +44,43 @@ It uses [hidapi](https://github.com/libusb/hidapi). On Linux it needs `libudev` 
 | `tetrad-usb hello` | Shows the Tetrad version on the unit. |
 | `tetrad-usb screenshot -o screen.png` | Saves the screen of the unit as a PNG. |
 | `tetrad-usb log` | Prints the recent notices of the unit. |
-| `tetrad-usb install DIR` | Sends a Tetrad release to the unit (see below). |
+| `tetrad-usb install [DIR]` | Sends a signed Tetrad release (local folder or `--channel stable|nightly` from GitHub) to a unit that already runs Tetrad. |
+| `tetrad-usb bootstrap [DIR]` | Installs Tetrad onto a stock CorOS 4.1.0/4.1.1 unit over USB (local folder or `--channel stable|nightly` from GitHub), with optional pre-staged SSH key or password. |
 | `tetrad-usb ext ID JSON` | Sends a JSON message to an extension and prints its reply (see below). |
+
+### Desktop GUI (`installer/`)
+
+`installer/` is a native GPU-accelerated desktop app (`tetrad-installer`, built with GPUI) that
+wraps the same signed USB install and bootstrap flow with no terminal needed:
+
+```sh
+# Linux / NixOS (needs Wayland/X11, Vulkan, Fontconfig, xkbcommon and libudev)
+nix-shell -p pkg-config udev libxkbcommon wayland vulkan-loader fontconfig freetype libxcb openssl \
+  --run "cargo run --locked --release --manifest-path installer/Cargo.toml"
+
+# macOS / Windows
+cargo run --locked --release --manifest-path installer/Cargo.toml
+```
+
+The desktop app:
+
+- Detects whether the connected Quad Cortex runs stock CorOS or Tetrad.
+- Lets you choose **Stable** or **Nightly** (or browse for a local signed release folder) and
+  checks the Ed25519 signature, SHA-256 digests and ARMv7 ELF header before sending anything.
+- Lets you pre-stage SSH public keys (paste or pick `.pub` files with the native file dialog) and
+  an optional root SSH password during stock CorOS install (SSH stays off until you turn it on in
+  **Settings → Tetrad → SSH**).
+- Never accepts unsigned builds; `--dangerously-use-unsigned-release` is CLI-only.
 
 ### Install a release over USB
 
-1. Download the release assets into one folder: `tetrad`, `tetrad-launch.sh`,
-   `tetrad-launcher.sh`, `tetrad-update.sh`, `tetrad-update.json` and
-   `tetrad-update.json.sig`. For example:
-   `gh release download v0.1.0 -R JudahZF/tetrad -D release`.
-2. Run `tetrad-usb install release`. The unit checks the signature of `tetrad-update.json`
-   with the Tetrad release key first, so only a real Tetrad release is accepted. Then the files
-   go to the unit. The binary takes some minutes at about 24 KiB/s.
+1. Either omit `DIR` to download the latest signed release from GitHub (`tetrad-usb install` for
+   Stable, or `tetrad-usb install --channel nightly` for Nightly), or download the signed release
+   assets into one folder (`tetrad`, `tetrad-launch.sh`, `tetrad-launcher.sh`, `tetrad-update.sh`,
+   `tetrad-update.json`, `tetrad-update.json.sig`) and run `tetrad-usb install release`.
+2. The unit checks the signature of `tetrad-update.json` with the Tetrad release key first, so
+   only a real Tetrad release is accepted. Then the files go to the unit. The binary takes some
+   minutes at about 24 KiB/s.
 3. On the unit, open Settings → Tetrad → Tetrad Updates (Settings → System on 0.1.0-alpha.8 and earlier) and touch UPDATE TETRAD. The unit
    checks the size and the SHA-256 value of each file, checks that the scripts parse and that
    the new binary supports the CorOS build, arms it and restarts. These are the same steps as
@@ -65,6 +90,49 @@ A build with its own key ([development.md](development.md#your-own-updates)) tak
 `scripts/dev-update.sh pack` signs with that key, and a release build takes only the release key.
 Over USB, any signed version installs, an older one too. Nothing installs until you touch
 UPDATE TETRAD on the unit. During a Tetrad or CorOS install, the unit refuses a USB install.
+
+### Install Tetrad on a stock unit over USB
+
+`tetrad-usb bootstrap` installs Tetrad on a stock CorOS 4.1.0 or 4.1.1 Quad Cortex over the USB
+cable, without opening the unit or setting up SSH first.
+
+1. Close Cortex Control on your computer so it does not compete for the USB HID interface.
+2. Run `tetrad-usb bootstrap` (downloads the latest signed **Stable** release from GitHub),
+   `tetrad-usb bootstrap --channel nightly` (downloads the latest signed **Nightly** release), or
+   `tetrad-usb bootstrap release` (uses a local signed release folder). To pre-stage SSH
+   credentials (SSH stays off until you turn it on in Tetrad), add `--ssh-key ~/.ssh/id_ed25519.pub`
+   and/or `--ssh-password`:
+
+   ```sh
+   tetrad-usb bootstrap --channel stable --ssh-key ~/.ssh/id_ed25519.pub --ssh-password
+   ```
+
+3. `tetrad-usb` checks the Ed25519 signature, the SHA-256 of each file, the ARMv7 ELF header and
+   the unit's CorOS version before it sends anything. It then streams a small gzipped bootstrap
+   package (~6 MiB, about 4 minutes at 24 KiB/s) through the stock USB updater.
+4. The stock updater stages Tetrad on partition 4 and places a self-deleting one-shot script at
+   `/etc/init.d/S79tetrad-install`, then stops at Step 6 with error code 212 before any partition
+   is formatted or flipped. Error code 212 on the stock updater screen is expected.
+5. Restart the Quad Cortex. `S79tetrad-install` checks every MD5 sum, checks `S80drvinit`, runs
+   `tetrad run --check`, installs the boot hook, arms Tetrad, writes the selected update channel
+   (`updates.json`), stages any SSH key or salted SHA-512 password hash (with SSH off), removes
+   itself and hands off to the boot selector.
+6. After Tetrad starts, open **Settings → Tetrad → SSH** to turn SSH access on or off, turn
+   password login on or off, or set, change or clear the root SSH password on the touchscreen.
+
+Options:
+
+- `--channel stable|nightly`: choose which signed GitHub release channel to download when `DIR` is
+  omitted, and set the unit's update channel (`updates.json`) to match. Default: `stable`.
+- `--ssh-key PATH`: stage an OpenSSH public key (repeat for more keys). Prefer `ed25519` keys;
+  OpenSSH 6.7 on the unit refuses `rsa-sha2`.
+- `--ssh-password`: prompt with hidden input and stage only a salted SHA-512 crypt (`$6$`) hash.
+- `--no-auto-install`: send and verify the package, then let you tap UPDATE on the touchscreen.
+- `--allow-untested`: continue on untested hardware revisions (ESS codec or Quad Cortex mini).
+- `--output-archive PATH`: build and write `update.bin` locally without opening USB.
+- `--dangerously-use-unsigned-release`: **CLI-only** developer flag. Requires a local `DIR` and
+  bypasses the Ed25519 signature check for your own local ARMv7 builds (still checks the ARMv7 ELF
+  header and file size limits). Never available in `tetrad-installer` or for remote downloads.
 
 ## Custom features: extensions over USB
 

@@ -1,7 +1,8 @@
 # Install Tetrad on your Quad Cortex
 
 This guide tells you how to install, update, check, turn off and remove Tetrad on your own
-Neural DSP Quad Cortex. One script on your computer does all steps: `scripts/install.sh`.
+Neural DSP Quad Cortex over SSH (`scripts/install.sh`). To install on a stock unit over the USB
+cable without SSH first, see [Install Tetrad on a stock unit over USB](usb.md#install-tetrad-on-a-stock-unit-over-usb).
 
 Tetrad is not made by Neural DSP and Neural DSP does not support it. You use it at your own
 risk. Make a backup of your presets before you start.

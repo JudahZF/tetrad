@@ -19,6 +19,7 @@ mod remote;
 mod render;
 mod screens;
 mod settings;
+mod ssh;
 mod state;
 mod types;
 mod view;
@@ -39,6 +40,7 @@ pub use settings::{
     SettingsGroup, SettingsPage,
 };
 pub use settings::{EqBand, EqTab, ExcessDownloads};
+pub use ssh::{SshKeyView, SshView};
 pub use state::{HitRegion, UiState};
 pub use types::*;
 pub use view::*;

@@ -31,6 +31,7 @@ mod recovery;
 pub(crate) mod remote;
 mod settings;
 mod settings_presets;
+mod ssh;
 mod storage;
 mod support;
 mod synth_editor;

@@ -346,6 +346,9 @@ impl RunOptions {
             }
             // Bring-up never opens a listening port (`LinuxPlatform::enable_remote`).
             Handoff::Remote { .. } => Some("Remote (it runs only in `tetrad run`)"),
+            Handoff::Ssh { .. } | Handoff::SetSshPassword(_) | Handoff::ClearSshPassword => {
+                Some("SSH (it runs only in `tetrad run`)")
+            }
             Handoff::Bluetooth { .. } | Handoff::ForgetBluetooth { .. } => {
                 Some("Bluetooth (it runs only in `tetrad run`)")
             }
@@ -405,6 +408,7 @@ impl RunOptions {
                 AccountRequest::Updater(UpdaterCommand::Install | UpdaterCommand::CheckAndDownload)
                 | AccountRequest::RestartDownloadViaControl,
             ) => Some("an update download or install"),
+            Effect::Service(ServiceJob::Ssh(_)) => Some("SSH (it runs only in `tetrad run`)"),
             // A restore removes Presets, Captures, CustomIRs and Plugins (r16-services).
             Effect::Service(ServiceJob::Backup(_)) if !self.persist => {
                 Some("a backup create or restore without --persist")
