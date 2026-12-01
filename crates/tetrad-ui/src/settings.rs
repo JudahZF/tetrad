@@ -601,6 +601,8 @@ pub enum SettingsPage {
     Bluetooth,
     /// Owned (Tetrad): turns the boot selector of the launcher on or off (docs/launcher.md).
     BootSelector,
+    /// Owned (Tetrad): root SSH access, keys and password settings (docs/usb.md).
+    Ssh,
     /// Owned (Tetrad): the settings of one extension, listed under its name in the Tetrad
     /// group. The installation is the one in `UiState::extensions`.
     ExtensionSettings,
@@ -692,6 +694,7 @@ impl SettingsGroup {
                 Remote,
                 Bluetooth,
                 BootSelector,
+                Ssh,
             ],
         }
     }
@@ -758,6 +761,7 @@ impl SettingsPage {
             Self::Remote => "Remote",
             Self::Bluetooth => "Bluetooth",
             Self::BootSelector => "Boot Selector",
+            Self::Ssh => "SSH",
             // The menu row and the page title show the extension's name.
             Self::ExtensionSettings => "Extension Settings",
             Self::GlobalBypass => "Global Bypass",
@@ -900,6 +904,7 @@ impl SettingsPage {
             | Self::Remote
             | Self::Bluetooth
             | Self::BootSelector
+            | Self::Ssh
             | Self::ExtensionSettings
             | Self::SendReport
             | Self::GlobalBypass

@@ -1030,6 +1030,11 @@ pub enum Control {
     RemoteDiscard,
     /// The switch of the Boot Selector page (`screens::settings`).
     BootSelectorToggle,
+    /// Settings › Tetrad › SSH controls (`screens::ssh`).
+    SshToggle,
+    SshPasswordAuthToggle,
+    SshSetPassword,
+    SshClearPassword,
     /// The switches of the Bluetooth page (`screens::bluetooth`).
     BluetoothToggle,
     BluetoothMidiToggle,
@@ -1319,6 +1324,17 @@ pub enum UiCommand {
     SetBootSelector {
         shown: bool,
     },
+    /// Settings › Tetrad › SSH switches (`crate::ssh`).
+    SetSsh {
+        enabled: bool,
+        password_auth: bool,
+    },
+    /// Settings › Tetrad › SSH: set or replace the root SSH password (redacted in `Debug`).
+    SetSshPassword {
+        password: String,
+    },
+    /// Settings › Tetrad › SSH: remove the stored root SSH password hash and disable password login.
+    ClearSshPassword,
     /// The Bluetooth page switches (`crate::bluetooth`).
     SetBluetooth {
         enabled: bool,
@@ -2078,6 +2094,15 @@ impl fmt::Debug for UiCommand {
             C::RemoteRestore { id } => show!("RemoteRestore", id),
             C::RemoteDiscard => f.write_str("RemoteDiscard"),
             C::SetBootSelector { shown } => show!("SetBootSelector", shown),
+            C::SetSsh {
+                enabled,
+                password_auth,
+            } => show!("SetSsh", enabled, password_auth),
+            C::SetSshPassword { .. } => f
+                .debug_struct("SetSshPassword")
+                .field("password", &REDACTED)
+                .finish(),
+            C::ClearSshPassword => f.write_str("ClearSshPassword"),
             C::SetBluetooth {
                 enabled,
                 host_mode,

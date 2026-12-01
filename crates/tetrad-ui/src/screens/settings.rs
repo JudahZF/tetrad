@@ -52,6 +52,7 @@ fn page_icon(page: SettingsPage) -> Icon {
         Remote => Icon::Download,
         Bluetooth => Icon::Bluetooth,
         BootSelector => Icon::Display,
+        Ssh => Icon::Lock,
     }
 }
 
@@ -352,6 +353,7 @@ pub(super) fn layout(ui: &UiState, l: &mut Layout, page: SettingsPage) {
             super::remote::layout(ui, l, body, super::remote::SEND_REPORT_HELP, false)
         }
         SettingsPage::BootSelector => boot_selector(ui, l, body),
+        SettingsPage::Ssh => super::ssh::layout(ui, l, body),
         SettingsPage::Bluetooth => super::bluetooth::layout(ui, l, body),
         // Stock 091 rows (dividers, dropdowns) run 8 px past the text inset, to x 784.
         _ => {

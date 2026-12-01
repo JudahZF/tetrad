@@ -64,6 +64,8 @@ pub struct Context<'a> {
     /// Bluetooth's switches, state and paired devices (`bluetooth::Bluetooth::support_lines`):
     /// names, never keys.
     pub bluetooth: Vec<String>,
+    /// Redacted SSH state (`ssh::Ssh::support_lines`): switches and key count, never secrets.
+    pub ssh: Vec<String>,
 }
 
 impl Context<'_> {
@@ -94,6 +96,7 @@ impl<P: Platform> Device<P> {
             disk,
             extensions: &extensions.installed,
             bluetooth: self.bridges.bluetooth.support_lines(),
+            ssh: self.bridges.ssh.support_lines(),
         };
         let files = self.platform.services().files();
         let entries = collect(&self.state, &context, files);
@@ -121,6 +124,7 @@ pub fn collect(state: &State, context: &Context<'_>, files: &mut impl Files) -> 
         text("preset.txt", preset(state)),
         text("extensions.txt", extensions(context)),
         text("bluetooth.txt", context.bluetooth.join("\n") + "\n"),
+        text("ssh.txt", context.ssh.join("\n") + "\n"),
         text("dsp.txt", dsp(state)),
         text("notices.txt", notices(state, context)),
     ];
@@ -579,6 +583,7 @@ mod tests {
             disk: None,
             extensions,
             bluetooth: vec!["enabled=true".into()],
+            ssh: vec!["enabled: false".into()],
         }
     }
 

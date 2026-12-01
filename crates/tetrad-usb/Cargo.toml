@@ -10,7 +10,18 @@ repository.workspace = true
 
 [features]
 # The host side: the hidapi transport and the `tetrad-usb` command.
-host = ["dep:hidapi", "dep:clap"]
+host = [
+    "dep:hidapi",
+    "dep:clap",
+    "dep:tetrad-control",
+    "dep:tetrad-services",
+    "dep:flate2",
+    "dep:getrandom",
+    "dep:md-5",
+    "dep:semver",
+    "dep:sha2",
+    "dep:zeroize",
+]
 
 [dependencies]
 serde.workspace = true
@@ -18,6 +29,18 @@ serde_json.workspace = true
 thiserror.workspace = true
 hidapi = { version = "2.6", optional = true }
 clap = { workspace = true, optional = true }
+tetrad-control = { workspace = true, optional = true }
+tetrad-services = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
+getrandom = { version = "0.4", optional = true }
+md-5 = { workspace = true, optional = true }
+semver = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+zeroize = { workspace = true, optional = true }
+
+[dev-dependencies]
+base64.workspace = true
+ed25519-dalek.workspace = true
 
 [[bin]]
 name = "tetrad-usb"

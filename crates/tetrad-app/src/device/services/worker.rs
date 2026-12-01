@@ -59,6 +59,13 @@ pub fn run_job(backends: &mut impl ServiceBackends, job: ServiceJob) -> ServiceN
             }
             None => Err(JobError::NoBackends.to_string()),
         }),
+        ServiceJob::Ssh(job) => ServiceNotice::Ssh(match backends.lend() {
+            Some(io) => run_ssh(io, job),
+            None => SshNotice {
+                state: None,
+                error: Some(JobError::NoBackends.to_string()),
+            },
+        }),
         ServiceJob::Cloud(job) => {
             let reply = job.take().map(|job| match backends.lend() {
                 Some(io) => job.run(io.http, io.files),
@@ -66,6 +73,68 @@ pub fn run_job(backends: &mut impl ServiceBackends, job: ServiceJob) -> ServiceN
             });
             ServiceNotice::Cloud(Handoff::new(reply.unwrap_or_else(CloudReply::gone)))
         }
+    }
+}
+
+fn run_ssh<B: ServiceBackends + ?Sized>(io: ServiceIo<'_, B>, job: SshJob) -> SshNotice {
+    let outcome = match job {
+        SshJob::Load => match ssh::load_state(io.files, io.runner) {
+            Ok(state) if state.config.enabled && !state.running => {
+                match ssh::apply(io.files, io.runner, state.config) {
+                    Ok(applied) => Ok(applied),
+                    Err(e) => {
+                        let observed = ssh::load_state(io.files, io.runner).ok().or(Some(state));
+                        return SshNotice {
+                            state: observed,
+                            error: Some(e.to_string()),
+                        };
+                    }
+                }
+            }
+            other => other.map_err(|e| e.to_string()),
+        },
+        SshJob::Apply(config) => ssh::apply(io.files, io.runner, config).map_err(|e| e.to_string()),
+        SshJob::SetPassword(secret) => match std::str::from_utf8(secret.expose()) {
+            Ok(password) => match ssh_random_salt(io.files) {
+                Ok(salt) => ssh::set_password(io.files, io.runner, password, &salt)
+                    .map_err(|e| e.to_string()),
+                Err(error) => Err(error),
+            },
+            Err(_) => Err("password is not UTF-8".to_owned()),
+        },
+        SshJob::ClearPassword => {
+            ssh::clear_password(io.files, io.runner).map_err(|e| e.to_string())
+        }
+    };
+    match outcome {
+        Ok(state) => SshNotice {
+            state: Some(state),
+            error: None,
+        },
+        Err(error) => SshNotice {
+            state: ssh::load_state(io.files, io.runner).ok(),
+            error: Some(error),
+        },
+    }
+}
+
+/// Reads 12 random bytes from `/dev/urandom` via the injected [`Files`] backend. Fails closed in
+/// non-test builds so a missing or unreadable RNG never silently falls back to a fixed salt.
+fn ssh_random_salt(files: &mut impl Files) -> Result<[u8; 12], String> {
+    if let Ok(Some(bytes)) = files.read_bounded(Path::new("/dev/urandom"), 12)
+        && bytes.len() >= 12
+    {
+        let mut salt = [0u8; 12];
+        salt.copy_from_slice(&bytes[..12]);
+        return Ok(salt);
+    }
+    #[cfg(test)]
+    {
+        Ok([0x5a; 12])
+    }
+    #[cfg(not(test))]
+    {
+        Err("could not read random salt from /dev/urandom".to_owned())
     }
 }
 

@@ -13,6 +13,7 @@ pub mod fake;
 pub mod http;
 pub mod internet;
 pub mod logs;
+pub mod ssh;
 #[cfg(unix)]
 pub mod system;
 pub mod updater;

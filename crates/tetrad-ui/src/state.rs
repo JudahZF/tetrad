@@ -87,6 +87,8 @@ pub(crate) enum TextTarget {
     },
     /// Repositories ADD REPOSITORY: `owner/repo` or its GitHub URL.
     ExtensionSource,
+    /// Settings › Tetrad › SSH: new root SSH password (masked, 8–64 characters).
+    SshPassword,
 }
 
 impl TextTarget {
@@ -100,6 +102,7 @@ impl TextTarget {
             Self::SetlistName => "Name your Setlist",
             Self::LibrarySearch | Self::ModelSearch => "Search for ...",
             Self::WifiPassword(_) | Self::LoginPassword(_) => "Password",
+            Self::SshPassword => "SSH Password",
             Self::CaptureName => "Name your Neural Capture",
             Self::LoginEmail => "Email",
             Self::DevicePresetName(_) => "Edit Name",
@@ -171,11 +174,16 @@ impl TextTarget {
             Self::BackupName(_) => (1, 30),
             // Owned: `owner/repo` (3) up to a long GitHub HTTPS URL.
             Self::ExtensionSource => (3, 140),
+            // Owned: SSH root password (8 to 64 characters).
+            Self::SshPassword => (8, 64),
         }
     }
 
     pub fn secret(&self) -> bool {
-        matches!(self, Self::WifiPassword(_) | Self::LoginPassword(_))
+        matches!(
+            self,
+            Self::WifiPassword(_) | Self::LoginPassword(_) | Self::SshPassword
+        )
     }
 
     pub fn accepts(&self, ch: char) -> bool {

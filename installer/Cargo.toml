@@ -1,0 +1,22 @@
+[package]
+name = "tetrad-installer"
+description = "Native GPUI desktop installer for Tetrad on Quad Cortex over USB"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+license = "GPL-3.0-or-later"
+repository = "https://github.com/JudahZF/tetrad"
+
+[dependencies]
+gpui = { package = "gpui-ce", version = "0.3.0" }
+gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", features = ["wayland", "x11"] }
+tetrad-usb = { path = "../crates/tetrad-usb", features = ["host"] }
+tetrad-services = { path = "../crates/tetrad-services" }
+zeroize = "1.9"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"

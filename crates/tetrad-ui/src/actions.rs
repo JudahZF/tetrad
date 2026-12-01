@@ -250,6 +250,37 @@ impl UiState {
                     return vec![UiCommand::SetBootSelector { shown: !shown }];
                 }
             }
+            Control::SshToggle => {
+                let ssh = &snapshot.ssh;
+                let next = !ssh.enabled;
+                if ssh.loaded && !ssh.busy && (!next || ssh.can_enable()) {
+                    return vec![UiCommand::SetSsh {
+                        enabled: next,
+                        password_auth: ssh.password_set && ssh.password_auth,
+                    }];
+                }
+            }
+            Control::SshPasswordAuthToggle => {
+                let ssh = &snapshot.ssh;
+                if ssh.loaded && !ssh.busy && ssh.password_set {
+                    let next_pw = !ssh.password_auth;
+                    let next_enabled = ssh.enabled && (!ssh.keys.is_empty() || next_pw);
+                    return vec![UiCommand::SetSsh {
+                        enabled: next_enabled,
+                        password_auth: next_pw,
+                    }];
+                }
+            }
+            Control::SshSetPassword => {
+                if snapshot.ssh.loaded && !snapshot.ssh.busy {
+                    self.open_keyboard(TextTarget::SshPassword, String::new());
+                }
+            }
+            Control::SshClearPassword => {
+                if snapshot.ssh.loaded && !snapshot.ssh.busy && snapshot.ssh.password_set {
+                    return vec![UiCommand::ClearSshPassword];
+                }
+            }
             Control::ShowChangelog => {
                 let body = snapshot.updater.changelog.clone();
                 self.reset_scroll(ListId::Changelog);
@@ -1390,6 +1421,7 @@ impl UiState {
         if text.chars().count() < min {
             let message = match keyboard.target {
                 TextTarget::WifiPassword(_) => "Invalid password length",
+                TextTarget::SshPassword => "Password must be 8 to 64 characters",
                 _ if keyboard.target.restricted() => "New names can't be shorter than 4 characters",
                 _ => "Text is too short",
             };
@@ -1491,6 +1523,7 @@ impl UiState {
                 email,
                 password: text,
             }],
+            TextTarget::SshPassword => vec![UiCommand::SetSshPassword { password: text }],
         }
     }
 

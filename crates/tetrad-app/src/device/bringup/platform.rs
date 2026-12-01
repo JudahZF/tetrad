@@ -1184,6 +1184,7 @@ fn service_kind(notice: &ServiceNotice) -> &'static str {
         ServiceNotice::Backup(_) => "backup result",
         ServiceNotice::TetradChecked(..) => "Tetrad update check result",
         ServiceNotice::TetradInstalled(_) => "Tetrad update install result",
+        ServiceNotice::Ssh(_) => "SSH service result",
     }
 }
 

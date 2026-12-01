@@ -534,3 +534,170 @@ fn the_dev_boot_entry_starts_tetrad_with_dev() {
     fake.select(TETRAD_EXIT);
     assert_eq!(fake.boot(), [fake.select_call(), fake.tetrad_call()]);
 }
+
+/// `tetrad-bootstrap.sh` (staged at `/etc/init.d/S79tetrad-install`): verifies manifest MD5s,
+/// checks `S80drvinit` and `tetrad run --check`, installs files, hooks and arms Tetrad, stages
+/// SSH keys and password hash with SSH off, and deletes itself on both success and failure.
+#[test]
+fn bootstrap_script_installs_stages_ssh_off_and_deletes_itself() {
+    let fake = Fake::new("bootstrap");
+    // Write a synthetic S80drvinit and point a staged launcher copy at its MD5s so we never
+    // need stock bytes in the test.
+    let stock_init = "#!/bin/sh\n\t\tQWS_MOUSE_PROTO=tslib TSLIB_FBDEVICE=/dev/fb0 TSLIB_CONSOLEDEVICE=none TSLIB_CONFFILE=/etc/ts.conf TSLIB_CALIBFILE=/etc/pointercal TSLIB_TSDEVICE=/dev/input/event0 QC_SERIAL_NUMBER=/media/p4/qc_sn ./ZenUI 2>&1 | tee -a \"$SYSTEM_LOG_FILE\" &\n";
+    let init_path = fake.at("etc/init.d/S80drvinit");
+    fs::write(&init_path, stock_init).unwrap();
+    fs::set_permissions(&init_path, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let md5_of = |bytes: &[u8]| -> String {
+        let out = Command::new("md5sum")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut child| {
+                use std::io::Write as _;
+                child.stdin.as_mut().unwrap().write_all(bytes)?;
+                child.wait_with_output()
+            })
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()[..32].to_owned()
+    };
+
+    let launcher_src = fs::read_to_string(Path::new(SCRIPTS).join("tetrad-launcher.sh")).unwrap();
+    let stock_md5 = md5_of(stock_init.as_bytes());
+    let hooked_init = "#!/bin/sh\n\t\tTD_UI=./ZenUI; TD_LAUNCH=/media/p4/tetrad/launcher/tetrad-launch.sh; [ -f $TD_LAUNCH ] && sh -n $TD_LAUNCH 2>/dev/null && TD_UI=\"sh $TD_LAUNCH\" # Tetrad launcher hook\n\t\tQWS_MOUSE_PROTO=tslib TSLIB_FBDEVICE=/dev/fb0 TSLIB_CONSOLEDEVICE=none TSLIB_CONFFILE=/etc/ts.conf TSLIB_CALIBFILE=/etc/pointercal TSLIB_TSDEVICE=/dev/input/event0 QC_SERIAL_NUMBER=/media/p4/qc_sn $TD_UI 2>&1 | tee -a \"$SYSTEM_LOG_FILE\" &\n";
+    let hooked_md5 = md5_of(hooked_init.as_bytes());
+    let patched_launcher = launcher_src
+        .replace(
+            "TD_INIT_STOCK_MD5=688ddb2805f34c69a8a1d7d173a406b7",
+            &format!("TD_INIT_STOCK_MD5={stock_md5}"),
+        )
+        .replace(
+            "TD_INIT_HOOKED_MD5=1a259e0f0031a179df6e8a0854731421",
+            &format!("TD_INIT_HOOKED_MD5={hooked_md5}"),
+        );
+
+    let stage = fake.at("media/p4/tetrad/bootstrap");
+    fs::create_dir_all(stage.join("ssh")).unwrap();
+    let launch_bytes = fs::read(Path::new(SCRIPTS).join("tetrad-launch.sh")).unwrap();
+    let update_bytes = fs::read(Path::new(SCRIPTS).join("tetrad-update.sh")).unwrap();
+    let bin_bytes = TETRAD.as_bytes();
+    let key_bytes = b"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIStubKeyDataForUnitTest user@host\n";
+    let hash_bytes = b"$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1\n";
+    let channel_bytes = b"nightly\n";
+
+    fs::write(stage.join("tetrad"), bin_bytes).unwrap();
+    fs::write(stage.join("tetrad-launch.sh"), &launch_bytes).unwrap();
+    fs::write(
+        stage.join("tetrad-launcher.sh"),
+        patched_launcher.as_bytes(),
+    )
+    .unwrap();
+    fs::write(stage.join("tetrad-update.sh"), &update_bytes).unwrap();
+    fs::write(stage.join("channel"), channel_bytes).unwrap();
+    fs::write(stage.join("ssh/authorized_keys"), key_bytes).unwrap();
+    fs::write(stage.join("ssh/root.hash"), hash_bytes).unwrap();
+
+    let manifest = format!(
+        "{}  tetrad\n{}  tetrad-launch.sh\n{}  tetrad-launcher.sh\n{}  tetrad-update.sh\n{}  channel\n{}  ssh/authorized_keys\n{}  ssh/root.hash\n",
+        md5_of(bin_bytes),
+        md5_of(&launch_bytes),
+        md5_of(patched_launcher.as_bytes()),
+        md5_of(&update_bytes),
+        md5_of(channel_bytes),
+        md5_of(key_bytes),
+        md5_of(hash_bytes),
+    );
+    fs::write(stage.join("manifest.md5"), &manifest).unwrap();
+
+    // Place bootstrap script at /etc/init.d/S79tetrad-install as the USB archive does.
+    let self_path = fake.at("etc/init.d/S79tetrad-install");
+    fs::copy(Path::new(SCRIPTS).join("tetrad-bootstrap.sh"), &self_path).unwrap();
+    fs::set_permissions(&self_path, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Run once with a bad manifest MD5 first: must refuse, delete itself, and leave S80 stock.
+    fs::write(
+        stage.join("manifest.md5"),
+        "00000000000000000000000000000000  tetrad\n",
+    )
+    .unwrap();
+    let shell = std::env::var("TD_LAUNCHER_TEST_SH").unwrap_or_else(|_| "sh".into());
+    let out = Command::new(&shell)
+        .arg(&self_path)
+        .env("TD_ROOT", &fake.root)
+        .env("TD_TEST", &fake.test)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(!self_path.exists(), "S79 must remove itself on failure");
+    assert_eq!(fs::read_to_string(&init_path).unwrap(), stock_init);
+
+    // Empty manifest must also be refused (never treat 0 checks as passing).
+    fs::write(stage.join("manifest.md5"), "").unwrap();
+    fs::copy(Path::new(SCRIPTS).join("tetrad-bootstrap.sh"), &self_path).unwrap();
+    fs::set_permissions(&self_path, fs::Permissions::from_mode(0o755)).unwrap();
+    let out = Command::new(&shell)
+        .arg(&self_path)
+        .env("TD_ROOT", &fake.root)
+        .env("TD_TEST", &fake.test)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        !self_path.exists(),
+        "S79 must remove itself on empty manifest"
+    );
+    assert_eq!(fs::read_to_string(&init_path).unwrap(), stock_init);
+
+    // Pre-populate /root/.ssh/authorized_keys without a trailing newline to verify safe append.
+    fs::create_dir_all(fake.at("root/.ssh")).unwrap();
+    let existing_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExistingKeyNoNewline old@host";
+    fs::write(fake.at("root/.ssh/authorized_keys"), existing_key).unwrap();
+
+    // Restore valid manifest and S79, then run successful install.
+    fs::write(stage.join("manifest.md5"), &manifest).unwrap();
+    fs::copy(Path::new(SCRIPTS).join("tetrad-bootstrap.sh"), &self_path).unwrap();
+    fs::set_permissions(&self_path, fs::Permissions::from_mode(0o755)).unwrap();
+    let out = Command::new(&shell)
+        .arg(&self_path)
+        .env("TD_ROOT", &fake.root)
+        .env("TD_TEST", &fake.test)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!self_path.exists(), "S79 must remove itself on success");
+    assert!(
+        !stage.exists(),
+        "bootstrap staging folder must be cleaned up"
+    );
+    assert_eq!(fs::read_to_string(&init_path).unwrap(), hooked_init);
+    assert_eq!(fake.read("select").unwrap().trim(), md5_of(bin_bytes));
+    assert_eq!(
+        fs::read_to_string(fake.at("media/p4/tetrad/ssh/authorized_keys")).unwrap(),
+        String::from_utf8_lossy(key_bytes)
+    );
+    assert_eq!(
+        fs::read_to_string(fake.at("root/.ssh/authorized_keys")).unwrap(),
+        format!("{existing_key}\n{}", String::from_utf8_lossy(key_bytes))
+    );
+    assert_eq!(
+        fs::read_to_string(fake.at("media/p4/tetrad/ssh/root.hash")).unwrap(),
+        String::from_utf8_lossy(hash_bytes)
+    );
+    assert_eq!(
+        fs::read_to_string(fake.at("media/p4/tetrad/ssh.json"))
+            .unwrap()
+            .trim(),
+        r#"{"enabled":false,"password_auth":true}"#
+    );
+    assert_eq!(
+        fs::read_to_string(fake.at("media/p4/tetrad/updates.json"))
+            .unwrap()
+            .trim(),
+        r#"{"channel":"nightly"}"#
+    );
+}

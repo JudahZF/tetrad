@@ -511,7 +511,8 @@ fn menus_use_stock_labels_in_stock_order() {
             "Extensions",
             "Remote",
             "Bluetooth",
-            "Boot Selector"
+            "Boot Selector",
+            "SSH"
         ]
     );
 }

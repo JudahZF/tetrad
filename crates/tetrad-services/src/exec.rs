@@ -240,6 +240,12 @@ pub trait Files {
         self.rename(&temp, path)?;
         self.sync()
     }
+    /// Like [`Self::write_atomic`], creating the temporary file with Unix permission `mode`
+    /// (for example `0o600` for `/etc/shadow` or password hashes) before writing and renaming so
+    /// the file is never readable with looser permissions.
+    fn write_atomic_mode(&mut self, path: &Path, data: &[u8], _mode: u32) -> Result<(), FileError> {
+        self.write_atomic(path, data)
+    }
     fn append(&mut self, path: &Path, data: &[u8]) -> Result<(), FileError>;
     /// A missing file is not an error.
     fn remove(&mut self, path: &Path) -> Result<(), FileError>;

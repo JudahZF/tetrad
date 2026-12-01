@@ -1375,6 +1375,11 @@ pub(crate) mod tests {
         let mut ui = page(sample());
         // Open from a detail page: the fallback below still opens the list.
         activate(&mut ui, ext(ExtensionControl::Open(0)));
+        // The Tetrad menu has 7 built-in pages (420 px) in a 411 px list; scroll down to see
+        // the extension settings section below them.
+        ui.handle_input(InputEvent::PointerDown { x: 100, y: 360 });
+        ui.handle_input(InputEvent::PointerMove { x: 100, y: 200 });
+        ui.handle_input(InputEvent::PointerUp { x: 100, y: 200 });
         let sections: Vec<(Control, String)> = (ui.hit_regions().into_iter())
             .filter(|r| {
                 matches!(
