@@ -95,10 +95,11 @@ fn run_ssh<B: ServiceBackends + ?Sized>(io: ServiceIo<'_, B>, job: SshJob) -> Ss
         },
         SshJob::Apply(config) => ssh::apply(io.files, io.runner, config).map_err(|e| e.to_string()),
         SshJob::SetPassword(secret) => match std::str::from_utf8(secret.expose()) {
-            Ok(password) => {
-                let salt = ssh_random_salt(io.files);
-                ssh::set_password(io.files, io.runner, password, &salt).map_err(|e| e.to_string())
-            }
+            Ok(password) => match ssh_random_salt(io.files) {
+                Ok(salt) => ssh::set_password(io.files, io.runner, password, &salt)
+                    .map_err(|e| e.to_string()),
+                Err(error) => Err(error),
+            },
             Err(_) => Err("password is not UTF-8".to_owned()),
         },
         SshJob::ClearPassword => {
@@ -117,17 +118,24 @@ fn run_ssh<B: ServiceBackends + ?Sized>(io: ServiceIo<'_, B>, job: SshJob) -> Ss
     }
 }
 
-/// Reads 12 random bytes from `/dev/urandom` via the injected [`Files`] backend; falls back to
-/// deterministic bytes in offline fake-filesystem tests where `/dev/urandom` does not exist.
-fn ssh_random_salt(files: &mut impl Files) -> [u8; 12] {
+/// Reads 12 random bytes from `/dev/urandom` via the injected [`Files`] backend. Fails closed in
+/// non-test builds so a missing or unreadable RNG never silently falls back to a fixed salt.
+fn ssh_random_salt(files: &mut impl Files) -> Result<[u8; 12], String> {
     if let Ok(Some(bytes)) = files.read_bounded(Path::new("/dev/urandom"), 12)
         && bytes.len() >= 12
     {
         let mut salt = [0u8; 12];
         salt.copy_from_slice(&bytes[..12]);
-        return salt;
+        return Ok(salt);
     }
-    [0x5a; 12]
+    #[cfg(test)]
+    {
+        Ok([0x5a; 12])
+    }
+    #[cfg(not(test))]
+    {
+        Err("could not read random salt from /dev/urandom".to_owned())
+    }
 }
 
 /// A cloud backup body can be large; the transfer gets this long (O).

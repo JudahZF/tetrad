@@ -745,11 +745,15 @@ pub fn sshd_args(password_auth: bool) -> Vec<String> {
 pub fn apply(
     files: &mut impl Files,
     runner: &mut impl CommandRunner,
-    config: SshConfig,
+    mut config: SshConfig,
 ) -> Result<SshState, SshError> {
     let current = load_state(files, runner)?;
-    if config.password_auth && !current.password_set {
-        return Err(SshError::NoPassword);
+    if !current.password_set {
+        if config.enabled && config.password_auth {
+            return Err(SshError::NoPassword);
+        }
+        // Disabling SSH must never be blocked by a stale `password_auth: true` when no hash exists.
+        config.password_auth = false;
     }
     if config.enabled && !current.has_usable_credentials(config.password_auth) {
         return Err(SshError::NoCredentials);
@@ -818,6 +822,9 @@ pub fn clear_password(
     if config.enabled && current.keys.is_empty() {
         config.enabled = false;
     }
+    // Persist the cleared `password_auth` before restarting `sshd` so `ssh.json` never keeps
+    // `password_auth: true` after `root.hash` is gone if `sshd` fails to start.
+    write_config(files, config)?;
     apply(files, runner, config)
 }
 
@@ -979,6 +986,27 @@ mod tests {
             String::from_utf8(files.get(SHADOW_PATH).unwrap()).unwrap(),
             original_shadow
         );
+
+        // Stale `password_auth: true` with no stored hash must never block disabling SSH.
+        write_config(
+            &mut files,
+            SshConfig {
+                enabled: true,
+                password_auth: true,
+            },
+        )
+        .unwrap();
+        let disabled = apply(
+            &mut files,
+            &mut runner,
+            SshConfig {
+                enabled: false,
+                password_auth: true,
+            },
+        )
+        .unwrap();
+        assert!(!disabled.config.enabled);
+        assert!(!disabled.config.password_auth);
         assert!(runner.is_done());
     }
 }

@@ -256,7 +256,7 @@ impl UiState {
                 if ssh.loaded && !ssh.busy && (!next || ssh.can_enable()) {
                     return vec![UiCommand::SetSsh {
                         enabled: next,
-                        password_auth: ssh.password_auth,
+                        password_auth: ssh.password_set && ssh.password_auth,
                     }];
                 }
             }
