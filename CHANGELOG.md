@@ -17,6 +17,8 @@ stable release has a `v` tag and the untested `nightly` build of `main` is for t
   (Settings → Tetrad → Tetrad Updates, CHECK TETRAD; on 0.1.0-alpha.8 and earlier, Settings →
   System → Tetrad Updates). You do not need to install again. After
   this update, the unit offers only stable releases until you set the Update channel to Nightly.
+- A unit on 0.1.0-alpha.10 or earlier refuses a Nightly, also over USB (`tetrad-usb install
+  --channel nightly` or the desktop installer). Install 0.1.0 first, then change to Nightly.
 - 0.1.x releases keep extension API 8 and footswitch layout format 2. An extension for API 8
   and a layout that 0.1.0 writes work with each later 0.1.x release.
 - Tetrad 0.1.0-alpha.10 and earlier do not read footswitch layout format 2. 0.1.0 writes the
