@@ -23,6 +23,12 @@ All notable changes to Tetrad are in this file. The version numbers follow
 - **Settings → Tetrad → SSH** lets you turn root SSH access on or off on the unit, turn password
   login on or off, and set, change or clear the root SSH password from the touchscreen.
 
+### Fixed
+
+- In Scene mode, a press of footswitch A–H sends the switch's Preset MIDI Out messages again,
+  so external MIDI gear follows the scene change. It sends nothing on the Tuner screen or with
+  an overlay open.
+
 ## [0.1.0](https://github.com/JudahZF/tetrad/releases/tag/v0.1.0) (2026-11-12)
 
 The first stable release. It has all the changes since 0.1.0-alpha.10. From this release, a
