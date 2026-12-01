@@ -278,6 +278,35 @@ impl Files for SystemFiles {
             .map_err(file_error("sync", dir))
     }
 
+    /// Creates `<path>.tmp` atomically with `mode` before writing secret bytes so sensitive files
+    /// like `/etc/shadow` and password hashes never have a world-readable window.
+    fn write_atomic_mode(&mut self, path: &Path, data: &[u8], mode: u32) -> Result<(), FileError> {
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        let mut temp = path.as_os_str().to_owned();
+        temp.push(".tmp");
+        let temp = std::path::PathBuf::from(temp);
+        let _ = std::fs::remove_file(&temp);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(&temp)
+            .and_then(|mut file| {
+                file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+                file.write_all(data)?;
+                file.sync_all()
+            })
+            .map_err(file_error("write", &temp))?;
+        std::fs::rename(&temp, path).map_err(file_error("rename", path))?;
+        let dir = match path.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir,
+            _ => Path::new("."),
+        };
+        std::fs::File::open(dir)
+            .and_then(|dir| dir.sync_all())
+            .map_err(file_error("sync", dir))
+    }
+
     fn append(&mut self, path: &Path, data: &[u8]) -> Result<(), FileError> {
         std::fs::OpenOptions::new()
             .create(true)

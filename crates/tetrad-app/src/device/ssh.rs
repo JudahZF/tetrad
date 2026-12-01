@@ -10,7 +10,7 @@ use tetrad_services::ssh::{SshConfig, SshState};
 use tetrad_ui::{SshKeyView, SshView};
 
 use super::platform::Platform;
-use super::services::{ServiceJob, SshJob};
+use super::services::{ServiceJob, SshJob, SshNotice};
 use super::{Device, Effect, Subsystem};
 
 #[derive(Debug, Default)]
@@ -105,15 +105,17 @@ impl<P: Platform> Device<P> {
         vec![Effect::Service(ServiceJob::Ssh(SshJob::ClearPassword))]
     }
 
-    pub(super) fn on_ssh_notice(&mut self, result: Result<SshState, String>) {
+    pub(super) fn on_ssh_notice(&mut self, notice: SshNotice) {
         self.bridges.ssh.loaded = true;
         self.bridges.ssh.busy = false;
-        match result {
-            Ok(state) => {
-                self.bridges.ssh.state = state;
+        if let Some(state) = notice.state {
+            self.bridges.ssh.state = state;
+        }
+        match notice.error {
+            None => {
                 self.bridges.ssh.status = None;
             }
-            Err(error) => {
+            Some(error) => {
                 self.bridges.ssh.status = Some(error.clone());
                 self.notice(Subsystem::Settings, format!("SSH: {error}"));
             }

@@ -298,9 +298,15 @@ pub fn download_verified_release(
 
 /// Host `HttpClient` backed by the system `curl` binary (present on Linux, macOS and Windows 10+).
 /// Uses system TLS certificates and enforces a hard cap on response bytes.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct HostCurl {
     max_body_bytes: usize,
+}
+
+impl Default for HostCurl {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl HostCurl {
@@ -317,6 +323,8 @@ impl HttpClient for HostCurl {
         cmd.arg("--silent")
             .arg("--show-error")
             .arg("--proto")
+            .arg("=https")
+            .arg("--proto-redir")
             .arg("=https")
             .arg("--tlsv1.2")
             .arg("--max-time")

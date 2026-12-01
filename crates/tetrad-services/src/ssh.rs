@@ -354,9 +354,13 @@ pub fn validate_public_key(raw: &str) -> Result<PublicKeyInfo, SshError> {
         return Err(SshError::InvalidPublicKey("key blob is too short"));
     }
     // Check that the SSH wire string prefix matches the declared algorithm.
-    let alg_len = u32::from_be_bytes([blob[0], blob[1], blob[2], blob[3]]) as usize;
+    let alg_len = u32::from_be_bytes([blob[0], blob[1], blob[2], blob[3]]);
+    let end = usize::try_from(alg_len)
+        .ok()
+        .and_then(|n| 4usize.checked_add(n))
+        .ok_or(SshError::InvalidPublicKey("invalid key blob length"))?;
     let wire_alg = blob
-        .get(4..4 + alg_len)
+        .get(4..end)
         .and_then(|bytes| std::str::from_utf8(bytes).ok());
     if wire_alg != Some(alg) {
         return Err(SshError::InvalidPublicKey(
@@ -511,11 +515,14 @@ pub fn load_state(
     })
 }
 
-/// Checks whether the Tetrad-managed `sshd` PID is alive.
+/// Checks whether the Tetrad-managed `sshd` PID is alive and still refers to `sshd`.
 fn is_running(files: &mut impl Files, runner: &mut impl CommandRunner) -> Result<bool, SshError> {
     let Some(pid) = read_pid(files)? else {
         return Ok(false);
     };
+    if !pid_is_sshd(files, pid)? {
+        return Ok(false);
+    }
     let check = runner.run(&Command::new("kill", ["-0", &pid.to_string()]))?;
     Ok(check.status.success())
 }
@@ -528,12 +535,49 @@ fn read_pid(files: &mut impl Files) -> Result<Option<u32>, SshError> {
     Ok(text.trim().parse::<u32>().ok().filter(|&pid| pid > 1))
 }
 
+fn pid_is_sshd(files: &mut impl Files, pid: u32) -> Result<bool, SshError> {
+    let comm_path = format!("/proc/{pid}/comm");
+    let Some(bytes) = files.read_bounded(Path::new(&comm_path), 64)? else {
+        return Ok(false);
+    };
+    Ok(String::from_utf8_lossy(&bytes).trim() == "sshd")
+}
+
 fn stop_daemon(files: &mut impl Files, runner: &mut impl CommandRunner) -> Result<(), SshError> {
-    if let Some(pid) = read_pid(files)? {
-        let _ = runner.run(&Command::new("kill", [pid.to_string()]))?;
-        files.remove(Path::new(PID_FILE))?;
+    stop_daemon_with_sleep(files, runner, std::thread::sleep)
+}
+
+fn stop_daemon_with_sleep(
+    files: &mut impl Files,
+    runner: &mut impl CommandRunner,
+    mut sleep: impl FnMut(std::time::Duration),
+) -> Result<(), SshError> {
+    let Some(pid) = read_pid(files)? else {
+        return Ok(());
+    };
+    if pid_is_sshd(files, pid)? {
+        let pid_str = pid.to_string();
+        let _ = runner.run(&Command::new("kill", [pid_str.as_str()]))?;
+        // Wait briefly for the exiting sshd to release port 22 and clean up its PidFile
+        // before a restart binds port 22 or writes a new PidFile.
+        for _ in 0..20 {
+            let alive = runner.run(&Command::new("kill", ["-0", pid_str.as_str()]))?;
+            if !alive.status.success() {
+                break;
+            }
+            sleep(std::time::Duration::from_millis(50));
+        }
     }
+    files.remove(Path::new(PID_FILE))?;
     Ok(())
+}
+
+fn ensure_ssh_home(
+    files: &mut impl Files,
+    runner: &mut impl CommandRunner,
+) -> Result<(), SshError> {
+    files.create_dirs(Path::new(HOME))?;
+    run_checked(runner, "chmod", &Command::new("chmod", ["700", HOME]))
 }
 
 fn run_checked(
@@ -585,7 +629,7 @@ fn sync_authorized_keys(
     }
     files.create_dirs(Path::new(ROOT_SSH_DIR))?;
     if added || files.size(Path::new(ROOT_AUTHORIZED_KEYS))?.is_none() {
-        files.write_atomic(Path::new(ROOT_AUTHORIZED_KEYS), merged.as_bytes())?;
+        files.write_atomic_mode(Path::new(ROOT_AUTHORIZED_KEYS), merged.as_bytes(), 0o600)?;
     }
     run_checked(
         runner,
@@ -617,43 +661,43 @@ fn apply_shadow_password(
         && let Some(prev) = previous
         && prev != hash
     {
-        files.create_dirs(Path::new(HOME))?;
-        files.write_atomic(Path::new(SHADOW_ORIG_P4), prev.as_bytes())?;
-        let _ = runner.run(&Command::new("chmod", ["600", SHADOW_ORIG_P4]));
+        ensure_ssh_home(files, runner)?;
+        files.write_atomic_mode(Path::new(SHADOW_ORIG_P4), prev.as_bytes(), 0o600)?;
     }
-    files.write_atomic(Path::new(SHADOW_PATH), &updated)?;
-    run_checked(
-        runner,
-        "chmod",
-        &Command::new("chmod", ["600", SHADOW_PATH]),
-    )?;
+    files.write_atomic_mode(Path::new(SHADOW_PATH), &updated, 0o600)?;
     Ok(())
 }
 
-/// Restores the unit's original `root:` hash from [`SHADOW_ORIG_P4`] (or locks with `!` if no
-/// backup was saved) when the user clears the SSH password.
+/// Restores the unit's original `root:` hash from [`SHADOW_ORIG_P4`] when the user clears the
+/// SSH password. If [`SHADOW_ORIG_P4`] does not exist, `/etc/shadow` is only locked (`!`) when its
+/// current `root:` hash matches `previous_hash` (meaning Tetrad previously wrote it), so clearing a
+/// staged password that was never applied never clobbers a pre-existing root password.
 fn restore_shadow_password(
     files: &mut impl Files,
-    runner: &mut impl CommandRunner,
+    previous_hash: Option<&str>,
 ) -> Result<(), SshError> {
     let Some(shadow) = read_bounded_checked(files, SHADOW_PATH, MAX_TEXT_FILE_BYTES)? else {
         return Ok(());
     };
-    let restore_hash = match read_bounded_checked(files, SHADOW_ORIG_P4, MAX_SMALL_FILE_BYTES)? {
+    let orig = read_bounded_checked(files, SHADOW_ORIG_P4, MAX_SMALL_FILE_BYTES)?;
+    let restore_hash = match orig {
         Some(bytes) => String::from_utf8(bytes)
             .ok()
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty() && !s.contains(':'))
             .unwrap_or_else(|| "!".to_owned()),
-        None => "!".to_owned(),
+        None => {
+            // Only lock `/etc/shadow` if its current `root:` hash matches what Tetrad staged.
+            let (_, current_root) = rewrite_shadow_root(&shadow, "!")?;
+            if previous_hash.is_some() && current_root.as_deref() == previous_hash {
+                "!".to_owned()
+            } else {
+                return Ok(());
+            }
+        }
     };
     let (updated, _) = rewrite_shadow_root(&shadow, &restore_hash)?;
-    files.write_atomic(Path::new(SHADOW_PATH), &updated)?;
-    run_checked(
-        runner,
-        "chmod",
-        &Command::new("chmod", ["600", SHADOW_PATH]),
-    )?;
+    files.write_atomic_mode(Path::new(SHADOW_PATH), &updated, 0o600)?;
     files.remove(Path::new(SHADOW_ORIG_P4))?;
     files.sync()?;
     Ok(())
@@ -746,12 +790,11 @@ pub fn set_password(
     random_salt: &[u8; 12],
 ) -> Result<SshState, SshError> {
     let hash = hash_password(password, random_salt)?;
-    files.create_dirs(Path::new(HOME))?;
-    files.write_atomic(Path::new(ROOT_HASH_P4), format!("{hash}\n").as_bytes())?;
-    run_checked(
-        runner,
-        "chmod",
-        &Command::new("chmod", ["600", ROOT_HASH_P4]),
+    ensure_ssh_home(files, runner)?;
+    files.write_atomic_mode(
+        Path::new(ROOT_HASH_P4),
+        format!("{hash}\n").as_bytes(),
+        0o600,
     )?;
     let mut config = read_config(files)?;
     config.password_auth = true;
@@ -764,8 +807,11 @@ pub fn clear_password(
     files: &mut impl Files,
     runner: &mut impl CommandRunner,
 ) -> Result<SshState, SshError> {
+    let previous_hash = read_bounded_checked(files, ROOT_HASH_P4, MAX_SMALL_FILE_BYTES)?
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .and_then(|text| validate_password_hash(&text).ok());
     files.remove(Path::new(ROOT_HASH_P4))?;
-    restore_shadow_password(files, runner)?;
+    restore_shadow_password(files, previous_hash.as_deref())?;
     let current = load_state(files, runner)?;
     let mut config = current.config;
     config.password_auth = false;
@@ -815,6 +861,13 @@ mod tests {
         assert!(validate_public_key("command=\"/bin/sh\" ssh-ed25519 AAAA").is_err());
         assert!(validate_public_key("ssh-ed25519 not-base64!").is_err());
         assert!(validate_public_key("ssh-ed25519 AAAA\ninjected").is_err());
+
+        // Malformed wire length near u32::MAX must not overflow on 32-bit targets.
+        let mut overflow_blob = Vec::new();
+        overflow_blob.extend_from_slice(&u32::MAX.to_be_bytes());
+        overflow_blob.extend_from_slice(&[0x00; 16]);
+        let bad_line = format!("ssh-ed25519 {}", STANDARD.encode(&overflow_blob));
+        assert!(validate_public_key(&bad_line).is_err());
     }
 
     #[test]
@@ -851,7 +904,7 @@ mod tests {
         );
 
         // Set a password (SSH stays off, hash stored on p4, password_auth turns on).
-        runner.expect_ok("chmod 600 /media/p4/tetrad/ssh/root.hash");
+        runner.expect_ok("chmod 700 /media/p4/tetrad/ssh");
         let state = set_password(&mut files, &mut runner, "my-strong-pw", &[3; 12]).unwrap();
         assert!(state.password_set);
         assert!(state.config.password_auth);
@@ -859,8 +912,7 @@ mod tests {
         assert!(!state.running);
 
         // Enable SSH with password login: backs up shadow.orig, updates /etc/shadow, starts sshd.
-        runner.expect_ok("chmod 600 /media/p4/tetrad/ssh/shadow.orig");
-        runner.expect_ok("chmod 600 /etc/shadow");
+        runner.expect_ok("chmod 700 /media/p4/tetrad/ssh");
         runner.expect_ok("/usr/bin/ssh-keygen -A");
         runner.expect_ok(
             "/usr/sbin/sshd -f /dev/null -o Port=22 -o PidFile=/var/run/tetrad-sshd.pid \
@@ -882,12 +934,14 @@ mod tests {
         let shadow = String::from_utf8(files.get(SHADOW_PATH).unwrap()).unwrap();
         assert!(shadow.starts_with("root:$6$"));
 
-        // Clear password with no keys: restores shadow, turns off SSH and password_auth.
+        // Clear password with no keys: restores shadow, turns off SSH and password_auth, waits for
+        // sshd exit after verifying /proc/<pid>/comm.
         files.put(PID_FILE, "4321\n");
-        runner.expect_ok("chmod 600 /etc/shadow");
+        files.put("/proc/4321/comm", "sshd\n");
         runner.expect("kill -0 4321", Ok(Output::code(0)));
         runner.expect("kill -0 4321", Ok(Output::code(0)));
         runner.expect_ok("kill 4321");
+        runner.expect("kill -0 4321", Ok(Output::code(1)));
         let state = clear_password(&mut files, &mut runner).unwrap();
         assert!(!state.password_set);
         assert!(!state.config.password_auth);
@@ -895,6 +949,35 @@ mod tests {
         assert_eq!(
             String::from_utf8(files.get(SHADOW_PATH).unwrap()).unwrap(),
             "root:!:19000:0:99999:7:::\ndaemon:*:19000:0:99999:7:::\n"
+        );
+        assert!(runner.is_done());
+    }
+
+    #[test]
+    fn clear_password_while_ssh_off_preserves_preexisting_shadow_and_ignores_recycled_pid() {
+        let mut files = MemFiles::default();
+        let original_shadow =
+            "root:$6$existing$preservedhash:19000:0:99999:7:::\ndaemon:*:19000:0:99999:7:::\n";
+        files.put(SHADOW_PATH, original_shadow);
+        // Stale PID file pointing at a recycled non-sshd process must not be killed.
+        files.put(PID_FILE, "9999\n");
+        files.put("/proc/9999/comm", "unrelated\n");
+        let mut runner = ScriptedRunner::default();
+
+        runner.expect_ok("chmod 700 /media/p4/tetrad/ssh");
+        let state = set_password(&mut files, &mut runner, "staged-only-pw", &[9; 12]).unwrap();
+        assert!(state.password_set);
+        assert!(!state.config.enabled);
+        assert!(!state.running);
+        assert!(files.get(PID_FILE).is_none());
+
+        // Clearing password before SSH was ever enabled must leave /etc/shadow untouched.
+        let state = clear_password(&mut files, &mut runner).unwrap();
+        assert!(!state.password_set);
+        assert!(!state.config.password_auth);
+        assert_eq!(
+            String::from_utf8(files.get(SHADOW_PATH).unwrap()).unwrap(),
+            original_shadow
         );
         assert!(runner.is_done());
     }

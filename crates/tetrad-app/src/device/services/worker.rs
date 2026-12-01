@@ -61,7 +61,10 @@ pub fn run_job(backends: &mut impl ServiceBackends, job: ServiceJob) -> ServiceN
         }),
         ServiceJob::Ssh(job) => ServiceNotice::Ssh(match backends.lend() {
             Some(io) => run_ssh(io, job),
-            None => Err(JobError::NoBackends.to_string()),
+            None => SshNotice {
+                state: None,
+                error: Some(JobError::NoBackends.to_string()),
+            },
         }),
         ServiceJob::Cloud(job) => {
             let reply = job.take().map(|job| match backends.lend() {
@@ -73,29 +76,44 @@ pub fn run_job(backends: &mut impl ServiceBackends, job: ServiceJob) -> ServiceN
     }
 }
 
-fn run_ssh<B: ServiceBackends + ?Sized>(
-    io: ServiceIo<'_, B>,
-    job: SshJob,
-) -> Result<SshState, String> {
-    match job {
-        SshJob::Load => {
-            let state = ssh::load_state(io.files, io.runner).map_err(|e| e.to_string())?;
-            if state.config.enabled && !state.running {
-                ssh::apply(io.files, io.runner, state.config).map_err(|e| e.to_string())
-            } else {
-                Ok(state)
+fn run_ssh<B: ServiceBackends + ?Sized>(io: ServiceIo<'_, B>, job: SshJob) -> SshNotice {
+    let outcome = match job {
+        SshJob::Load => match ssh::load_state(io.files, io.runner) {
+            Ok(state) if state.config.enabled && !state.running => {
+                match ssh::apply(io.files, io.runner, state.config) {
+                    Ok(applied) => Ok(applied),
+                    Err(e) => {
+                        let observed = ssh::load_state(io.files, io.runner).ok().or(Some(state));
+                        return SshNotice {
+                            state: observed,
+                            error: Some(e.to_string()),
+                        };
+                    }
+                }
             }
-        }
+            other => other.map_err(|e| e.to_string()),
+        },
         SshJob::Apply(config) => ssh::apply(io.files, io.runner, config).map_err(|e| e.to_string()),
-        SshJob::SetPassword(secret) => {
-            let password = std::str::from_utf8(secret.expose())
-                .map_err(|_| "password is not UTF-8".to_owned())?;
-            let salt = ssh_random_salt(io.files);
-            ssh::set_password(io.files, io.runner, password, &salt).map_err(|e| e.to_string())
-        }
+        SshJob::SetPassword(secret) => match std::str::from_utf8(secret.expose()) {
+            Ok(password) => {
+                let salt = ssh_random_salt(io.files);
+                ssh::set_password(io.files, io.runner, password, &salt).map_err(|e| e.to_string())
+            }
+            Err(_) => Err("password is not UTF-8".to_owned()),
+        },
         SshJob::ClearPassword => {
             ssh::clear_password(io.files, io.runner).map_err(|e| e.to_string())
         }
+    };
+    match outcome {
+        Ok(state) => SshNotice {
+            state: Some(state),
+            error: None,
+        },
+        Err(error) => SshNotice {
+            state: ssh::load_state(io.files, io.runner).ok(),
+            error: Some(error),
+        },
     }
 }
 

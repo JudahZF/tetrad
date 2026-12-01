@@ -57,6 +57,23 @@ td_boot_mount_p4() {
     return 1
 }
 
+# Appends non-comment lines from $1 to $2 without duplicating existing lines or concatenating onto
+# a final line that lacked a trailing newline.
+td_boot_append_keys() {
+    td_ak_src=$1
+    td_ak_dst=$2
+    touch "$td_ak_dst" || return 1
+    if [ -s "$td_ak_dst" ] && [ -n "$(tail -c 1 "$td_ak_dst")" ]; then
+        printf '\n' >>"$td_ak_dst" || return 1
+    fi
+    while IFS= read -r td_line || [ -n "$td_line" ]; do
+        case $td_line in '' | '#'*) continue ;; esac
+        grep -qxF -e "$td_line" "$td_ak_dst" || printf '%s\n' "$td_line" >>"$td_ak_dst" || return 1
+    done <"$td_ak_src"
+    chmod 600 "$td_ak_dst" || return 1
+    return 0
+}
+
 # Stages optional SSH credentials (keys and/or salted $6$ hash) with SSH disabled by default.
 td_boot_stage_ssh() {
     td_ssh_src=$TD_STAGE/ssh
@@ -67,23 +84,11 @@ td_boot_stage_ssh() {
 
     td_has_pw=0
     if [ -f "$td_ssh_src/authorized_keys" ]; then
-        td_p4_keys=$td_ssh_dst/authorized_keys
-        touch "$td_p4_keys" || return 1
-        while IFS= read -r td_line || [ -n "$td_line" ]; do
-            case $td_line in '' | '#'*) continue ;; esac
-            grep -qxF -e "$td_line" "$td_p4_keys" || echo "$td_line" >>"$td_p4_keys" || return 1
-        done <"$td_ssh_src/authorized_keys"
-        chmod 600 "$td_p4_keys" || return 1
+        td_boot_append_keys "$td_ssh_src/authorized_keys" "$td_ssh_dst/authorized_keys" || return 1
 
         td_root_ssh=$TD_ROOT/root/.ssh
-        td_root_keys=$td_root_ssh/authorized_keys
         mkdir -p "$td_root_ssh" && chmod 700 "$td_root_ssh" || return 1
-        touch "$td_root_keys" || return 1
-        while IFS= read -r td_line || [ -n "$td_line" ]; do
-            case $td_line in '' | '#'*) continue ;; esac
-            grep -qxF -e "$td_line" "$td_root_keys" || echo "$td_line" >>"$td_root_keys" || return 1
-        done <"$td_ssh_src/authorized_keys"
-        chmod 600 "$td_root_keys" || return 1
+        td_boot_append_keys "$td_ssh_src/authorized_keys" "$td_root_ssh/authorized_keys" || return 1
         td_boot_log "staged SSH authorized_keys"
     fi
 
@@ -125,6 +130,13 @@ td_boot_stage_channel() {
     return 0
 }
 
+td_manifest_has() {
+    case " $td_verified " in
+        *" $1 "*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 td_boot_install() {
     trap td_boot_cleanup EXIT
     if ! td_boot_mount_p4; then
@@ -137,11 +149,12 @@ td_boot_install() {
     fi
 
     # Verify every staged file listed in manifest.md5 (`<32-hex>  <relative-path>`).
+    td_verified=''
     while IFS= read -r td_entry || [ -n "$td_entry" ]; do
         case $td_entry in '') continue ;; esac
         td_want=$(printf '%s' "$td_entry" | cut -c1-32)
         td_rel=$(printf '%s' "$td_entry" | sed 's/^[0-9a-f]\{32\}[[:space:]]*//')
-        case $td_rel in '' | /* | *..* )
+        case $td_rel in '' | /* | *..* | *' '* | *'	'*)
             td_boot_log "refused unsafe manifest path: $td_rel"
             return 0
             ;;
@@ -152,11 +165,26 @@ td_boot_install() {
             return 0
         fi
         td_have=$(td_boot_md5 "$td_path")
-        if [ "$td_have" != "$td_want" ]; then
+        if [ -z "$td_have" ] || [ "$td_have" != "$td_want" ]; then
             td_boot_log "md5 mismatch for $td_rel ($td_have != $td_want); nothing installed"
             return 0
         fi
+        td_verified="$td_verified $td_rel"
     done <"$TD_STAGE/manifest.md5"
+
+    # Require manifest coverage for tetrad, every launcher script, and any optional staged files.
+    for td_req in tetrad $TD_SCRIPTS; do
+        if ! td_manifest_has "$td_req"; then
+            td_boot_log "manifest.md5 is missing required file $td_req; nothing installed"
+            return 0
+        fi
+    done
+    for td_opt in channel ssh/authorized_keys ssh/root.hash; do
+        if [ -f "$TD_STAGE/$td_opt" ] && ! td_manifest_has "$td_opt"; then
+            td_boot_log "manifest.md5 is missing staged file $td_opt; nothing installed"
+            return 0
+        fi
+    done
 
     for td_s in $TD_SCRIPTS; do
         if [ ! -f "$TD_STAGE/$td_s" ] || ! sh -n "$TD_STAGE/$td_s" 2>/dev/null; then
@@ -173,9 +201,17 @@ td_boot_install() {
 
     # Check that S80drvinit matches a known stock or hooked file before moving anything.
     td_init=$TD_ROOT/etc/init.d/S80drvinit
+    if [ ! -r "$td_init" ]; then
+        td_boot_log "missing or unreadable $td_init; refused"
+        return 0
+    fi
     td_stock_md5=$(sed -n 's/^TD_INIT_STOCK_MD5=\([0-9a-f]\{32\}\).*/\1/p' "$TD_STAGE/tetrad-launcher.sh")
     td_hooked_md5=$(sed -n 's/^TD_INIT_HOOKED_MD5=\([0-9a-f]\{32\}\).*/\1/p' "$TD_STAGE/tetrad-launcher.sh")
     td_have_init=$(td_boot_md5 "$td_init")
+    if [ -z "$td_have_init" ] || [ -z "$td_stock_md5" ] || [ -z "$td_hooked_md5" ]; then
+        td_boot_log "could not compute S80drvinit md5 values; refused"
+        return 0
+    fi
     if [ "$td_have_init" != "$td_stock_md5" ] && [ "$td_have_init" != "$td_hooked_md5" ]; then
         td_boot_log "S80drvinit md5 $td_have_init is not a known CorOS 4.1.x file; refused"
         return 0

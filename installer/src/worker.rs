@@ -4,7 +4,7 @@
 //! builds are intentionally CLI-only (`tetrad-usb bootstrap --dangerously-use-unsigned-release`)
 //! and are never exposed in the GUI.
 
-use std::io::{self, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -13,7 +13,8 @@ use std::time::Duration;
 use tetrad_services::ssh::{PublicKeyInfo, hash_password, validate_public_key};
 use tetrad_services::updater::tetrad::Channel;
 use tetrad_usb::bootstrap::{
-    BootstrapCredentials, VerifiedRelease, build_update_bin, load_and_verify_release,
+    BootstrapCredentials, MAX_SSH_KEY_FILE_BYTES, VerifiedRelease, build_update_bin,
+    load_and_verify_release, random_salt,
 };
 use tetrad_usb::host::Link;
 use tetrad_usb::release::{
@@ -131,9 +132,21 @@ pub struct InstallRequest {
     pub auto_install: bool,
 }
 
-/// Validates and parses SSH public keys from a `.pub` file.
+/// Validates and parses SSH public keys from a `.pub` file (capped at 64 KiB).
 pub fn parse_keys_from_file(path: &Path) -> Result<Vec<PublicKeyInfo>, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_SSH_KEY_FILE_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    if bytes.len() as u64 > MAX_SSH_KEY_FILE_BYTES {
+        return Err(format!(
+            "{} is larger than {} KiB",
+            path.display(),
+            MAX_SSH_KEY_FILE_BYTES >> 10
+        ));
+    }
+    let text = String::from_utf8(bytes).map_err(|_| format!("{}: not UTF-8", path.display()))?;
     let mut keys = Vec::new();
     for raw in text.lines() {
         let trimmed = raw.trim();
@@ -163,8 +176,7 @@ pub fn prepare_credentials(
             .map_err(|e| format!("SSH key: {e}"))?;
     }
     if let Some(pw) = password {
-        let mut salt = [0u8; 12];
-        read_os_random(&mut salt).map_err(|e| format!("random salt: {e}"))?;
+        let salt = random_salt().map_err(|e| format!("random salt: {e}"))?;
         let hash = hash_password(&pw, &salt).map_err(|e| format!("SSH password: {e}"))?;
         creds
             .set_password_hash(&hash)
@@ -543,28 +555,6 @@ fn run_install_worker(
             release.version,
             release.channel.name()
         )),
-    }
-}
-
-fn read_os_random(buf: &mut [u8]) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        let mut f = std::fs::File::open("/dev/urandom")?;
-        f.read_exact(buf)
-    }
-    #[cfg(not(unix))]
-    {
-        use sha2::{Digest as _, Sha256};
-        use std::time::{SystemTime, UNIX_EPOCH};
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let digest = Sha256::digest(format!("{now}:{}", std::process::id()).as_bytes());
-        for (idx, byte) in buf.iter_mut().enumerate() {
-            *byte = digest[idx % digest.len()];
-        }
-        Ok(())
     }
 }
 

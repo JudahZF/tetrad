@@ -261,6 +261,14 @@ impl ServiceJob {
     }
 }
 
+/// Result of one [`SshJob`]: carries the latest observed [`SshState`] even when an error occurred
+/// so the UI reflects daemon stop/disk state instead of stale values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SshNotice {
+    pub state: Option<SshState>,
+    pub error: Option<String>,
+}
+
 /// A service worker result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServiceNotice {
@@ -279,7 +287,7 @@ pub enum ServiceNotice {
     /// The channel that was checked, and what the check found on it.
     TetradChecked(Channel, Result<Found, String>),
     TetradInstalled(Result<(), String>),
-    Ssh(Result<SshState, String>),
+    Ssh(SshNotice),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -322,7 +330,10 @@ impl ServiceJob {
                 ServiceNotice::TetradChecked(channel, Err(stopped.to_string()))
             }
             Self::TetradInstall(_) => ServiceNotice::TetradInstalled(Err(stopped.to_string())),
-            Self::Ssh(_) => ServiceNotice::Ssh(Err(stopped.to_string())),
+            Self::Ssh(_) => ServiceNotice::Ssh(SshNotice {
+                state: None,
+                error: Some(stopped.to_string()),
+            }),
             Self::Cloud(job) => ServiceNotice::Cloud(Handoff::new(
                 job.take().map_or_else(CloudReply::gone, CloudJob::lost),
             )),

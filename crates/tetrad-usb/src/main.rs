@@ -10,8 +10,8 @@ use clap::{Parser, Subcommand, ValueEnum};
 use tetrad_services::ssh::{SshError, hash_password};
 use tetrad_services::updater::tetrad::Channel;
 use tetrad_usb::bootstrap::{
-    BootstrapCredentials, BootstrapError, VerifiedRelease, build_update_bin,
-    load_and_verify_release, load_unsigned_release,
+    BootstrapCredentials, BootstrapError, MAX_SSH_KEY_FILE_BYTES, VerifiedRelease,
+    build_update_bin, load_and_verify_release, load_unsigned_release, random_salt,
 };
 use tetrad_usb::host::{Link, LinkError};
 use tetrad_usb::release::{HostCurl, download_verified_release, fetch_release_summary};
@@ -136,8 +136,20 @@ enum Error {
     Prompt(String),
 }
 
-fn read(path: &Path) -> Result<Vec<u8>, Error> {
-    std::fs::read(path).map_err(|error| Error::File(path.to_owned(), error))
+fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, Error> {
+    let file = std::fs::File::open(path).map_err(|error| Error::File(path.to_owned(), error))?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|error| Error::File(path.to_owned(), error))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(Error::Prompt(format!(
+            "{} is larger than {} KiB",
+            path.display(),
+            max_bytes >> 10
+        )));
+    }
+    Ok(bytes)
 }
 
 fn run(command: Command) -> Result<(), Error> {
@@ -277,12 +289,13 @@ fn bootstrap(
 
     let mut creds = BootstrapCredentials::default();
     for key_path in ssh_keys {
-        let text = String::from_utf8(read(key_path)?).map_err(|_| {
-            Error::File(
-                key_path.clone(),
-                io::Error::new(io::ErrorKind::InvalidData, "not UTF-8"),
-            )
-        })?;
+        let text =
+            String::from_utf8(read_bounded(key_path, MAX_SSH_KEY_FILE_BYTES)?).map_err(|_| {
+                Error::File(
+                    key_path.clone(),
+                    io::Error::new(io::ErrorKind::InvalidData, "not UTF-8"),
+                )
+            })?;
         let mut added = 0usize;
         for line in text.lines() {
             let trimmed = line.trim();
@@ -406,41 +419,48 @@ fn prompt_ssh_password() -> Result<Zeroizing<String>, Error> {
 }
 
 fn read_hidden(prompt: &str) -> Result<Zeroizing<String>, Error> {
-    eprint!("{prompt}");
-    let _ = io::stderr().flush();
-    #[cfg(unix)]
-    let _ = std::process::Command::new("stty").arg("-echo").status();
-    let mut line = Zeroizing::new(String::new());
-    let read = io::stdin().read_line(&mut line);
-    #[cfg(unix)]
-    let _ = std::process::Command::new("stty").arg("echo").status();
-    eprintln!();
-    read.map_err(|e| Error::Prompt(format!("reading password: {e}")))?;
-    Ok(Zeroizing::new(
-        line.trim_end_matches(['\r', '\n']).to_owned(),
-    ))
-}
-
-fn random_salt() -> Result<[u8; 12], Error> {
-    let mut salt = [0u8; 12];
     #[cfg(unix)]
     {
-        let mut file = std::fs::File::open("/dev/urandom")
-            .map_err(|e| Error::File(PathBuf::from("/dev/urandom"), e))?;
-        file.read_exact(&mut salt)
-            .map_err(|e| Error::File(PathBuf::from("/dev/urandom"), e))?;
+        struct EchoRestore;
+        impl Drop for EchoRestore {
+            fn drop(&mut self) {
+                let _ = std::process::Command::new("stty").arg("echo").status();
+            }
+        }
+        eprint!("{prompt}");
+        let _ = io::stderr().flush();
+        let status = std::process::Command::new("stty")
+            .arg("-echo")
+            .status()
+            .map_err(|e| {
+                Error::Prompt(format!(
+                    "cannot hide terminal echo (`stty -echo` failed: {e}); pipe the password on stdin instead"
+                ))
+            })?;
+        if !status.success() {
+            return Err(Error::Prompt(
+                "cannot hide terminal echo (`stty -echo` failed); pipe the password on stdin instead"
+                    .into(),
+            ));
+        }
+        let _guard = EchoRestore;
+        let mut line = Zeroizing::new(String::new());
+        let read = io::stdin().read_line(&mut line);
+        drop(_guard);
+        eprintln!();
+        read.map_err(|e| Error::Prompt(format!("reading password: {e}")))?;
+        Ok(Zeroizing::new(
+            line.trim_end_matches(['\r', '\n']).to_owned(),
+        ))
     }
     #[cfg(not(unix))]
     {
-        use sha2::{Digest as _, Sha256};
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let digest = Sha256::digest(format!("{now}:{}", std::process::id()).as_bytes());
-        salt.copy_from_slice(&digest[..12]);
+        let _ = prompt;
+        Err(Error::Prompt(
+            "interactive hidden password prompt is not supported on this platform; pipe the password on stdin or use the desktop installer"
+                .into(),
+        ))
     }
-    Ok(salt)
 }
 
 fn install(link: &mut Link, dir: Option<&Path>, channel: Channel) -> Result<(), Error> {

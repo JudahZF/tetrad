@@ -152,6 +152,9 @@ impl InstallerApp {
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
                 let _ = this.update(cx, |app, cx| {
+                    if app.snapshot().job.phase == JobPhase::Running {
+                        return;
+                    }
                     for path in paths {
                         match parse_keys_from_file(&path) {
                             Ok(keys) => {
@@ -183,6 +186,9 @@ impl InstallerApp {
                 && let Some(dir) = paths.pop()
             {
                 let _ = this.update(cx, |app, cx| {
+                    if app.snapshot().job.phase == JobPhase::Running {
+                        return;
+                    }
                     app.local_dir = Some(dir);
                     cx.notify();
                 });
@@ -529,9 +535,11 @@ impl Render for InstallerApp {
                                             )
                                             .child(
                                                 small_button("probe-btn", "Check USB", running)
-                                                    .on_click(cx.listener(|this, _, _, _| {
-                                                        spawn_probe(Arc::clone(&this.shared));
-                                                    })),
+                                                    .when(!running, |el| {
+                                                        el.on_click(cx.listener(|this, _, _, _| {
+                                                            spawn_probe(Arc::clone(&this.shared));
+                                                        }))
+                                                    }),
                                             ),
                                     )
                                     .child(
@@ -569,11 +577,16 @@ impl Render for InstallerApp {
                                                 .flex()
                                                 .items_center()
                                                 .gap(px(8.0))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.allow_untested = !this.allow_untested;
-                                                    cx.notify();
-                                                }))
+                                                .when(running, |el| el.opacity(0.45))
+                                                .when(!running, |el| {
+                                                    el.cursor_pointer().on_click(cx.listener(
+                                                        |this, _, _, cx| {
+                                                            this.allow_untested =
+                                                                !this.allow_untested;
+                                                            cx.notify();
+                                                        },
+                                                    ))
+                                                })
                                                 .child(checkbox_box(checked))
                                                 .child(
                                                     div()
@@ -619,9 +632,13 @@ impl Render for InstallerApp {
                                                     "Refresh releases",
                                                     running || rel.checking,
                                                 )
-                                                .on_click(cx.listener(|this, _, _, _| {
-                                                    spawn_release_refresh(Arc::clone(&this.shared));
-                                                })),
+                                                .when(!(running || rel.checking), |el| {
+                                                    el.on_click(cx.listener(|this, _, _, _| {
+                                                        spawn_release_refresh(Arc::clone(
+                                                            &this.shared,
+                                                        ));
+                                                    }))
+                                                }),
                                             ),
                                     )
                                     .child(
@@ -648,11 +665,15 @@ impl Render for InstallerApp {
                                                     } else {
                                                         rgb(LINE)
                                                     })
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.channel = Channel::Stable;
-                                                        cx.notify();
-                                                    }))
+                                                    .when(running, |el| el.opacity(0.65))
+                                                    .when(!running, |el| {
+                                                        el.cursor_pointer().on_click(cx.listener(
+                                                            |this, _, _, cx| {
+                                                                this.channel = Channel::Stable;
+                                                                cx.notify();
+                                                            },
+                                                        ))
+                                                    })
                                                     .child(
                                                         div()
                                                             .text_size(px(13.5))
@@ -692,11 +713,15 @@ impl Render for InstallerApp {
                                                     } else {
                                                         rgb(LINE)
                                                     })
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.channel = Channel::Nightly;
-                                                        cx.notify();
-                                                    }))
+                                                    .when(running, |el| el.opacity(0.65))
+                                                    .when(!running, |el| {
+                                                        el.cursor_pointer().on_click(cx.listener(
+                                                            |this, _, _, cx| {
+                                                                this.channel = Channel::Nightly;
+                                                                cx.notify();
+                                                            },
+                                                        ))
+                                                    })
                                                     .child(
                                                         div()
                                                             .text_size(px(13.5))
@@ -775,17 +800,27 @@ impl Render for InstallerApp {
                                                     .gap(px(6.0))
                                                     .child(
                                                         small_button("pick-dir-btn", "Browse...", running)
-                                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                                this.pick_local_release_dir(cx);
-                                                            })),
+                                                            .when(!running, |el| {
+                                                                el.on_click(cx.listener(
+                                                                    |this, _, _, cx| {
+                                                                        this.pick_local_release_dir(
+                                                                            cx,
+                                                                        );
+                                                                    },
+                                                                ))
+                                                            }),
                                                     )
                                                     .when(self.local_dir.is_some(), |el| {
                                                         el.child(
                                                             small_button("clear-dir-btn", "Clear", running)
-                                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                                    this.local_dir = None;
-                                                                    cx.notify();
-                                                                })),
+                                                                .when(!running, |el| {
+                                                                    el.on_click(cx.listener(
+                                                                        |this, _, _, cx| {
+                                                                            this.local_dir = None;
+                                                                            cx.notify();
+                                                                        },
+                                                                    ))
+                                                                }),
                                                         )
                                                     }),
                                             ),
@@ -854,12 +889,16 @@ impl Render for InstallerApp {
                                                         .gap(px(6.0))
                                                         .child(self.key_input.render(
                                                             window,
-                                                            |this, window, cx| {
-                                                                this.key_input.focus.focus(window, cx);
-                                                                cx.notify();
+                                                            move |this, window, cx| {
+                                                                if !running {
+                                                                    this.key_input.focus.focus(window, cx);
+                                                                    cx.notify();
+                                                                }
                                                             },
-                                                            |this, ev, _, cx| {
-                                                                if this.key_input.handle_key_down(ev, cx) {
+                                                            move |this, ev, _, cx| {
+                                                                if !running
+                                                                    && this.key_input.handle_key_down(ev, cx)
+                                                                {
                                                                     this.add_key_from_input(cx);
                                                                 }
                                                             },
@@ -867,15 +906,27 @@ impl Render for InstallerApp {
                                                         ))
                                                         .child(
                                                             small_button("add-key-btn", "Add", running)
-                                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                                    this.add_key_from_input(cx);
-                                                                })),
+                                                                .when(!running, |el| {
+                                                                    el.on_click(cx.listener(
+                                                                        |this, _, _, cx| {
+                                                                            this.add_key_from_input(
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    ))
+                                                                }),
                                                         )
                                                         .child(
                                                             small_button("load-pub-btn", "Load .pub...", running)
-                                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                                    this.pick_ssh_key_file(cx);
-                                                                })),
+                                                                .when(!running, |el| {
+                                                                    el.on_click(cx.listener(
+                                                                        |this, _, _, cx| {
+                                                                            this.pick_ssh_key_file(
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    ))
+                                                                }),
                                                         ),
                                                 )
                                                 .when_some(self.key_error.clone(), |el, err| {
@@ -927,12 +978,16 @@ impl Render for InstallerApp {
                                                                     "Remove",
                                                                     running,
                                                                 )
-                                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                                    if idx < this.staged_keys.len() {
-                                                                        this.staged_keys.remove(idx);
-                                                                        cx.notify();
-                                                                    }
-                                                                })),
+                                                                .when(!running, |el| {
+                                                                    el.on_click(cx.listener(
+                                                                        move |this, _, _, cx| {
+                                                                            if idx < this.staged_keys.len() {
+                                                                                this.staged_keys.remove(idx);
+                                                                                cx.notify();
+                                                                            }
+                                                                        },
+                                                                    ))
+                                                                }),
                                                             )
                                                     }),
                                                 ),
@@ -957,11 +1012,16 @@ impl Render for InstallerApp {
                                                         )
                                                         .child(self.pw_input.render(
                                                             window,
-                                                            |this, window, cx| {
-                                                                this.pw_input.focus.focus(window, cx);
-                                                                cx.notify();
+                                                            move |this, window, cx| {
+                                                                if !running {
+                                                                    this.pw_input.focus.focus(window, cx);
+                                                                    cx.notify();
+                                                                }
                                                             },
-                                                            |this, ev, window, cx| {
+                                                            move |this, ev, window, cx| {
+                                                                if running {
+                                                                    return;
+                                                                }
                                                                 if ev.keystroke.key == "tab" {
                                                                     this.pw_confirm.focus.focus(window, cx);
                                                                     cx.notify();
@@ -986,12 +1046,16 @@ impl Render for InstallerApp {
                                                         )
                                                         .child(self.pw_confirm.render(
                                                             window,
-                                                            |this, window, cx| {
-                                                                this.pw_confirm.focus.focus(window, cx);
-                                                                cx.notify();
+                                                            move |this, window, cx| {
+                                                                if !running {
+                                                                    this.pw_confirm.focus.focus(window, cx);
+                                                                    cx.notify();
+                                                                }
                                                             },
-                                                            |this, ev, _, cx| {
-                                                                this.pw_confirm.handle_key_down(ev, cx);
+                                                            move |this, ev, _, cx| {
+                                                                if !running {
+                                                                    this.pw_confirm.handle_key_down(ev, cx);
+                                                                }
                                                             },
                                                             cx,
                                                         )),
@@ -1009,11 +1073,15 @@ impl Render for InstallerApp {
                                                 .flex()
                                                 .items_center()
                                                 .gap(px(8.0))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.auto_install = !this.auto_install;
-                                                    cx.notify();
-                                                }))
+                                                .when(running, |el| el.opacity(0.45))
+                                                .when(!running, |el| {
+                                                    el.cursor_pointer().on_click(cx.listener(
+                                                        |this, _, _, cx| {
+                                                            this.auto_install = !this.auto_install;
+                                                            cx.notify();
+                                                        },
+                                                    ))
+                                                })
                                                 .child(checkbox_box(auto_checked))
                                                 .child(
                                                     div()

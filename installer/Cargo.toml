@@ -13,7 +13,6 @@ gpui = { package = "gpui-ce", version = "0.3.0" }
 gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", features = ["wayland", "x11"] }
 tetrad-usb = { path = "../crates/tetrad-usb", features = ["host"] }
 tetrad-services = { path = "../crates/tetrad-services" }
-sha2 = "0.11"
 zeroize = "1.9"
 
 [lints.rust]

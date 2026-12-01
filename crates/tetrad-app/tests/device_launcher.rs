@@ -631,6 +631,28 @@ fn bootstrap_script_installs_stages_ssh_off_and_deletes_itself() {
     assert!(!self_path.exists(), "S79 must remove itself on failure");
     assert_eq!(fs::read_to_string(&init_path).unwrap(), stock_init);
 
+    // Empty manifest must also be refused (never treat 0 checks as passing).
+    fs::write(stage.join("manifest.md5"), "").unwrap();
+    fs::copy(Path::new(SCRIPTS).join("tetrad-bootstrap.sh"), &self_path).unwrap();
+    fs::set_permissions(&self_path, fs::Permissions::from_mode(0o755)).unwrap();
+    let out = Command::new(&shell)
+        .arg(&self_path)
+        .env("TD_ROOT", &fake.root)
+        .env("TD_TEST", &fake.test)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        !self_path.exists(),
+        "S79 must remove itself on empty manifest"
+    );
+    assert_eq!(fs::read_to_string(&init_path).unwrap(), stock_init);
+
+    // Pre-populate /root/.ssh/authorized_keys without a trailing newline to verify safe append.
+    fs::create_dir_all(fake.at("root/.ssh")).unwrap();
+    let existing_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExistingKeyNoNewline old@host";
+    fs::write(fake.at("root/.ssh/authorized_keys"), existing_key).unwrap();
+
     // Restore valid manifest and S79, then run successful install.
     fs::write(stage.join("manifest.md5"), &manifest).unwrap();
     fs::copy(Path::new(SCRIPTS).join("tetrad-bootstrap.sh"), &self_path).unwrap();
@@ -660,7 +682,7 @@ fn bootstrap_script_installs_stages_ssh_off_and_deletes_itself() {
     );
     assert_eq!(
         fs::read_to_string(fake.at("root/.ssh/authorized_keys")).unwrap(),
-        String::from_utf8_lossy(key_bytes)
+        format!("{existing_key}\n{}", String::from_utf8_lossy(key_bytes))
     );
     assert_eq!(
         fs::read_to_string(fake.at("media/p4/tetrad/ssh/root.hash")).unwrap(),

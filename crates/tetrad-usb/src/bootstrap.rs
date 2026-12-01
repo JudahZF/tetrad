@@ -27,6 +27,8 @@ pub const BOOTSTRAP_SCRIPT: &str = include_str!("../../../scripts/launcher/tetra
 const TAR_BLOCK: usize = 512;
 pub(crate) const MAX_SCRIPT_BYTES: u64 = 256 << 10;
 pub(crate) const MAX_MANIFEST_BYTES: u64 = 64 << 10;
+/// Hard cap on `.pub` key files read by CLI or desktop installer (64 KiB).
+pub const MAX_SSH_KEY_FILE_BYTES: u64 = 64 << 10;
 
 #[derive(Debug, Error)]
 pub enum BootstrapError {
@@ -50,6 +52,16 @@ pub enum BootstrapError {
     Gzip(std::io::Error),
     #[error("no installable {0} release found on GitHub")]
     NoRelease(&'static str),
+    #[error("OS random number generator failed: {0}")]
+    Random(String),
+}
+
+/// Generates 12 cryptographically random salt bytes from the operating system CSPRNG on all
+/// platforms (Linux, macOS and Windows).
+pub fn random_salt() -> Result<[u8; 12], BootstrapError> {
+    let mut salt = [0u8; 12];
+    getrandom::fill(&mut salt).map_err(|e| BootstrapError::Random(e.to_string()))?;
+    Ok(salt)
 }
 
 /// Optional SSH credentials pre-staged during USB bootstrap. SSH remains OFF after install until

@@ -16,6 +16,7 @@ host = [
     "dep:tetrad-control",
     "dep:tetrad-services",
     "dep:flate2",
+    "dep:getrandom",
     "dep:md-5",
     "dep:semver",
     "dep:sha2",
@@ -31,6 +32,7 @@ clap = { workspace = true, optional = true }
 tetrad-control = { workspace = true, optional = true }
 tetrad-services = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }
+getrandom = { version = "0.4", optional = true }
 md-5 = { workspace = true, optional = true }
 semver = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
