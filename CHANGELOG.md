@@ -5,31 +5,7 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ## Unreleased
 
-### Added
-
-- Native GPUI desktop installer (`installer/`, binary `tetrad-installer`) for installing or
-  updating Tetrad over USB with signed **Stable** or **Nightly** releases and optional SSH
-  pre-setup ([docs/usb.md](docs/usb.md#desktop-gui-installer)).
-- `tetrad-usb bootstrap` and `tetrad-usb install` support `--channel stable|nightly` to download
-  and verify signed GitHub releases directly, and `bootstrap` stages the chosen channel into
-  `updates.json` on the unit. For local developer testing, the CLI-only flag
-  `tetrad-usb bootstrap DIR --dangerously-use-unsigned-release` bypasses Ed25519 signature
-  verification for a local ARMv7 build folder (never available in the GPUI app).
-- `tetrad-usb bootstrap` installs Tetrad onto a stock CorOS 4.1.0 or 4.1.1 Quad Cortex over the
-  USB cable, without opening the unit or needing root SSH first
-  ([docs/usb.md](docs/usb.md#install-tetrad-on-a-stock-unit-over-usb)). It can also pre-stage
-  SSH public keys (`--ssh-key`) and a salted SHA-512 root password hash (`--ssh-password`). SSH
-  starts off.
-- **Settings → Tetrad → SSH** lets you turn root SSH access on or off on the unit, turn password
-  login on or off, and set, change or clear the root SSH password from the touchscreen.
-
-### Fixed
-
-- In Scene mode, a press of footswitch A–H sends the switch's Preset MIDI Out messages again,
-  so external MIDI gear follows the scene change. It sends nothing on the Tuner screen or with
-  an overlay open.
-
-## [0.1.0](https://github.com/JudahZF/tetrad/releases/tag/v0.1.0) (2026-11-12)
+## [0.1.0](https://github.com/JudahZF/tetrad/releases/tag/v0.1.0) (2026-12-01)
 
 The first stable release. It has all the changes since 0.1.0-alpha.10. From this release, a
 stable release has a `v` tag and the untested `nightly` build of `main` is for testers
@@ -50,6 +26,21 @@ stable release has a `v` tag and the untested `nightly` build of `main` is for t
 
 ### Added
 
+- Native GPUI desktop installer (`installer/`, binary `tetrad-installer`) for installing or
+  updating Tetrad over USB with signed **Stable** or **Nightly** releases and optional SSH
+  pre-setup ([docs/usb.md](docs/usb.md#desktop-gui-installer)).
+- `tetrad-usb bootstrap` and `tetrad-usb install` support `--channel stable|nightly` to download
+  and verify signed GitHub releases directly, and `bootstrap` stages the chosen channel into
+  `updates.json` on the unit. For local developer testing, the CLI-only flag
+  `tetrad-usb bootstrap DIR --dangerously-use-unsigned-release` bypasses Ed25519 signature
+  verification for a local ARMv7 build folder (never available in the GPUI app).
+- `tetrad-usb bootstrap` installs Tetrad onto a stock CorOS 4.1.0 or 4.1.1 Quad Cortex over the
+  USB cable, without opening the unit or needing root SSH first
+  ([docs/usb.md](docs/usb.md#install-tetrad-on-a-stock-unit-over-usb)). It can also pre-stage
+  SSH public keys (`--ssh-key`) and a salted SHA-512 root password hash (`--ssh-password`). SSH
+  starts off.
+- **Settings → Tetrad → SSH** lets you turn root SSH access on or off on the unit, turn password
+  login on or off, and set, change or clear the root SSH password from the touchscreen.
 - Tetrad Updates has an **Update channel**: Stable (the default, tested releases) or Nightly
   (the newest build of `main`, not tested). The phone app can set it on the Unit tab, and the
   Remote API has `GET /api/updates` and `POST /api/updates/channel`. Both channels have the
@@ -117,6 +108,9 @@ stable release has a `v` tag and the untested `nightly` build of `main` is for t
 
 ### Fixed
 
+- In Scene mode, a press of footswitch A–H sends the switch's Preset MIDI Out messages again,
+  so external MIDI gear follows the scene change. It sends nothing on the Tuner screen or with
+  an overlay open.
 - Extensions: a package or a program file larger than 1 MiB now downloads from a repository.
   Before, the install failed with "output of curl is larger than 1048576 bytes"
   ([docs/extensions.md](docs/extensions.md)).
