@@ -73,6 +73,14 @@ pub enum Action {
         index: u32,
         value: f32,
     },
+    /// (O) [`Self::SetParameter`] in steps over `fade` ms (`fade::start`): a Toggle with a
+    /// Fade time.
+    FadeParameter {
+        site: Site,
+        index: u32,
+        value: f32,
+        fade: u16,
+    },
     SetText {
         site: Site,
         index: u32,
@@ -703,6 +711,7 @@ pub fn reduce(action: Action, state: &mut State) -> Result<Vec<Effect>, ActionEr
             }
             // The engine's value ops are not pushed: the recall sends the stock order.
             let _ = deployment.select_scene(scene);
+            state.fades.clear();
             if !state.perform.bypass.is_empty() {
                 let (specs, current, commits) = loaded_bypass(state)?;
                 if let Err(error) = commits.revert(current, specs) {
@@ -715,14 +724,15 @@ pub fn reduce(action: Action, state: &mut State) -> Result<Vec<Effect>, ActionEr
             effects.extend(scene_recall(state));
         }
         Action::SetParameter { site, index, value } => {
-            let (specs, current) = loaded(state)?;
-            effects.push(match site {
-                Site::InputControl(row) => {
-                    Effect::DeployGate(preset::set_input_gate(current, specs, row, index, value)?)
-                }
-                site => Effect::Deploy(preset::set_parameter(current, specs, site, index, value)?),
-            });
+            state.fades.cancel(site, index);
+            effects.push(set_parameter(state, site, index, value)?);
         }
+        Action::FadeParameter {
+            site,
+            index,
+            value,
+            fade,
+        } => effects.extend(super::fade::start(state, site, index, value, fade)?),
         Action::SetBypass { site, bypassed } => {
             effects.push(write_bypass(state, site, bypassed, ChangeSource::Touch)?);
         }
@@ -2422,6 +2432,23 @@ fn current(state: &mut State) -> Result<&mut Current, ActionError> {
         .get_mut()
         .as_mut()
         .ok_or(ActionError::Unavailable("a loaded preset"))
+}
+
+/// A normalized value with the stock scene rule, in the deployment and the stored preset: the
+/// write of [`Action::SetParameter`] and of each fade step.
+pub(super) fn set_parameter(
+    state: &mut State,
+    site: Site,
+    index: u32,
+    value: f32,
+) -> Result<Effect, ActionError> {
+    let (specs, current) = loaded(state)?;
+    Ok(match site {
+        Site::InputControl(row) => {
+            Effect::DeployGate(preset::set_input_gate(current, specs, row, index, value)?)
+        }
+        site => Effect::Deploy(preset::set_parameter(current, specs, site, index, value)?),
+    })
 }
 
 /// The catalog and the loaded preset together (disjoint borrows).

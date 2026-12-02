@@ -886,6 +886,7 @@ impl<P: Platform> Device<P> {
         // First: no load-triggered action (a mapping, an extension) may release a held Custom
         // momentary bypass into the new preset's blocks.
         super::custom::preset_loaded(&mut self.state);
+        self.state.fades.clear();
         let refresh = actions::reduce(
             Action::ExpressionDeployed(Box::new(expression)),
             &mut self.state,

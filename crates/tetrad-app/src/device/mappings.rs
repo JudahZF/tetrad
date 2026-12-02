@@ -38,7 +38,7 @@ use tetrad_ui::{
 use self::mode::{Input, Mode, Param, Source, Target, Window};
 use super::extensions::FiredTrigger;
 use super::preset::PresetEdit;
-use super::{Action, Effect, PresetRef, State};
+use super::{Action, Effect, PresetRef, State, fade};
 
 /// The device's global mappings.
 pub const GLOBAL_FILE: &str = "/media/p4/tetrad/mappings.json";
@@ -728,8 +728,21 @@ impl Mappings {
             }
             StoredTarget::Parameter { index } => {
                 let param = param_at(state, slot, model, index)?;
+                // A Toggle press during a fade decides from its end, so it turns the fade back.
+                let param = match drive.mode {
+                    Mode::Toggle { .. } => fade::aimed(state, site, index, param),
+                    _ => param,
+                };
                 let value = self.parameter(drive, &param)?;
-                Some(Action::SetParameter { site, index, value })
+                Some(match drive.mode {
+                    Mode::Toggle { fade, .. } if fade > 0 => Action::FadeParameter {
+                        site,
+                        index,
+                        value,
+                        fade,
+                    },
+                    _ => Action::SetParameter { site, index, value },
+                })
             }
         }
     }
@@ -2030,6 +2043,7 @@ fn field_label(field: FieldId) -> &'static str {
         FieldId::Value => "Value",
         FieldId::A => "A",
         FieldId::B => "B",
+        FieldId::Fade => "Fade",
         FieldId::Amount => "Amount",
         FieldId::Wrap => "At the ends",
         FieldId::Min => "Min",
@@ -2075,6 +2089,7 @@ pub(super) fn mode_parts(
                 | (FieldId::B, Mode::Toggle { b: value, .. })
                 | (FieldId::Min, Mode::Follow { min: value, .. })
                 | (FieldId::Max, Mode::Follow { max: value, .. }) => value_text(value),
+                (FieldId::Fade, Mode::Toggle { fade, .. }) => mode::fade_text(fade),
                 (FieldId::Amount, Mode::Step { amount, .. }) => format!("{amount:+}"),
                 (FieldId::Wrap, Mode::Step { wrap, .. }) => {
                     if wrap { "Wrap" } else { "Stop" }.into()
@@ -2100,8 +2115,12 @@ pub(super) fn mode_parts(
         (Target::Parameter, Mode::Set { value }) | (Target::Switch, Mode::Set { value }) => {
             value_text(value)
         }
-        (Target::Parameter, Mode::Toggle { a, b }) => {
+        (Target::Parameter, Mode::Toggle { a, b, fade: 0 }) => {
             format!("{} ↔ {}", value_text(a), value_text(b))
+        }
+        (Target::Parameter, Mode::Toggle { a, b, fade }) => {
+            let fade = mode::fade_text(fade);
+            format!("{} ↔ {} · {fade} fade", value_text(a), value_text(b))
         }
         (Target::Parameter, Mode::Momentary { value }) => {
             format!("{} while held", value_text(value))

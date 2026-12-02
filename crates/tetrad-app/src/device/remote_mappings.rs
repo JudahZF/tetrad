@@ -373,6 +373,7 @@ pub(super) fn field_key(field: FieldId) -> &'static str {
         FieldId::Value => "value",
         FieldId::A => "a",
         FieldId::B => "b",
+        FieldId::Fade => "fade",
         FieldId::Amount => "amount",
         FieldId::Wrap => "wrap",
         FieldId::Min => "min",

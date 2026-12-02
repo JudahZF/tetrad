@@ -992,6 +992,10 @@ pub fn expression_event(
             })
         })
         .collect();
+    // (O) The pedal has the parameter now: a Toggle fade of it stops.
+    for &(site, parameter, _) in &edits {
+        state.fades.cancel(site, parameter);
+    }
     if let (Some(current), Some(specs)) = (state.current.as_ref(), state.specs.as_ref()) {
         for (site, parameter, value) in edits {
             match live_parameter(current, specs, site, parameter, value) {

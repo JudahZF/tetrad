@@ -109,7 +109,11 @@ fn stocked(actions: &[Act], preset: &Preset) -> Vec<bool> {
 fn stock_acts(preset: &Preset, list: &PresetMidiView, stomp: u8) -> Vec<Act> {
     let mode = match momentary(preset, stomp) {
         true => Mode::Momentary { value: 0.0 },
-        false => Mode::Toggle { a: 1.0, b: 0.0 },
+        false => Mode::Toggle {
+            a: 1.0,
+            b: 0.0,
+            fade: 0,
+        },
     };
     let bypasses = assigned(preset, stomp)
         .into_iter()

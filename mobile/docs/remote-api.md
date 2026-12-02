@@ -633,10 +633,11 @@ export type MappingTriggerView =
 export type ModeKind = "onPress" | "follow" | "relative" | "set" | "toggle" | "momentary" | "step";
 export interface ModeView { kind: ModeKind; /** "Toggle" */ label: string; /** "Each press swaps A and B" */ detail: string }
 
-/** dev/remote_mappings.rs:371-385, ui/mappings.rs:203-224 */
+/** dev/remote_mappings.rs:371-386, ui/mappings.rs:203-226 */
 export type FieldKey =
   | "value"     // Set, Momentary
   | "a" | "b"   // Toggle
+  | "fade"      // Toggle on a parameter: time between A and B
   | "amount"    // Step: steps per press, signed
   | "wrap"      // Step: stop or wrap
   | "min" | "max" // Follow: value at window Low / High
