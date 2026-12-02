@@ -978,8 +978,16 @@ pub fn act(state: &mut State, slot: u8, index: u8) -> Vec<Effect> {
     let Some(action) = held.actions.get(usize::from(index)).cloned() else {
         return Vec::new();
     };
-    // The stock stomp path played it ([`start`]).
+    // The stock stomp path played it ([`start`]): its block is already at the target, which
+    // the Toggles after it follow.
     if action.stock {
+        let played = held.stomp.is_some();
+        let toggle_to = held
+            .toggle_to
+            .or_else(|| played.then(|| toggled(state, &action)).flatten());
+        if let Some(held) = state.custom.held[usize::from(slot)].as_mut() {
+            held.toggle_to = toggle_to;
+        }
         return Vec::new();
     }
     let key = (held.page, slot, held.gesture, index);
