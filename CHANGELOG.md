@@ -5,6 +5,14 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ## Unreleased
 
+### Fixed
+
+- Custom mode: the Toggle actions of a switch stay in line. A press sets each to the opposite of
+  the first Toggle's state, so a switch with two or more Toggles no longer turns one on and one
+  off.
+- Custom mode: a switch whose first action is a parameter Toggle lights its LED and its tile
+  while the parameter is away from A. Before, they lit only while the switch was down.
+
 ## [0.1.0](https://github.com/JudahZF/tetrad/releases/tag/v0.1.0) (2026-12-01)
 
 The first stable release. It has all the changes since 0.1.0-alpha.10. From this release, a

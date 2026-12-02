@@ -439,6 +439,10 @@ struct Held {
     actions: Vec<Act>,
     /// The stock stomp (A–H on page 1) whose blocks the press toggled through the stock path.
     stomp: Option<u8>,
+    /// The state that each Toggle action of the press sets: the opposite of the first Toggle
+    /// action's state at the press. The toggles of one switch then stay in line, also after
+    /// one of them changed elsewhere.
+    toggle_to: Option<bool>,
 }
 
 /// What a command asks the device to do.
@@ -931,6 +935,9 @@ fn start(state: &mut State, slot: u8, gesture: Gesture, origin: Origin) -> Optio
         .clone();
     // A–H on page 1 play the preset's stock Stomp data first, through the stock stomp path.
     let stomp = (page == 0 && gesture == Gesture::Press && slot < stock::STOMPS).then_some(slot);
+    let toggle_to = (binding.actions.iter())
+        .find_map(|act| toggled(state, act))
+        .map(|on| !on);
     let stocked = |pressed| {
         stomp.map_or_else(Vec::new, |stomp| {
             stock::press(state, &binding, stomp, pressed)
@@ -953,6 +960,7 @@ fn start(state: &mut State, slot: u8, gesture: Gesture, origin: Origin) -> Optio
         invert: Vec::new(),
         actions: binding.actions,
         stomp,
+        toggle_to,
     });
     Some(effects)
 }
@@ -976,7 +984,8 @@ pub fn act(state: &mut State, slot: u8, index: u8) -> Vec<Effect> {
     if action.stock {
         return Vec::new();
     }
-    let ran = run(state, (held.page, slot, held.gesture, index), &action);
+    let key = (held.page, slot, held.gesture, index);
+    let ran = run(state, key, &action, held.toggle_to);
     if let Some(held) = state.custom.held[usize::from(slot)].as_mut() {
         held.release.splice(0..0, ran.release);
         held.restore.splice(0..0, ran.restore);
@@ -1020,8 +1029,8 @@ impl Ran {
 
 /// One press of one action. `key` is the (page, slot, gesture, action index) of the action.
 /// The mode decides as in Mappings: Momentary holds from the press to the release, the other
-/// modes run on the press.
-fn run(state: &mut State, key: (u8, u8, Gesture, u8), act: &Act) -> Ran {
+/// modes run on the press. A Toggle block action sets `toggle_to` ([`Held::toggle_to`]).
+fn run(state: &mut State, key: (u8, u8, Gesture, u8), act: &Act, toggle_to: Option<bool>) -> Ran {
     let act_on = |actions: Vec<Action>| actions.into_iter().map(Effect::Action).collect();
     let mode = act.mode();
     let held = matches!(mode, Mode::Momentary { .. });
@@ -1084,7 +1093,7 @@ fn run(state: &mut State, key: (u8, u8, Gesture, u8), act: &Act) -> Ran {
             let Some(model) = model.or_else(|| mappings::model_at(state, position)) else {
                 return Ran::default();
             };
-            block_press(state, position, model, *target, mode).unwrap_or_default()
+            block_press(state, position, model, *target, mode, toggle_to).unwrap_or_default()
         }
         StoredAction::LoadPreset { path, name } => {
             let located = (state.library.as_ref())
@@ -1130,13 +1139,14 @@ fn run(state: &mut State, key: (u8, u8, Gesture, u8), act: &Act) -> Ran {
 /// A press of a block action in `mode`. A momentary bypass writes as a stock momentary stomp
 /// (source 3), and its release inverts the bypass as it then is; a momentary parameter's
 /// release sets the value from before the press. `None` when the block is gone or replaced,
-/// or the parameter is text or disabled.
+/// or the parameter is text or disabled. In Toggle mode, `toggle_to` is the state to set.
 fn block_press(
     state: &State,
     position: tetrad_ui::GridPosition,
     model: u32,
     target: StoredTarget,
     mode: Mode,
+    toggle_to: Option<bool>,
 ) -> Option<Ran> {
     let current = state.current.as_ref()?;
     let slot = mappings::engine_slot(position)?;
@@ -1157,7 +1167,10 @@ fn block_press(
         },
         (StoredTarget::Bypass, mode) => {
             let engaged = !instance.bypass.at(current.deployment.scene());
-            let next = mode::pressed_switch(mode, engaged);
+            let next = match (mode, toggle_to) {
+                (Mode::Toggle { .. }, Some(on)) => on,
+                _ => mode::pressed_switch(mode, engaged),
+            };
             if next == engaged {
                 return None;
             }
@@ -1168,7 +1181,10 @@ fn block_press(
         }
         (StoredTarget::Parameter { index }, mode) => {
             let param = mappings::param_at(state, slot, model, index)?;
-            let value = param.pressed(mode)?;
+            let value = match (mode, toggle_to) {
+                (Mode::Toggle { a, b }, Some(on)) => if on { b } else { a }.clamp(0.0, 1.0),
+                _ => param.pressed(mode)?,
+            };
             let set = |value| Action::SetParameter { site, index, value };
             Ran {
                 press: act(set(value)),
@@ -1180,6 +1196,38 @@ fn block_press(
             }
         }
     })
+}
+
+/// The state of a Toggle block action: a bypass is on while its block plays, a parameter while
+/// it is away from its first value (a press from there sets the second). `None` for another
+/// action or mode, or when the block is gone or replaced.
+fn toggled(state: &State, act: &Act) -> Option<bool> {
+    let Mode::Toggle { a, .. } = act.mode() else {
+        return None;
+    };
+    let StoredAction::Block {
+        row,
+        column,
+        model,
+        target,
+    } = act.action
+    else {
+        return None;
+    };
+    let position = mappings::position(row, column)?;
+    let slot = mappings::engine_slot(position)?;
+    let model = model.or_else(|| mappings::model_at(state, position))?;
+    match target {
+        StoredTarget::Bypass => {
+            let current = state.current.as_ref()?;
+            let block = current.deployment.layout().instance(Site::Slot(slot))?;
+            (block.model.0 == model).then(|| !block.bypass.at(current.deployment.scene()))
+        }
+        StoredTarget::Parameter { index } => {
+            let param = mappings::param_at(state, slot, model, index)?;
+            Some(!param.near(param.current, a))
+        }
+    }
 }
 
 /// What an action drives, as the mode rules see it.
@@ -1948,7 +1996,8 @@ fn describe(
                     StoredTarget::Bypass => instance.is_some_and(|(current, block)| {
                         !block.bypass.at(current.deployment.scene())
                     }),
-                    StoredTarget::Parameter { .. } => held,
+                    // A Toggle shows its state, as its LED does; other modes show the hold.
+                    StoredTarget::Parameter { .. } => toggled(state, data).unwrap_or(held),
                 };
             let colour = (instance.filter(|_| available)).map_or(PALETTE[4], |(_, block)| {
                 block_colour(&LedBlock {

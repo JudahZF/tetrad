@@ -611,3 +611,70 @@ fn leaving_the_mode_releases_stock_and_custom_holds_together() {
     settle(&mut device);
     assert_eq!(bypassed(&device), start, "both releases cancel out");
 }
+
+/// The Toggle actions of one switch stay in line: a press sets each to the opposite of the
+/// first one's state, also when another block changed elsewhere. A parameter Toggle shows its
+/// state on the tile and the LED, not only while held.
+#[test]
+fn the_toggles_of_one_switch_stay_in_line() {
+    use tetrad_preset::{Model, ParamValue};
+    let specs = STOCK.specs();
+    let catalog = tetrad_app::device::preset::SpecsCatalog(&specs);
+    let mut stored = light_preset(&specs, 2);
+    let block = Model::block(1, [ParamValue::Float(0.5), ParamValue::Float(0.0)]);
+    let slot = tetrad_preset::Slot { row: 0, column: 3 };
+    stored.insert_block(slot, block, &catalog).unwrap();
+    let media = Media::new([("Two", stored)]);
+    let (mut device, _log, _media) = boot_with_files(media, MemFiles::default());
+    settle(&mut device);
+    device.push(Event::Action(Action::SetMode(FootswitchMode::Stomp)));
+    settle(&mut device);
+    let at = |column| GridPosition::new(0, column).unwrap();
+    let mix = SlotAction::Block {
+        position: at(3),
+        target: BlockTarget::Parameter(0),
+    };
+    let bypass = |column| SlotAction::Block {
+        position: at(column),
+        target: BlockTarget::Bypass,
+    };
+    edit_a(&mut device, 0, ActionEdit::Set(mix));
+    edit_a(&mut device, 0, ActionEdit::Mode(ModeKind::Toggle));
+    edit_a(&mut device, 1, ActionEdit::Set(bypass(2)));
+    let site = |column| {
+        Site::Slot(Slot {
+            row: Row::new(0).unwrap(),
+            column: Column::new(column).unwrap(),
+        })
+    };
+    let plays = |device: &Device<Sim>, column| {
+        let current = device.state().current.as_ref().unwrap();
+        let block = current.deployment.layout().instance(site(column)).unwrap();
+        !block.bypass.at(current.deployment.scene())
+    };
+    let engaged = |device: &Device<Sim>| {
+        let view = custom::view(device.state()).unwrap();
+        let tile = view.preset_slots.unwrap()[0].slots[0].engaged;
+        let led = custom::leds(device.state())[0].unwrap().engaged;
+        assert_eq!(tile, led, "the tile and the LED agree");
+        tile
+    };
+    // The block plays, the parameter is at its first value: out of line.
+    device.push(Event::Action(Action::SetBypass {
+        site: site(2),
+        bypassed: false,
+    }));
+    settle(&mut device);
+    assert!(plays(&device, 2));
+    assert!(!engaged(&device));
+
+    switch_a(&mut device, 1);
+    switch_a(&mut device, 0);
+    assert!(engaged(&device), "the parameter Toggle shows on");
+    assert!(plays(&device, 2), "the bypass follows the first Toggle");
+
+    switch_a(&mut device, 1);
+    switch_a(&mut device, 0);
+    assert!(!engaged(&device));
+    assert!(!plays(&device, 2), "both off together");
+}
