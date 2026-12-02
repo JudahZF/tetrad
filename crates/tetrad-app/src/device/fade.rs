@@ -99,6 +99,10 @@ pub(super) fn start(
                 .map(|instance| instance.model.0);
             model.and_then(|model| {
                 let from = mappings::param_at(state, slot, model, index)?.current;
+                // Already there: nothing to fade.
+                if (from - to).abs() <= f32::EPSILON {
+                    return None;
+                }
                 Some(Fade {
                     slot,
                     model,
@@ -117,8 +121,8 @@ pub(super) fn start(
         return Ok(vec![actions::set_parameter(state, site, index, to)?]);
     };
     state.fades.list.push(fade);
-    // The first step is due now; a running cadence keeps its time.
-    state.fades.next.get_or_insert(state.now);
+    // A running cadence keeps its time.
+    state.fades.next.get_or_insert(state.now + STEP);
     Ok(Vec::new())
 }
 
@@ -127,6 +131,10 @@ pub(super) fn step(state: &mut State) -> Vec<Effect> {
     let now = state.now;
     let mut effects = Vec::new();
     let fades = std::mem::take(&mut state.fades.list);
+    // The block editor, the LEDs and Gig View follow each step and the end of a fade.
+    if !fades.is_empty() {
+        effects.push(Effect::Present);
+    }
     for mut fade in fades {
         let moved = mappings::param_at(state, fade.slot, fade.model, fade.index)
             .is_none_or(|param| !param.near(param.current, fade.last));

@@ -1191,7 +1191,6 @@ fn block_press(
         }
         (StoredTarget::Parameter { index }, mode) => {
             let param = mappings::param_at(state, slot, model, index)?;
-            let param = super::fade::aimed(state, site, index, param);
             let value = match (mode, toggle_to) {
                 (Mode::Toggle { a, b, .. }, Some(on)) => if on { b } else { a }.clamp(0.0, 1.0),
                 _ => param.pressed(mode)?,

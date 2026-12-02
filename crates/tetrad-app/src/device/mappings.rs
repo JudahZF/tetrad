@@ -727,7 +727,12 @@ impl Mappings {
                 })
             }
             StoredTarget::Parameter { index } => {
-                let param = fade::aimed(state, site, index, param_at(state, slot, model, index)?);
+                let param = param_at(state, slot, model, index)?;
+                // A Toggle press during a fade decides from its end, so it turns the fade back.
+                let param = match drive.mode {
+                    Mode::Toggle { .. } => fade::aimed(state, site, index, param),
+                    _ => param,
+                };
                 let value = self.parameter(drive, &param)?;
                 Some(match drive.mode {
                     Mode::Toggle { fade, .. } if fade > 0 => Action::FadeParameter {
