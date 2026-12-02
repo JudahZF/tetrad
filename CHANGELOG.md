@@ -8,7 +8,8 @@ All notable changes to Tetrad are in this file. The version numbers follow
 ### Added
 
 - Custom mode: in the action editor, the encoders change the values of the action. Encoder A
-  changes the first value, encoder B the second, and so on.
+  changes the first value, encoder B the second, and so on
+  ([docs/footswitch-modes.md](docs/footswitch-modes.md#choose-the-actions)).
 
 ### Fixed
 
