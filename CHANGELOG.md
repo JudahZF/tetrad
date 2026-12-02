@@ -5,6 +5,15 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ## Unreleased
 
+### Fixed
+
+- Custom mode: the block Toggle actions of a switch (bypasses and parameters) stay in line. A
+  press sets each to the opposite of the state of the first block Toggle, so a switch with two
+  or more of them no longer turns one block on and one off. The stock bypasses of A–H on page 1
+  of THIS PRESET still flip each block, as in stock Stomp mode.
+- Custom mode: a switch whose first action is a parameter Toggle lights its LED and its tile
+  while the parameter is away from A. Before, they lit only while the switch was down.
+
 ## [0.1.0](https://github.com/JudahZF/tetrad/releases/tag/v0.1.0) (2026-12-01)
 
 The first stable release. It has all the changes since 0.1.0-alpha.10. From this release, a

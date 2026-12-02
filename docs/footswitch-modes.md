@@ -77,6 +77,13 @@ Open the editor with **EDIT** in Gig View, or with the **Footswitches** row of t
 A press runs the actions in their order. A release ends the Momentary actions. The tile, the
 LED and Gig View show the first action.
 
+The block Toggle actions of a switch (bypasses and parameters) stay in line. A press sets each
+to the opposite of the state of the first block Toggle when it runs. A bypass Toggle then turns
+its block on when a parameter Toggle goes to B, and off when it goes to A. This is also true
+when you changed one of the blocks on the screen. A Tuner or Gig View Toggle is not in line.
+The stock bypasses of A–H on page 1 of THIS PRESET are an exception: as in stock Stomp mode,
+each of their blocks changes to its opposite state.
+
 <p align="center">
   <img src="images/custom-action.png" width="600" alt="The action editor of switch D: the Plate Verb Mix in Toggle mode between 25 % and 60 %">
 </p>
@@ -185,7 +192,8 @@ Gig View shows the ten switches of the current page, the page number and **EDIT*
 press its switch. Tap the page number to go to the next page.
 
 The LED of a switch is at full brightness when its first action is on: its scene is the active scene,
-its block is on, the tuner or Gig View shows, or the switch is held. It is dimmed when the
+its block is on, its parameter Toggle is away from A, the tuner or Gig View shows, or the
+switch is held. It is dimmed when the
 action is off, and off when the switch has no action. Bank Up is dimmed white.
 
 ## Bank Up and the other switches
