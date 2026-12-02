@@ -1114,6 +1114,26 @@ impl UiState {
         }
     }
 
+    /// **(O)** Encoder `knob` turns value `knob` of the open action, in the order of its
+    /// steppers, while they show: on the action page (one or two values) or its Values page.
+    pub(crate) fn custom_mode_knob(&mut self, knob: KnobIndex, delta: i32) -> Vec<UiCommand> {
+        let Some(custom) = self.snapshot.custom.as_ref() else {
+            return Vec::new();
+        };
+        let values = clamped(self.custom_edit, custom).values;
+        let Some(action) = self.custom_action() else {
+            return Vec::new();
+        };
+        if !values && action.fields.len() > 2 {
+            return Vec::new();
+        }
+        let Some(field) = action.fields.get(usize::from(knob.get())) else {
+            return Vec::new();
+        };
+        let ticks = delta.clamp(i32::from(i8::MIN), i32::from(i8::MAX)) as i8;
+        self.custom_mode_control(MappingControl::Field(field.id, ticks))
+    }
+
     /// The open action's mode menu: its labels and the current one.
     pub(crate) fn custom_modes(&self) -> Option<(Vec<&str>, Option<usize>)> {
         let action = self.custom_action()?;
@@ -1381,6 +1401,17 @@ pub(crate) mod tests {
             action(ActionEdit::Field {
                 field: FieldId::Value,
                 ticks: 1,
+            })
+        );
+        // Encoder A turns the first value as its stepper does.
+        assert_eq!(
+            ui.handle_input(InputEvent::Knob {
+                knob: KnobIndex(0),
+                delta: -3,
+            }),
+            action(ActionEdit::Field {
+                field: FieldId::Value,
+                ticks: -3,
             })
         );
         assert_eq!(

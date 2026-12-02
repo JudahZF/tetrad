@@ -5,6 +5,11 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ## Unreleased
 
+### Added
+
+- Custom mode: in the action editor, the encoders change the values of the action. Encoder A
+  changes the first value, encoder B the second, and so on.
+
 ### Fixed
 
 - Custom mode: the block Toggle actions of a switch (bypasses and parameters) stay in line. A

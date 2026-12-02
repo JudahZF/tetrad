@@ -2225,6 +2225,9 @@ impl UiState {
                     return self.step_range(knob.0 == 2, Some(delta));
                 }
                 Screen::Capture => return self.capture_knob(knob, delta),
+                Screen::CustomMode if self.custom_edit.action.is_some() => {
+                    return self.custom_mode_knob(knob, delta);
+                }
                 _ => {}
             }
         }
