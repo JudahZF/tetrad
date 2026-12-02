@@ -216,7 +216,7 @@ export interface ModeView {
   label: string;
   detail: string;
 }
-export type FieldKey = "value" | "a" | "b" | "amount" | "wrap" | "min" | "max" | "pickup" | "encoding" | "low" | "high";
+export type FieldKey = "value" | "a" | "b" | "fade" | "amount" | "wrap" | "min" | "max" | "pickup" | "encoding" | "low" | "high";
 export interface ValueField {
   id: FieldKey;
   label: string;

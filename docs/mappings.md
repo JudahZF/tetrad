@@ -55,7 +55,7 @@ that fit the trigger and the action. A new mapping starts in the first one.
 | Mode | Block parameter | Bypass, tuner, Gig View |
 | --- | --- | --- |
 | **Set** | Each press sets the value. | Each press switches on, or off (choose which). |
-| **Toggle** | Each press swaps between A and B. | Each press switches on and off. |
+| **Toggle** | Each press swaps between A and B, at once or over the [Fade](#fade) time. | Each press switches on and off. |
 | **Momentary** | Held: the value. Released: the value from before the press. | Switched while held. |
 | **Step** | Each press moves the value by an amount (negative goes down). At the ends it stops or wraps. | |
 | **Follow** | The CC sets the value: its window (Low…High) maps to Min…Max. Min above Max inverts. | On while the CC is in its window. |
@@ -101,6 +101,18 @@ the map and the last value that the CC sent.
 **Pickup** (Follow only): the parameter waits until the knob reaches its value, then follows.
 Without it (**Jump**), the first move of the knob sets the value at once. After a preset load,
 a scene change or a touch edit, the knob waits again.
+
+## Fade
+
+A block parameter in **Toggle** has a **Fade** time: Off, or 50 ms to 10 s in 50 ms steps.
+Set it on the Values page.
+
+- With a Fade time, a press moves the value from where it is to A or B in small steps over that
+  time, as a turned knob does.
+- A press during a fade turns it back to the other value.
+- A fade stops where it is when the parameter changes in another way (a touch edit, another
+  mapping, MIDI), on a scene change and on a preset load.
+- Up to 16 fades run at one time. A press past that sets the value at once.
 
 ## Stock data shows as mappings
 

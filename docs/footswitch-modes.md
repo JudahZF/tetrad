@@ -60,7 +60,7 @@ Open the editor with **EDIT** in Gig View, or with the **Footswitches** row of t
    | Looper | A Looper button: a tap, or (**Momentary**) held while the switch is held. |
    | Page | The next page, the previous page or page 1 to 4. The pages wrap. |
    | BLOCKS → a block → Bypass | Turns the block on or off: **Toggle**, **Momentary** (only while the switch is down) or **Set** (always on, or always off). |
-   | BLOCKS → a block → a parameter | **Set** a value, **Toggle** between A and B, **Momentary** (the value while the switch is down) or **Step** (move the value on each press). Values show in the parameter's own units. |
+   | BLOCKS → a block → a parameter | **Set** a value, **Toggle** between A and B (with an optional **Fade** time), **Momentary** (the value while the switch is down) or **Step** (move the value on each press). Values show in the parameter's own units. |
    | MIDI OUT → Send MIDI | Sends up to 12 messages (CC, CC Toggle or PC). Tap **Edit messages**. |
    | EXTENSIONS → Commands | Runs a command of a running extension. |
 
@@ -88,7 +88,15 @@ The stock bypasses of A–H on page 1 of THIS PRESET are an exception: as in sto
 each of their blocks changes to its opposite state.
 
 <p align="center">
-  <img src="images/custom-action.png" width="600" alt="The action editor of switch D: the Plate Verb Mix in Toggle mode between 25 % and 60 %">
+  <img src="images/custom-action.png" width="600" alt="The action editor of switch D: the Plate Verb Mix in Toggle mode between 25 % and 60 %, with a fade of 1 s">
+</p>
+
+A parameter in Toggle has three values: **A**, **B** and **Fade**. Tap **Values** to set them.
+**Fade** is the time to move between A and B: Off (a jump), or 50 ms to 10 s in 50 ms steps.
+See [Fade](mappings.md#fade).
+
+<p align="center">
+  <img src="images/custom-values.png" width="600" alt="The Values page of switch D: A 25 %, B 60 % and Fade 1 s">
 </p>
 
 ### Double press and combos

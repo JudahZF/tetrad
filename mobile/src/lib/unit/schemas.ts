@@ -150,7 +150,7 @@ const ModeView: z.ZodType<T.ModeView> = z.object({
 });
 
 const ValueField: z.ZodType<T.ValueField> = z.object({
-  id: z.enum(["value", "a", "b", "amount", "wrap", "min", "max", "pickup", "encoding", "low", "high"]),
+  id: z.enum(["value", "a", "b", "fade", "amount", "wrap", "min", "max", "pickup", "encoding", "low", "high"]),
   label: z.string(),
   text: z.string(),
 });

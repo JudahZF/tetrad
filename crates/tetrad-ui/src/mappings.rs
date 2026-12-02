@@ -206,6 +206,8 @@ pub enum FieldId {
     /// Toggle.
     A,
     B,
+    /// Toggle on a parameter: the time to move between A and B.
+    Fade,
     /// Step: steps per press, signed.
     Amount,
     /// Step: stop or wrap at the ends.

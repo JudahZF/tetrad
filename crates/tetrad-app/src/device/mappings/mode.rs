@@ -10,6 +10,13 @@ use tetrad_ui::{FieldId, ModeKind};
 const EPSILON: f32 = 1e-4;
 /// Step amounts go from -MAX_AMOUNT to MAX_AMOUNT, never 0.
 const MAX_AMOUNT: i8 = 64;
+/// Longest Toggle fade, and one stepper tap of it, in ms.
+pub(in crate::device) const MAX_FADE_MS: u16 = 10_000;
+const FADE_STEP_MS: u16 = 50;
+
+fn is_zero(ms: &u16) -> bool {
+    *ms == 0
+}
 
 /// A stored mode. Values are the target's normalized value (0..=1); switch targets use only
 /// `Set::value` (0.5 or more is on).
@@ -30,9 +37,12 @@ pub(in crate::device) enum Mode {
     Set {
         value: f32,
     },
+    /// (O) `fade` ms > 0 moves a parameter from A to B in steps ([`crate::device::fade`]).
     Toggle {
         a: f32,
         b: f32,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        fade: u16,
     },
     /// The release restores the value from before the press.
     Momentary {
@@ -170,6 +180,7 @@ impl Mode {
             ModeKind::Toggle => Mode::Toggle {
                 a: current,
                 b: other,
+                fade: 0,
             },
             ModeKind::Momentary => Mode::Momentary { value: other },
             ModeKind::Step => Mode::Step {
@@ -186,7 +197,7 @@ impl Mode {
             Mode::OnPress | Mode::Relative { .. } => true,
             Mode::Follow { min, max, .. } => unit(min) && unit(max),
             Mode::Set { value } | Mode::Momentary { value } => unit(value),
-            Mode::Toggle { a, b } => unit(a) && unit(b),
+            Mode::Toggle { a, b, fade } => unit(a) && unit(b) && fade <= MAX_FADE_MS,
             Mode::Step { amount, .. } => {
                 amount != 0 && (-MAX_AMOUNT..=MAX_AMOUNT).contains(&amount)
             }
@@ -304,7 +315,7 @@ impl Param<'_> {
         let next = match mode {
             Mode::Set { value } | Mode::Momentary { value } => value,
             Mode::Follow { max, .. } => max,
-            Mode::Toggle { a, b } if self.near(current, a) => b,
+            Mode::Toggle { a, b, .. } if self.near(current, a) => b,
             Mode::Toggle { a, .. } => a,
             Mode::Step { amount, wrap } => self.stepped(current, amount, wrap),
             Mode::OnPress | Mode::Relative { .. } => return None,
@@ -331,7 +342,7 @@ pub(in crate::device) fn fields(mode: Mode, source: Source, target: Target) -> V
     }
     let own: &[FieldId] = match (target, mode) {
         (Target::Parameter, Mode::Set { .. } | Mode::Momentary { .. }) => &[Value],
-        (Target::Parameter, Mode::Toggle { .. }) => &[A, B],
+        (Target::Parameter, Mode::Toggle { .. }) => &[A, B, Fade],
         (Target::Parameter, Mode::Step { .. }) => &[Amount, Wrap],
         (Target::Parameter, Mode::Follow { .. }) => &[Min, Max, Pickup],
         (Target::Parameter, Mode::Relative { .. }) => &[Encoding],
@@ -367,6 +378,10 @@ pub(in crate::device) fn step_field(
         (FieldId::Value, Mode::Set { value: v } | Mode::Momentary { value: v }) => value(v),
         (FieldId::A, Mode::Toggle { a, .. }) => value(a),
         (FieldId::B, Mode::Toggle { b, .. }) => value(b),
+        (FieldId::Fade, Mode::Toggle { fade, .. }) => {
+            let ms = i32::from(*fade) + ticks * i32::from(FADE_STEP_MS);
+            *fade = ms.clamp(0, i32::from(MAX_FADE_MS)) as u16;
+        }
         (FieldId::Min, Mode::Follow { min, .. }) => value(min),
         (FieldId::Max, Mode::Follow { max, .. }) => value(max),
         (FieldId::Pickup, Mode::Follow { pickup, .. }) => *pickup = !*pickup,
@@ -393,6 +408,15 @@ pub(in crate::device) fn step_field(
         _ => return false,
     }
     true
+}
+
+/// A fade time as the Fade field shows it: "Off", "250 ms", "1.5 s".
+pub(in crate::device) fn fade_text(ms: u16) -> String {
+    match ms {
+        0 => "Off".into(),
+        ms if ms < 1000 => format!("{ms} ms"),
+        ms => format!("{} s", f32::from(ms) / 1000.0),
+    }
 }
 
 pub(in crate::device) fn encoding_text(encoding: Encoding) -> &'static str {
@@ -423,6 +447,26 @@ mod tests {
             let got = values.map(|v| ticks(encoding, v));
             assert_eq!(got, expected, "{encoding:?}");
         }
+    }
+
+    /// A Toggle without a fade stores as before fades, so a layout or mapping without one keeps
+    /// its bytes.
+    #[test]
+    fn toggle_fade_is_stored_only_when_set() {
+        let plain = Mode::fresh(ModeKind::Toggle, 0.25, 0.5);
+        assert_eq!(
+            serde_json::to_string(&plain).unwrap(),
+            r#"{"kind":"toggle","a":0.25,"b":0.5}"#
+        );
+        let faded = r#"{"kind":"toggle","a":0.25,"b":0.5,"fade":1500}"#;
+        let mode: Mode = serde_json::from_str(faded).unwrap();
+        assert_eq!(serde_json::to_string(&mode).unwrap(), faded);
+        let long = Mode::Toggle {
+            a: 0.25,
+            b: 0.5,
+            fade: MAX_FADE_MS + 1,
+        };
+        assert!(!long.valid());
     }
 
     /// A press on entering the window or on a repeated value inside it, a release on leaving;

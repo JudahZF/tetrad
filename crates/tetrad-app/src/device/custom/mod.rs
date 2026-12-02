@@ -1191,13 +1191,23 @@ fn block_press(
         }
         (StoredTarget::Parameter { index }, mode) => {
             let param = mappings::param_at(state, slot, model, index)?;
+            let param = super::fade::aimed(state, site, index, param);
             let value = match (mode, toggle_to) {
-                (Mode::Toggle { a, b }, Some(on)) => if on { b } else { a }.clamp(0.0, 1.0),
+                (Mode::Toggle { a, b, .. }, Some(on)) => if on { b } else { a }.clamp(0.0, 1.0),
                 _ => param.pressed(mode)?,
             };
             let set = |value| Action::SetParameter { site, index, value };
+            let press = match mode {
+                Mode::Toggle { fade, .. } if fade > 0 => Action::FadeParameter {
+                    site,
+                    index,
+                    value,
+                    fade,
+                },
+                _ => set(value),
+            };
             Ran {
-                press: act(set(value)),
+                press: act(press),
                 restore: match mode {
                     Mode::Momentary { .. } => act(set(param.current)),
                     _ => Vec::new(),
@@ -1235,6 +1245,8 @@ fn toggled(state: &State, act: &Act) -> Option<bool> {
         }
         StoredTarget::Parameter { index } => {
             let param = mappings::param_at(state, slot, model, index)?;
+            // During a fade: the state it ends at.
+            let param = super::fade::aimed(state, Site::Slot(slot), index, param);
             Some(!param.near(param.current, a))
         }
     }
@@ -2125,7 +2137,11 @@ mod tests {
             ..Binding::default()
         };
         let boost = Act {
-            mode: Some(Mode::Toggle { a: 0.25, b: 0.6 }),
+            mode: Some(Mode::Toggle {
+                a: 0.25,
+                b: 0.6,
+                fade: 0,
+            }),
             ..Act::new(StoredAction::Block {
                 row: 0,
                 column: 2,

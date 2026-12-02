@@ -1374,7 +1374,7 @@ fn a_custom_switch_runs_several_actions_in_their_modes() {
     let shown = &view.slots[0].slots[0].actions;
     assert_eq!(shown.len(), 2);
     let ids: Vec<_> = shown[1].fields.iter().map(|field| field.id).collect();
-    assert_eq!(ids, [FieldId::A, FieldId::B]);
+    assert_eq!(ids, [FieldId::A, FieldId::B, FieldId::Fade]);
     assert_eq!(
         shown[1].mode.as_ref().map(|mode| mode.kind),
         Some(ModeKind::Toggle)
@@ -1419,6 +1419,35 @@ fn a_custom_switch_runs_several_actions_in_their_modes() {
     switch(&mut device, 1);
     switch(&mut device, 0);
     assert_eq!(block(&device), (bypassed, start), "the next press sets A");
+
+    // With a Fade time, a press moves the value in steps. A press during a fade turns it back,
+    // also when the fade goes to A.
+    let fade = ActionEdit::Field {
+        field: FieldId::Fade,
+        ticks: 20,
+    };
+    device.push(Event::Custom(action(1, fade)));
+    assert!(device.step().is_none());
+    let view = custom::view(device.state()).unwrap();
+    assert_eq!(view.slots[0].slots[0].actions[1].fields[2].text, "1 s");
+    let at = |value: f32| move |d: &Device<Sim>| (block(d).1 - value).abs() < 1e-4;
+    let tap = |d: &mut Device<Sim>| {
+        switch(d, 1);
+        switch(d, 0);
+    };
+    let aim = |d: &Device<Sim>| d.state().fades.target(site, 0);
+    let (low, high) = (start.min(toggled), start.max(toggled));
+    tap(&mut device);
+    assert!(!at(toggled)(&device), "the press does not jump to B");
+    pump(&mut device, "a value between A and B", |d| {
+        (low + 1e-4..high - 1e-4).contains(&block(d).1)
+    });
+    tap(&mut device);
+    assert_eq!(aim(&device), Some(start), "the second press turns to A");
+    tap(&mut device);
+    assert_eq!(aim(&device), Some(toggled), "the third press turns to B");
+    pump(&mut device, "the end of the fade at B", at(toggled));
+    assert_eq!(aim(&device), None);
 
     // Each action reads what the one before left: two momentary bypasses of one block flip it
     // twice, and the release leaves it where it started.

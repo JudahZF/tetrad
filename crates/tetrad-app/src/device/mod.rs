@@ -22,6 +22,7 @@ pub mod custom;
 pub mod dsp;
 pub mod extension_jobs;
 pub mod extensions;
+pub mod fade;
 pub mod features;
 pub mod global_eq;
 pub mod info;
@@ -213,6 +214,8 @@ pub enum Timer {
     /// (O) A Custom mode press that waits for a double press or a combo
     /// (`custom::CustomMode::deadline`).
     CustomGesture,
+    /// (O) The next step of the parameter fades (`fade::Fades::deadline`).
+    ParameterFade,
     /// tetrad-ui clock ([`UI_TICK`]).
     UiTick,
     /// Neural Capture meter poll (`capture::Capture::meter_interval`).
@@ -869,6 +872,8 @@ pub struct State {
     pub perform: actions::PerformState,
     /// (O) The Custom footswitch mode of an extension: layout, page and held slots.
     pub custom: custom::CustomMode,
+    /// (O) The parameter fades of Toggles with a Fade time.
+    pub fades: fade::Fades,
     /// This boot's number (`/opt/neuraldsp/boot_count.txt`), for the support file.
     pub boot_count: Option<u32>,
     /// DSP response kinds without a consumer yet; each is noted once.
@@ -970,6 +975,7 @@ impl State {
             global_eq_default: None,
             perform: actions::PerformState::default(),
             custom: custom::CustomMode::default(),
+            fades: fade::Fades::default(),
             boot_count: None,
             unrouted: HashSet::new(),
         }
@@ -1535,6 +1541,10 @@ impl<P: Platform> Device<P> {
             Some(at) => self.timers.insert(Timer::CustomGesture, at),
             None => self.timers.remove(&Timer::CustomGesture),
         };
+        match self.state.fades.deadline() {
+            Some(at) => self.timers.insert(Timer::ParameterFade, at),
+            None => self.timers.remove(&Timer::ParameterFade),
+        };
         // Like the stock zero-interval sender timer, queued Control reports keep the loop awake.
         let control = &self.bridges.control;
         if !busy && !handled && !control.spreading() && !control.transmitting() {
@@ -2099,6 +2109,7 @@ impl<P: Platform> Device<P> {
                 Vec::new()
             }
             Timer::CustomGesture => custom::expire(&mut self.state),
+            Timer::ParameterFade => fade::step(&mut self.state),
             Timer::FootswitchHold => {
                 let effects = self.bridges.input.on_hold_expired(&mut self.state, now);
                 self.sync_hold_timer();

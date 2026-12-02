@@ -9,6 +9,11 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 - Custom mode: in the action editor, the encoders change the values of the action. Encoder A
   changes the first value, encoder B the second, and so on.
+- A parameter in **Toggle** mode has a **Fade** time, 0–10 s. With a time, a press moves the
+  value from A to B in steps over that time, not in one jump. A press during a fade turns it
+  back. This works on Custom mode switches and on Mappings
+  ([docs/footswitch-modes.md](docs/footswitch-modes.md#choose-the-actions),
+  [docs/mappings.md](docs/mappings.md#modes)). Tetrad 0.1.0 ignores the Fade time and jumps.
 
 ### Fixed
 
