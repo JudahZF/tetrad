@@ -67,6 +67,9 @@ Open the editor with **EDIT** in Gig View, or with the **Footswitches** row of t
 5. **Mode**: how the press drives the action, as on the Mappings page. A block bypass, the Tuner
    and Gig View have Toggle, Momentary and Set. A parameter has Set, Toggle, Momentary and Step.
    A Looper button has On press and Momentary. The other actions run on each press.
+   **Values**: tap **−** or **+**, or turn an encoder. Encoder A changes the first value,
+   encoder B the second, and so on. When a mode has more than two values, open the **Values**
+   page first.
 6. The trash button of the action editor removes the action. Back returns to the switches.
 7. **Label**: the text of the switch in Gig View. Leave it empty to show the name of the first
    action.
