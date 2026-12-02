@@ -638,7 +638,7 @@ fn the_toggles_of_one_switch_stay_in_line() {
         position: at(column),
         target: BlockTarget::Bypass,
     };
-    edit_a(&mut device, 0, ActionEdit::Set(mix));
+    edit_a(&mut device, 0, ActionEdit::Set(mix.clone()));
     edit_a(&mut device, 0, ActionEdit::Mode(ModeKind::Toggle));
     edit_a(&mut device, 1, ActionEdit::Set(bypass(2)));
     let site = |column| {
@@ -677,4 +677,29 @@ fn the_toggles_of_one_switch_stay_in_line() {
     switch_a(&mut device, 0);
     assert!(!engaged(&device));
     assert!(!plays(&device, 2), "both off together");
+
+    // A stock bypass first: the parameter Toggle after it follows the block.
+    edit_a(&mut device, 0, ActionEdit::Remove);
+    edit_a(&mut device, 1, ActionEdit::Set(mix));
+    edit_a(&mut device, 1, ActionEdit::Mode(ModeKind::Toggle));
+    assert_eq!(preset(&device).stomp_mode_assignments.len(), 1, "stock");
+    let value = |device: &Device<Sim>| {
+        let current = device.state().current.as_ref().unwrap();
+        let block = current.deployment.layout().instance(site(3)).unwrap();
+        block.params[0].at(current.deployment.scene())
+    };
+    let a = value(&device);
+    device.push(Event::Action(Action::SetBypass {
+        site: site(2),
+        bypassed: false,
+    }));
+    settle(&mut device);
+    switch_a(&mut device, 1);
+    switch_a(&mut device, 0);
+    assert!(!plays(&device, 2));
+    assert_eq!(value(&device), a, "off with the block");
+    switch_a(&mut device, 1);
+    switch_a(&mut device, 0);
+    assert!(plays(&device, 2));
+    assert_ne!(value(&device), a, "on with the block");
 }
