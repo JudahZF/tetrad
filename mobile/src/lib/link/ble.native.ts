@@ -1,6 +1,6 @@
 /**
- * The radio: finds units and opens a Tetrad Link port with react-native-ble-plx. The first
- * write to the Link starts the pairing (the characteristics need an encrypted link); the
+ * The radio: finds units and opens a Tetrad Link port with react-native-ble-plx. The unit
+ * asks for pairing when the phone connects (the characteristics need an encrypted link); the
  * phone shows its own pairing prompt.
  */
 
@@ -31,10 +31,18 @@ async function permitted(): Promise<boolean> {
   return wanted.every((p) => granted[p] === PermissionsAndroid.RESULTS.GRANTED);
 }
 
-/** Scans for units until the returned stop runs. */
-export async function scanUnits(onFound: (unit: FoundUnit) => void, onError: (message: string) => void): Promise<() => void> {
+/** Scans for units until the returned stop runs. `onError` gets why it cannot, or null when it can again. */
+export async function scanUnits(onFound: (unit: FoundUnit) => void, onError: (message: string | null) => void): Promise<() => void> {
   if (!(await permitted())) {
     onError("Tetrad needs the Bluetooth permission to find your unit.");
+    return () => {};
+  }
+  // Expo Go has no BLE native module: the manager throws. Without this message the scan
+  // fails with no sign and the Connect screen looks for units forever.
+  try {
+    ble();
+  } catch {
+    onError("Bluetooth needs the Tetrad app build, not Expo Go. Use Wi-Fi here, or install a development build.");
     return () => {};
   }
   // At launch (iOS) the state is Unknown for a moment: scan when it is PoweredOn, also later.
@@ -42,9 +50,12 @@ export async function scanUnits(onFound: (unit: FoundUnit) => void, onError: (me
   const watch = ble().onStateChange((state) => {
     if (state !== "PoweredOn") {
       scanning = false; // Bluetooth off ends the scan: scan again when it comes back.
-      if (state !== "Unknown" && state !== "Resetting") onError("Turn on Bluetooth to find your unit.");
+      if (state === "Unauthorized") onError("Tetrad needs the Bluetooth permission to find your unit. Allow it in the phone's Settings.");
+      else if (state === "Unsupported") onError("This phone has no Bluetooth Low Energy.");
+      else if (state !== "Unknown" && state !== "Resetting") onError("Turn on Bluetooth to find your unit.");
       return;
     }
+    onError(null);
     if (scanning) return;
     scanning = true;
     ble()

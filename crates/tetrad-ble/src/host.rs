@@ -643,6 +643,12 @@ impl Host {
         );
         self.in_flight.insert(handle, 0);
         if role == Role::Peripheral {
+            // (O) Ask the host for security at once. Phones pair only when the peripheral asks
+            // or when an ATT request fails; BlueZ's `pair` starts it itself, which hid this.
+            // Not for an unknown host while new pairings are refused: it would only fail.
+            if self.config.pairable || identity.is_some() {
+                self.send(handle, l2cap::SMP, &smp::security_request());
+            }
             self.events.push_back(Event::HostConnected {
                 address: identity.unwrap_or(peer),
                 bonded: identity.is_some(),
@@ -1037,6 +1043,9 @@ impl Host {
         match Pairing::respond(pdu, addresses) {
             Ok((pairing, response)) => {
                 link.pairing = Some((pairing, self.now));
+                // A phone waits for its user to accept the pairing: give the pairing its own
+                // timeout, not what is left of the 30 s since the connection.
+                link.secure_by = (link.secure_by).map(|at| at.max(self.now + PAIRING_TIMEOUT));
                 self.send(handle, l2cap::SMP, &response);
             }
             Err(reason) => {

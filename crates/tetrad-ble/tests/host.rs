@@ -216,6 +216,11 @@ fn a_phone_pairs_plays_midi_and_comes_back_with_its_bond() {
             bonded: false
         }]
     );
+    // Phones pair only when asked: Tetrad asks at once.
+    assert_eq!(
+        rig.take_frames(),
+        vec![(l2cap::SMP, smp::security_request())]
+    );
 
     // MIDI before pairing: the phone must authenticate.
     rig.feed(&acl_in(l2cap::ATT, &cccd(1)));
@@ -398,6 +403,21 @@ fn a_host_that_never_encrypts_is_disconnected() {
     rig.host.tick(rig.now);
     rig.collect();
     assert_eq!(disconnects(&rig), 1);
+
+    // A pairing that starts late (a phone waits for its user) gets its own 30 s.
+    let mut rig = Rig::new(true, Vec::new());
+    rig.answer_commands();
+    rig.connect();
+    rig.now = Duration::from_secs(20);
+    let addresses = Addresses {
+        initiator: (0, PHONE),
+        responder: (0, ADDRESS),
+    };
+    rig.feed(&acl_in(l2cap::SMP, &Pairing::initiate(addresses).1));
+    rig.now = Duration::from_secs(31);
+    rig.host.tick(rig.now);
+    rig.collect();
+    assert_eq!(disconnects(&rig), 0);
 
     // An encrypted link stays.
     let phone = Bond {

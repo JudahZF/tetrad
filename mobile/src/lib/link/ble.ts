@@ -10,7 +10,7 @@ export interface FoundUnit {
 
 export const bluetoothAvailable = false;
 
-export async function scanUnits(_onFound: (unit: FoundUnit) => void, onError: (message: string) => void): Promise<() => void> {
+export async function scanUnits(_onFound: (unit: FoundUnit) => void, onError: (message: string | null) => void): Promise<() => void> {
   onError("Bluetooth works in the phone app. Use Wi-Fi or the demo unit here.");
   return () => {};
 }
