@@ -439,9 +439,10 @@ struct Held {
     actions: Vec<Act>,
     /// The stock stomp (A–H on page 1) whose blocks the press toggled through the stock path.
     stomp: Option<u8>,
-    /// The state that each Toggle action of the press sets: the opposite of the first Toggle
-    /// action's state at the press. The toggles of one switch then stay in line, also after
-    /// one of them changed elsewhere.
+    /// The state that each Toggle action of the press sets: the opposite of the state of the
+    /// first Toggle action when it runs (after the actions before it, such as a scene change).
+    /// The toggles of one switch then stay in line, also after one of them changed elsewhere.
+    /// (O) The stock bypasses of page 1 flip each block, as stock Stomp mode does.
     toggle_to: Option<bool>,
 }
 
@@ -935,9 +936,6 @@ fn start(state: &mut State, slot: u8, gesture: Gesture, origin: Origin) -> Optio
         .clone();
     // A–H on page 1 play the preset's stock Stomp data first, through the stock stomp path.
     let stomp = (page == 0 && gesture == Gesture::Press && slot < stock::STOMPS).then_some(slot);
-    let toggle_to = (binding.actions.iter())
-        .find_map(|act| toggled(state, act))
-        .map(|on| !on);
     let stocked = |pressed| {
         stomp.map_or_else(Vec::new, |stomp| {
             stock::press(state, &binding, stomp, pressed)
@@ -960,7 +958,7 @@ fn start(state: &mut State, slot: u8, gesture: Gesture, origin: Origin) -> Optio
         invert: Vec::new(),
         actions: binding.actions,
         stomp,
-        toggle_to,
+        toggle_to: None,
     });
     Some(effects)
 }
@@ -985,8 +983,12 @@ pub fn act(state: &mut State, slot: u8, index: u8) -> Vec<Effect> {
         return Vec::new();
     }
     let key = (held.page, slot, held.gesture, index);
-    let ran = run(state, key, &action, held.toggle_to);
+    let toggle_to = held
+        .toggle_to
+        .or_else(|| toggled(state, &action).map(|on| !on));
+    let ran = run(state, key, &action, toggle_to);
     if let Some(held) = state.custom.held[usize::from(slot)].as_mut() {
+        held.toggle_to = toggle_to;
         held.release.splice(0..0, ran.release);
         held.restore.splice(0..0, ran.restore);
         held.invert.extend(ran.invert);

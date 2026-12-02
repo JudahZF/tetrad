@@ -9,7 +9,8 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 - Custom mode: the Toggle actions of a switch stay in line. A press sets each to the opposite of
   the first Toggle's state, so a switch with two or more Toggles no longer turns one on and one
-  off.
+  off. The stock bypasses of A–H on page 1 of THIS PRESET still flip each block, as in stock
+  Stomp mode.
 - Custom mode: a switch whose first action is a parameter Toggle lights its LED and its tile
   while the parameter is away from A. Before, they lit only while the switch was down.
 
