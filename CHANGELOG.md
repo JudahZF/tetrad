@@ -23,6 +23,13 @@ All notable changes to Tetrad are in this file. The version numbers follow
   of THIS PRESET still flip each block, as in stock Stomp mode.
 - Custom mode: a switch whose first action is a parameter Toggle lights its LED and its tile
   while the parameter is away from A. Before, they lit only while the switch was down.
+- Bluetooth: the unit asks a phone to pair as soon as the phone connects. Before, a phone
+  showed no pairing prompt, because phones pair only when the other device asks.
+- Bluetooth: a phone that waits for you to accept the pairing is not disconnected 30 s after
+  it connected. The pairing gets its own 30 s.
+- Phone app: when Bluetooth cannot scan (in Expo Go, with no Bluetooth permission, or on a phone
+  without Bluetooth Low Energy), the Connect screen says why. Before, it looked for units with
+  no end.
 
 ## [0.1.0](https://github.com/JudahZF/tetrad/releases/tag/v0.1.0) (2026-12-01)
 

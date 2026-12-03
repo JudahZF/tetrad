@@ -45,6 +45,8 @@ A phone or computer pairs once. After that it connects again without a new pairi
   A device with only the older pairing can still use Bluetooth MIDI, but the Tetrad app on
   such a device gives the PIN at each connection.
 - BLE MIDI needs the pairing: the unit takes and sends MIDI only on an encrypted link.
+- When a phone or computer connects, the unit asks it to pair (or to use its saved pairing).
+  The phone then shows its pairing prompt. A pairing gets 30 s from its start.
 
 How to connect:
 
@@ -139,7 +141,7 @@ goes only to the connection it was made for: when that connection ends, its mess
 ## Limits
 
 - One phone or computer at a time. While one is connected, the unit does not advertise. A host
-  that does not pair (or use its saved pairing) within 30 s of connecting is disconnected.
+  that does not pair (or use its saved pairing) within 30 s of connecting is disconnected. A pairing that starts in that time gets 30 s from its start.
 - The radio talks to the unit at 115200 baud: about 8 KB/s. This is enough for MIDI.
 - Wi-Fi and Bluetooth share one radio, on 2.4 GHz. The chip shares the air time: a large Wi-Fi
   transfer delays BLE messages, and with a weak Wi-Fi signal (many repeats) a link can drop. On
@@ -154,6 +156,7 @@ goes only to the connection it was made for: when that connection ends, its mess
 | Stopped: … Turn Bluetooth off and on. | Turn Bluetooth off and on. If it stays stopped, restart the unit. |
 | To pair a new device, open Settings › Tetrad › Bluetooth | Open the Bluetooth page on the unit, then pair again. |
 | The Mac or phone does not list the unit | Check that Bluetooth and Host mode are on, and that no other phone or computer is connected. |
+| The phone does not show the unit in Settings › Bluetooth | This is correct. A phone lists BLE MIDI devices only in apps. Pair from the Tetrad app or from a MIDI app. |
 | A device that was paired does not connect | The unit or the device forgot the pairing. Remove the pairing on the device, then pair again with the Bluetooth page open. |
 
 ## How it works

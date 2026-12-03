@@ -160,6 +160,11 @@ pub fn failed(reason: u8) -> Vec<u8> {
     vec![code::FAILED, reason]
 }
 
+/// A Security Request: a peripheral asks the central to pair, or to encrypt with its bond.
+pub fn security_request() -> Vec<u8> {
+    vec![code::SECURITY_REQUEST, BONDING | SECURE_CONNECTIONS]
+}
+
 impl Pairing {
     /// Answers a central's Pairing Request. `Err` is the reason for a Pairing Failed.
     pub fn respond(request: &[u8], addresses: Addresses) -> Result<(Self, Vec<u8>), u8> {
