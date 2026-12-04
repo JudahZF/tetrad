@@ -510,6 +510,20 @@ impl Preset {
         write_scene(&mut self.scene_labels, true, scene, label.to_owned())
     }
 
+    /// Display name for scene `0..SCENES`: the stored label when non-blank after trimming,
+    /// otherwise `"Scene A"` through `"Scene H"` (O).
+    pub fn scene_display_name(&self, scene: usize) -> Result<String> {
+        check_scene(scene)?;
+        if let Some(label) = self.scene_labels.get(scene) {
+            let trimmed = label.trim();
+            if !trimmed.is_empty() {
+                return Ok(trimmed.to_owned());
+            }
+        }
+        let letter = (b'A' + scene as u8) as char;
+        Ok(format!("Scene {letter}"))
+    }
+
     pub fn set_scene_color(&mut self, scene: usize, raw_color: u32) -> Result<()> {
         write_scene(&mut self.scene_colors, true, scene, raw_color)
     }
@@ -725,4 +739,28 @@ fn check_midi_type(message: &MidiMessage) -> Result<()> {
         return Err(Error::Unsupported("stock MIDI message types are 8-bit"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod scene_display_name_tests {
+    use super::*;
+
+    #[test]
+    fn scene_display_name_falls_back_for_missing_empty_and_whitespace_labels() {
+        let mut preset = Preset::default();
+        assert_eq!(preset.scene_display_name(0).unwrap(), "Scene A");
+        assert_eq!(preset.scene_display_name(7).unwrap(), "Scene H");
+        assert!(preset.scene_display_name(8).is_err());
+
+        preset.scene_labels = vec![
+            "".into(),
+            "   \t ".into(),
+            "Lead".into(),
+            "  Crunch  ".into(),
+        ];
+        assert_eq!(preset.scene_display_name(0).unwrap(), "Scene A");
+        assert_eq!(preset.scene_display_name(1).unwrap(), "Scene B");
+        assert_eq!(preset.scene_display_name(2).unwrap(), "Lead");
+        assert_eq!(preset.scene_display_name(3).unwrap(), "Crunch");
+    }
 }

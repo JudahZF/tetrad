@@ -15,7 +15,10 @@
 //! Readers in other crates take values from [`running`]. Without a selection (host tools,
 //! tests) the running build is [`Firmware::DEFAULT`].
 //!
-//! To add a build, see "Add a CorOS build" in `docs/architecture.md`.
+//! To add a CorOS build (data in this crate only): hash `ZenUI` and `loadsharc_SC589`, add a
+//! [`Firmware`] variant with `src/v<x_y_z>.rs` relocations and `data/v<x_y_z>_sites.tsv`, and
+//! verify with `cargo test --locked -p tetrad-firmware -p tetrad-dsp-host`. Incomplete builds stay
+//! drafts and exit 4 on the unit.
 
 use std::fmt;
 use std::sync::OnceLock;

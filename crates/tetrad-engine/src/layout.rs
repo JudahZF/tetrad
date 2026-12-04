@@ -248,6 +248,16 @@ impl Layout {
             .filter_map(|site| self.instance(site).map(|instance| (site, instance)))
     }
 
+    /// Number of occupied block slots across the 4×8 grid (excluding lane I/O controls,
+    /// splitters and mixers).
+    pub fn occupied_slot_count(&self) -> usize {
+        self.lanes
+            .iter()
+            .flat_map(|lane| lane.slots.iter())
+            .filter(|slot| slot.is_some())
+            .count()
+    }
+
     /// The owned 4×8 routing grid (`Grid`) of this layout, for the reference
     /// renderer and older callers. Slot models become opaque blocks.
     pub fn grid(&self) -> crate::Grid {
@@ -294,5 +304,44 @@ pub(crate) fn collapse<T: Copy + PartialEq>(values: [T; SCENES]) -> Scened<T> {
         Scened::Fixed(values[0])
     } else {
         Scened::PerScene(values)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn occupied_slot_count_counts_grid_blocks_across_lanes_and_ignores_junctions() {
+        let mut layout = Layout::default();
+        assert_eq!(layout.occupied_slot_count(), 0);
+
+        let dummy = || Instance::new(crate::ModelId(1), Vec::new());
+        layout.set_instance(Site::InputControl(Row(0)), Some(dummy()));
+        layout.set_instance(Site::Splitter(Pair::ALL[0]), Some(dummy()));
+        assert_eq!(layout.occupied_slot_count(), 0);
+
+        layout.set_instance(
+            Site::Slot(Slot {
+                row: Row(0),
+                column: Column(0),
+            }),
+            Some(dummy()),
+        );
+        layout.set_instance(
+            Site::Slot(Slot {
+                row: Row(2),
+                column: Column(5),
+            }),
+            Some(dummy()),
+        );
+        layout.set_instance(
+            Site::Slot(Slot {
+                row: Row(3),
+                column: Column(7),
+            }),
+            Some(dummy()),
+        );
+        assert_eq!(layout.occupied_slot_count(), 3);
     }
 }

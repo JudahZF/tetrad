@@ -1,6 +1,6 @@
 /**
  * The unit's replies and commands, as the Remote API (docs/remote.md) and the Tetrad Link send them.
- * Field names are the unit's; see docs/remote-api.md for each source line.
+ * Field names match the unit's Remote API (`crates/tetrad-remote/src/api.rs`).
  */
 
 export interface StatusReply {

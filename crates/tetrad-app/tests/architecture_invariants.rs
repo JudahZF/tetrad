@@ -559,3 +559,103 @@ fn mobile_repo_uses_cng_expo_router_and_pnpm() {
         );
     }
 }
+
+/// Every non-dev `/api/*` route in `crates/tetrad-remote/src/http.rs` is documented in
+/// `docs/remote.md` so the public Remote API docs cannot silently drift from the router.
+#[test]
+fn remote_docs_cover_every_non_dev_api_route() {
+    let root = repo_root();
+    let http_rs = fs::read_to_string(root.join("crates/tetrad-remote/src/http.rs")).unwrap();
+    let remote_md = fs::read_to_string(root.join("docs/remote.md")).unwrap();
+
+    const DEV_ONLY: &[&str] = &[
+        "/api/update",
+        "/api/update/begin",
+        "/api/update/chunk",
+        "/api/update/ready",
+        "/api/update/install",
+        "/api/auth/nonce",
+        "/api/auth/pin",
+        "/api/keys",
+        "/api/log",
+    ];
+    let dev_only: BTreeSet<&str> = DEV_ONLY.iter().copied().collect();
+
+    let mut missing = Vec::new();
+    let mut seen = BTreeSet::new();
+    for seg in http_rs.split("\"/api/").skip(1) {
+        if let Some(end) = seg.find('"') {
+            let suffix = &seg[..end];
+            if suffix.ends_with('/') {
+                continue;
+            }
+            let route = format!("/api/{suffix}");
+            if dev_only.contains(route.as_str()) || !seen.insert(route.clone()) {
+                continue;
+            }
+            if !remote_md.contains(&route) {
+                missing.push(route);
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "non-dev Remote routes missing from docs/remote.md: {missing:?}"
+    );
+}
+
+/// Relative markdown links in `README.md`, `AGENTS.md`, `docs/*.md`, and `mobile/README.md` must
+/// resolve to existing files in the repository so pruning never leaves dangling links.
+#[test]
+fn markdown_relative_links_resolve() {
+    let root = repo_root();
+    let mut docs = vec![
+        root.join("README.md"),
+        root.join("AGENTS.md"),
+        root.join("mobile/README.md"),
+    ];
+    for entry in fs::read_dir(root.join("docs")).unwrap().flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) == Some("md") {
+            docs.push(path);
+        }
+    }
+    docs.sort();
+
+    let mut broken = Vec::new();
+    for doc in docs {
+        let parent = doc.parent().unwrap();
+        let text = fs::read_to_string(&doc).unwrap();
+        let bytes = text.as_bytes();
+        let mut i = 0;
+        while i + 2 < bytes.len() {
+            if bytes[i] == b']'
+                && bytes[i + 1] == b'('
+                && let Some(rel_end) = text[i + 2..].find(')')
+            {
+                let raw_target = text[i + 2..i + 2 + rel_end].trim();
+                let target = raw_target.split('#').next().unwrap_or("");
+                if !target.is_empty()
+                    && !target.starts_with("http://")
+                    && !target.starts_with("https://")
+                    && !target.starts_with("mailto:")
+                    && !target.contains(' ')
+                {
+                    let resolved = parent.join(target);
+                    if !resolved.exists() {
+                        let rel = doc.strip_prefix(&root).unwrap_or(&doc);
+                        broken.push(format!("{}: broken link `{raw_target}`", rel.display()));
+                    }
+                }
+                i += 2 + rel_end + 1;
+                continue;
+            }
+            i += 1;
+        }
+    }
+    assert!(
+        broken.is_empty(),
+        "broken relative markdown links:\n{}",
+        broken.join("\n")
+    );
+}

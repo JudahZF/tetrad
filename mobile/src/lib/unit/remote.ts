@@ -1,5 +1,5 @@
 /**
- * Remote over Wi-Fi (docs/remote.md, docs/remote-api.md): plain HTTP to the unit's IPv4 address,
+ * Remote over Wi-Fi (`docs/remote.md`, `crates/tetrad-remote/src/http.rs`): plain HTTP to the unit's IPv4 address,
  * the PIN in `x-tetrad-pin`, one request per connection, JSON replies and `{ error }` refusals.
  * The Link client sends the same requests over Bluetooth through its own `Fetch`.
  */
@@ -67,7 +67,7 @@ export class RemoteClient extends BaseClient implements UnitClient {
     try {
       await client.status();
     } catch (error) {
-      // 422: the library is closed, but the PIN is right (docs/remote-api.md §9).
+      // 422: the library is closed, but the PIN is right (`crates/tetrad-app/src/device/remote.rs`).
       if (!(error instanceof UnitError && error.status === 422)) throw error;
     }
     return client;

@@ -1,5 +1,5 @@
 /**
- * An audio file to the IR the unit takes, as the Remote page makes it (docs/remote-api.md §5):
+ * An audio file to the IR the unit takes, as the Remote page makes it (`crates/tetrad-remote/src/page.html`):
  * decoded, resampled to 48 kHz, mixed to one channel (Web Audio's down-mix rules), the first
  * 1,024 samples, written as a mono 32-bit float WAV with the stock 46-byte header. No gain, no
  * fade, no normalising: the page does none.
@@ -220,7 +220,7 @@ export function irName(fileName: string): string {
   return name;
 }
 
-/** An extension file's name as the unit takes it (docs/remote-api.md §8), or null. */
+/** An extension file's name as the unit takes it (`crates/tetrad-app/src/device/remote_files.rs`), or null. */
 export function extensionFileName(fileName: string, extensions: readonly string[]): string | null {
   const extension = extensions.find((x) => fileName.toLowerCase().endsWith(x));
   if (!extension) return null;
