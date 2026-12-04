@@ -846,4 +846,76 @@ mod tests {
             );
         }
     }
+
+    /// Guard against adding a new `Manifest` field or `Capability` without bumping `API_VERSION`.
+    /// Older Tetrad builds refuse packages whose `api` exceeds their `API_VERSION`.
+    #[test]
+    fn api_version_pins_manifest_fields_and_capabilities() {
+        assert_eq!(
+            API_VERSION, 8,
+            "update the pinned manifest fields and capability list when bumping API_VERSION"
+        );
+        // Exhaustive match fails to compile if a new Capability variant is added without
+        // revisiting API_VERSION.
+        let all_caps = [
+            Capability::MidiReceive,
+            Capability::MidiSend,
+            Capability::ControlsRead,
+            Capability::ControlsEdit,
+            Capability::Storage,
+            Capability::Triggers,
+            Capability::Blocks,
+            Capability::Usb,
+            Capability::Remote,
+            Capability::Ble,
+        ];
+        for cap in all_caps {
+            let tag = match cap {
+                Capability::MidiReceive => "midiReceive",
+                Capability::MidiSend => "midiSend",
+                Capability::ControlsRead => "controlsRead",
+                Capability::ControlsEdit => "controlsEdit",
+                Capability::Storage => "storage",
+                Capability::Triggers => "triggers",
+                Capability::Blocks => "blocks",
+                Capability::Usb => "usb",
+                Capability::Remote => "remote",
+                Capability::Ble => "ble",
+            };
+            assert_eq!(serde_json::to_value(cap).unwrap(), json!(tag));
+        }
+
+        // Destructuring `Manifest` fails to compile if a new field is added without revisiting
+        // API_VERSION.
+        let m = Manifest {
+            id: "tetrad.pin".into(),
+            name: "Pin".into(),
+            version: Version::new(0, 1, 0),
+            description: String::new(),
+            api: API_VERSION,
+            capabilities: Vec::new(),
+            settings: Vec::new(),
+            commands: Vec::new(),
+            blocks: Vec::new(),
+            themes: Vec::new(),
+            footswitch_mode: None,
+            remote: None,
+            app: None,
+        };
+        let Manifest {
+            id: _,
+            name: _,
+            version: _,
+            description: _,
+            api: _,
+            capabilities: _,
+            settings: _,
+            commands: _,
+            blocks: _,
+            themes: _,
+            footswitch_mode: _,
+            remote: _,
+            app: _,
+        } = m;
+    }
 }
