@@ -154,23 +154,23 @@ const STEPS: [Step; 14] = [
 
 /// Frame hashes of [`STEPS`] from the renderer before the speed work, with the Grid mode glyph
 /// redrawn and moved to the stock box, the stock block tile corners, the stock Grid header, the
-/// block glyphs fitted to the stock images, the stock row pads, the "Tetrad 0.1.0"
+/// block glyphs fitted to the stock images, the stock row pads, the "Tetrad 0.1.1"
 /// version line under the grid and the ⋮ menu's Mappings row.
 const GOLDEN: [u64; 14] = [
-    0x8d87133d5507af97,
-    0x60986112f5a19519,
-    0x8d87133d5507af97,
+    0xabdd6507f5a7b40f,
+    0xd43e141b084f5482,
+    0xabdd6507f5a7b40f,
     0x5962cb401c8355e5,
     0x2e5a5be15edbadeb,
     0x99c0ffaf2c64adc5,
-    0x8d87133d5507af97,
+    0xabdd6507f5a7b40f,
     0x1377eade186805f0,
     0x520cc05e7c925e2d,
-    0x8d87133d5507af97,
+    0xabdd6507f5a7b40f,
     0x69048b73fb7ea096,
     0x13b2fc624f3b10b2,
-    0x8d87133d5507af97,
-    0x6000847c3a929b5d,
+    0xabdd6507f5a7b40f,
+    0x5414205d2ef7cb1d,
 ];
 
 fn start() -> UiState {

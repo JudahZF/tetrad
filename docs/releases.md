@@ -159,7 +159,9 @@ version over USB.
 ## Cut a stable release
 
 1. On a branch, set `version` in `[workspace.package]` of `Cargo.toml`, for example `0.1.0`,
-   and run `cargo update --workspace` to update `Cargo.lock`.
+   and run `cargo update --workspace` to update `Cargo.lock`. The Grid shows the version, so
+   `cargo test --locked -p tetrad-ui` fails on three hashes of `GOLDEN` in
+   `crates/tetrad-ui/src/tests_frames.rs`: put in the hashes that the test prints.
 2. In `CHANGELOG.md`, rename `## Unreleased` to `## [0.1.0](https://github.com/JudahZF/tetrad/releases/tag/v0.1.0) (YYYY-MM-DD)`
    and add a new empty `## Unreleased` above it.
 3. Merge the pull request. Check the build on a unit (see Policy).
