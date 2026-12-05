@@ -5,6 +5,12 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ## Unreleased
 
+### Fixed
+
+- A fast run of preset changes no longer hangs the unit. Before, each footswitch press loaded
+  its preset in turn, and the unit stopped until it had loaded all of them. Now, when presses
+  come in faster than a preset loads, only the last preset loads.
+
 ## [0.1.1](https://github.com/JudahZF/tetrad/releases/tag/v0.1.1) (2026-12-04)
 
 A unit on 0.1.0 gets this release from its own Tetrad Updates (Settings → Tetrad → Tetrad
