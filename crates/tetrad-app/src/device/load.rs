@@ -943,6 +943,7 @@ impl<P: Platform> Device<P> {
             if let Some(problem) = problem {
                 self.notice(Subsystem::Extensions, format!("Global mappings: {problem}"));
             }
+            (self.state.midi_pedals).clone_from(self.bridges.mappings.pedals());
         }
         self.load_remote();
         self.load_bluetooth();

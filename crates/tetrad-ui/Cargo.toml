@@ -16,6 +16,7 @@ flate2.workspace = true
 qrcodegen.workspace = true
 tetrad-assets.workspace = true
 tetrad-theme.workspace = true
+tetrad-openmidi.workspace = true
 thiserror.workspace = true
 
 [lints]

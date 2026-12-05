@@ -183,6 +183,7 @@ fn pure_library_crates_do_not_perform_direct_io() {
         "tetrad-loader",
         "tetrad-media",
         "tetrad-midi",
+        "tetrad-openmidi",
         "tetrad-preset",
         "tetrad-runtime",
         "tetrad-settings",

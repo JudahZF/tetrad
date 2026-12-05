@@ -3,10 +3,13 @@
 //! footswitches A–H and EXP 1/2. A target opens its message editor (`MidiOnLoadDialog`,
 //! layout I): up to 12 messages, TYPE, CHANNEL and the type's three values. Every edit
 //! sends the target's whole list; the application stores it in the preset.
+//!
+//! Owned (O): when the selected message's channel has a pedal (Settings → MIDI Pedals), the
+//! editor says what the message does on it, and PEDAL lists the pedal's CCs to pick from.
 
 use tetrad_assets::{Icon, Rgb};
 
-use crate::layout::{BODY, ButtonStyle, Layout, Look};
+use crate::layout::{BODY, ButtonStyle, CAPTION, Layout, ListId, Look};
 use crate::render::Align;
 use crate::settings::DeviceAction;
 use crate::*;
@@ -26,6 +29,7 @@ const CARD: Rect = Rect::new(8, 366, 784, 106);
 const CELL_WIDTH: i32 = 157;
 const LIST: Rect = Rect::new(8, 92, 784, 266);
 const LIST_ROW: i32 = 44;
+const ENTRY_ROW: u32 = 52;
 
 pub(super) fn layout(ui: &UiState, l: &mut Layout) {
     match ui.midi_edit {
@@ -308,13 +312,175 @@ fn editor(ui: &UiState, l: &mut Layout, target: MidiOutTarget, selected: usize) 
             font: None,
         },
     );
+    let message = messages.get(selected);
+    let pedal = message.and_then(|message| super::pedals::pedal(ui, message.channel));
+    // The list shows only while the selected message's channel has a pedal.
+    let shown = ui.midi_pedal && pedal.is_some();
+    l.control(
+        Rect::new(456, 8, 86, 44),
+        Control::MidiOut(MidiOutControl::Pedal),
+        message.is_some(),
+        "PEDAL",
+        Look::Button {
+            style: if shown {
+                ButtonStyle::Primary
+            } else {
+                ButtonStyle::Secondary
+            },
+            icon: None,
+            font: None,
+        },
+    );
+    if let (true, Some(pedal), Some(message)) = (shown, pedal, message) {
+        pedal_entries(ui, l, pedal, message);
+    } else {
+        list(l, messages, selected);
+    }
     l.text(
-        Rect::new(16, 62, 300, 24),
-        "Midi messages",
+        Rect::new(16, 62, 160, 24),
+        if shown { "Pedal CCs" } else { "Midi messages" },
         BODY,
         p.muted,
         Align::Left,
     );
+    // What the selected message does on its pedal.
+    if let (Some(pedal), Some(message)) = (pedal, message) {
+        l.text(
+            Rect::new(184, 62, 600, 24),
+            describe(pedal, message),
+            BODY,
+            p.accent,
+            Align::Right,
+        );
+    }
+    card(l, messages, selected);
+}
+
+/// "Timeline: Pattern — Pattern Engine", or the pedal's program change notes.
+fn describe(pedal: &tetrad_openmidi::Device, message: &MidiOutMessage) -> String {
+    if message.kind == MidiMessageKind::Pc {
+        return pedal.program_notes().map_or_else(
+            || format!("{}: program change", pedal.model),
+            |notes| format!("{}: {notes}", pedal.model),
+        );
+    }
+    match entry(pedal, message) {
+        None => format!("{}: no entry for this CC", pedal.model),
+        Some(control) if control.description.is_empty() => {
+            format!("{}: {}", pedal.model, control.name)
+        }
+        Some(control) => format!(
+            "{}: {} — {}",
+            pedal.model, control.name, control.description
+        ),
+    }
+}
+
+/// The library entry that holds what `message` sends: its value, or both ends of a toggle.
+fn entry<'a>(
+    pedal: &tetrad_openmidi::Device<'a>,
+    message: &MidiOutMessage,
+) -> Option<tetrad_openmidi::Control<'a>> {
+    match (message.kind, message.values) {
+        (MidiMessageKind::Cc, [Some(cc), Some(value), _]) => pedal.describe(cc, value, value),
+        (MidiMessageKind::CcToggle, [Some(cc), Some(a), Some(b)]) => pedal.describe(cc, a, b),
+        _ => None,
+    }
+}
+
+/// The index in [`tetrad_openmidi::Device::controls`] of [`entry`] (the one the editor line
+/// shows).
+fn current_entry(pedal: &tetrad_openmidi::Device, message: &MidiOutMessage) -> Option<usize> {
+    let entry = entry(pedal, message)?;
+    pedal.controls().position(|control| control == entry)
+}
+
+/// The pedal's CCs; a tap gives the selected message that CC (`MidiOutControl::PedalEntry`).
+fn pedal_entries(
+    ui: &UiState,
+    l: &mut Layout,
+    pedal: &tetrad_openmidi::Device,
+    message: &MidiOutMessage,
+) {
+    let p = l.palette;
+    l.panel(LIST, p.panel, 8.0, None);
+    let entries: Vec<_> = pedal.controls().collect();
+    if entries.is_empty() {
+        l.text(
+            LIST,
+            "The library lists no CCs for this pedal.",
+            BODY,
+            p.muted,
+            Align::Center,
+        );
+        return;
+    }
+    let chosen = current_entry(pedal, message);
+    let offset = ui.offset(ListId::PedalEntries);
+    let count = entries.len();
+    l.scroll(
+        ListId::PedalEntries,
+        LIST,
+        count as u32 * ENTRY_ROW,
+        offset,
+        |l, top| {
+            for index in l.shown_rows(top, ENTRY_ROW, count) {
+                let entry = &entries[index];
+                let row = Rect::new(
+                    LIST.x,
+                    top + (index as u32 * ENTRY_ROW) as i32,
+                    LIST.width,
+                    ENTRY_ROW,
+                );
+                let selected = chosen == Some(index);
+                if selected {
+                    l.push(row, "", Look::Fill(p.row_selected));
+                }
+                l.control(
+                    row,
+                    Control::MidiOut(MidiOutControl::PedalEntry(index as u16)),
+                    true,
+                    entry.name,
+                    Look::Area,
+                );
+                let values = match entry.is_value() {
+                    true => format!("CC {} = {}", entry.cc, entry.min),
+                    false => format!("CC {}  {}–{}", entry.cc, entry.min, entry.max),
+                };
+                l.text(
+                    Rect::new(row.x + 16, row.y + 6, 150, 22),
+                    values,
+                    BODY,
+                    p.muted,
+                    Align::Left,
+                );
+                l.text(
+                    Rect::new(row.x + 176, row.y + 6, row.width - 192, 22),
+                    entry.name,
+                    BODY,
+                    if selected { p.accent } else { p.text },
+                    Align::Left,
+                );
+                l.text(
+                    Rect::new(row.x + 176, row.y + 28, row.width - 192, 18),
+                    entry.description,
+                    CAPTION,
+                    p.muted,
+                    Align::Left,
+                );
+                l.push(
+                    Rect::new(row.x + 8, row.bottom() - 1, row.width - 16, 1),
+                    "",
+                    Look::Fill(p.divider),
+                );
+            }
+        },
+    );
+}
+
+/// The 12 message slots in two columns of six.
+fn list(l: &mut Layout, messages: &[MidiOutMessage], selected: usize) {
+    let p = l.palette;
     l.panel(LIST, p.panel, 8.0, None);
     // Two columns of six: all twelve slots stay visible.
     for index in 0..MIDI_OUT_MESSAGES {
@@ -357,6 +523,11 @@ fn editor(ui: &UiState, l: &mut Layout, target: MidiOutTarget, selected: usize) 
         "",
         Look::Fill(p.divider),
     );
+}
+
+/// TYPE, CHANNEL and the values of the selected message.
+fn card(l: &mut Layout, messages: &[MidiOutMessage], selected: usize) {
+    let p = l.palette;
     l.panel(CARD, p.panel, 8.0, None);
     let Some(message) = messages.get(selected) else {
         l.text(
@@ -456,10 +627,29 @@ fn step(
     message
 }
 
+/// `message` set to a pedal library entry: its CC, and the entry's value (one named value,
+/// or the value kept when the range holds it). A CC Toggle takes the range as MIN and MAX.
+/// A PC becomes a CC.
+fn with_entry(mut message: MidiOutMessage, entry: &tetrad_openmidi::Control) -> MidiOutMessage {
+    if message.kind == MidiMessageKind::Pc {
+        message.kind = MidiMessageKind::Cc;
+    }
+    let range = entry.min..=entry.max;
+    message.values = match message.kind {
+        MidiMessageKind::CcToggle => [Some(entry.cc), Some(entry.min), Some(entry.max)],
+        _ => {
+            let value = message.values[1].filter(|value| range.contains(value));
+            [Some(entry.cc), Some(value.unwrap_or(entry.min)), None]
+        }
+    };
+    message
+}
+
 impl UiState {
     pub(crate) fn midi_out(&mut self, control: MidiOutControl) -> Vec<UiCommand> {
         if let MidiOutControl::Target(target) = control {
             self.midi_edit = Some((target, 0));
+            self.midi_pedal = false;
             return Vec::new();
         }
         if control == MidiOutControl::ClearAll {
@@ -494,6 +684,45 @@ impl UiState {
                     return Vec::new();
                 };
                 *message = step(target, *message, field, i32::from(delta));
+            }
+            // An open list always closes, even after a step left its channel without a pedal.
+            MidiOutControl::Pedal if std::mem::take(&mut self.midi_pedal) => return Vec::new(),
+            MidiOutControl::Pedal => {
+                let Some(message) = messages.get(selected) else {
+                    return Vec::new();
+                };
+                if super::pedals::pedal(self, message.channel).is_none() {
+                    self.overlay = Some(crate::state::Overlay::Info {
+                        title: format!("No pedal on channel {}", message.channel).into(),
+                        body: "Choose the pedal on each MIDI channel in Settings → Device → \
+                            MIDI Pedals. Then PEDAL lists what its CCs do."
+                            .into(),
+                    });
+                } else {
+                    self.midi_pedal = true;
+                    // The list opens at the message's entry, one row below the top.
+                    let pedal = super::pedals::pedal(self, message.channel);
+                    match pedal.and_then(|pedal| current_entry(pedal, message)) {
+                        Some(index) => {
+                            let top = index.saturating_sub(1) as i32 * ENTRY_ROW as i32;
+                            self.scroll.insert(ListId::PedalEntries, top);
+                        }
+                        None => self.reset_scroll(ListId::PedalEntries),
+                    }
+                }
+                return Vec::new();
+            }
+            MidiOutControl::PedalEntry(index) => {
+                let Some(message) = messages.get_mut(selected) else {
+                    return Vec::new();
+                };
+                let entry = super::pedals::pedal(self, message.channel)
+                    .and_then(|pedal| pedal.controls().nth(usize::from(index)));
+                let Some(entry) = entry else {
+                    return Vec::new();
+                };
+                *message = with_entry(*message, &entry);
+                self.midi_pedal = false;
             }
             _ => return Vec::new(),
         }
@@ -618,5 +847,67 @@ mod tests {
         assert_eq!((ui.screen(), ui.midi_edit), (Screen::MidiOut, None));
         ui.handle_input(InputEvent::Back);
         assert_eq!(ui.screen(), Screen::Grid);
+    }
+
+    /// With a pedal on the message's channel, PEDAL lists its CCs and a pick sets the CC and
+    /// the named value; with none, PEDAL explains where to set one.
+    #[test]
+    fn pedal_entries_fill_the_selected_message() {
+        let mut snapshot = UiSnapshot::default();
+        snapshot.preset_midi.footswitches[0] = vec![cc(3, 0, 0), cc(4, 0, 0)];
+        snapshot.mappings.pedals[2] = Some("chasebliss/ayahuasca".into());
+        let mut ui = UiState::new();
+        ui.set_snapshot(snapshot).expect("valid snapshot");
+        ui.navigate(Screen::MidiOut);
+        let target = MidiOutTarget::Footswitch(Footswitch::A);
+        let activate = |ui: &mut UiState, control| ui.handle_input(InputEvent::Activate(control));
+        activate(&mut ui, Control::MidiOut(MidiOutControl::Target(target)));
+        assert!(activate(&mut ui, Control::MidiOut(MidiOutControl::Pedal)).is_empty());
+        assert!(ui.midi_pedal);
+        // Entry 1 of the Ayahuasca is Input (CC 15, 0–127), in view without scrolling.
+        let commands = activate(&mut ui, Control::MidiOut(MidiOutControl::PedalEntry(1)));
+        let [UiCommand::SetPresetMidi { messages, .. }] = commands.as_slice() else {
+            panic!("expected one list: {commands:?}");
+        };
+        assert_eq!(messages[0], cc(3, 15, 0));
+        assert!(!ui.midi_pedal);
+        // An entry that names one value sets that value; a toggle takes the entry's range.
+        let pedal = super::super::pedals::pedal(&ui, 3).unwrap();
+        let quarter = (pedal.controls())
+            .find(|entry| (entry.name, entry.description) == ("1/4", "Note Division"))
+            .unwrap();
+        assert_eq!(with_entry(cc(3, 0, 64), &quarter), cc(3, 21, 3));
+        let toggle = MidiOutMessage {
+            kind: MidiMessageKind::CcToggle,
+            ..cc(3, 0, 0)
+        };
+        let input = pedal.controls().nth(1).unwrap();
+        assert_eq!(
+            with_entry(toggle, &input).values,
+            [Some(15), Some(0), Some(127)]
+        );
+        // Open on channel 3, then step to channel 4, which has no pedal: PEDAL closes the
+        // list and does not ask for a pedal.
+        activate(&mut ui, Control::MidiOut(MidiOutControl::Pedal));
+        assert!(ui.midi_pedal);
+        let channel = MidiOutControl::Step(MidiField::Channel, 1);
+        let commands = activate(&mut ui, Control::MidiOut(channel));
+        let [UiCommand::SetPresetMidi { messages, .. }] = commands.as_slice() else {
+            panic!("expected one list: {commands:?}");
+        };
+        let mut snapshot = ui.snapshot.clone();
+        snapshot.preset_midi.footswitches[0] = messages.clone();
+        ui.set_snapshot(snapshot).expect("valid snapshot");
+        activate(&mut ui, Control::MidiOut(MidiOutControl::Pedal));
+        assert!(!ui.midi_pedal);
+        assert!(ui.overlay.is_none());
+        // Channel 4 has no pedal.
+        activate(&mut ui, Control::MidiOut(MidiOutControl::Select(1)));
+        activate(&mut ui, Control::MidiOut(MidiOutControl::Pedal));
+        assert!(!ui.midi_pedal);
+        assert!(matches!(
+            ui.overlay,
+            Some(crate::state::Overlay::Info { .. })
+        ));
     }
 }

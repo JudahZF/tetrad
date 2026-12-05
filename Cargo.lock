@@ -1056,6 +1056,7 @@ dependencies = [
  "tetrad-loader",
  "tetrad-media",
  "tetrad-midi",
+ "tetrad-openmidi",
  "tetrad-preset",
  "tetrad-remote",
  "tetrad-services",
@@ -1144,6 +1145,7 @@ dependencies = [
  "tetrad-firmware",
  "tetrad-loader",
  "tetrad-media",
+ "tetrad-openmidi",
  "tetrad-preset",
  "tetrad-runtime",
  "tetrad-settings",
@@ -1291,6 +1293,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tetrad-openmidi"
+version = "0.1.1"
+
+[[package]]
 name = "tetrad-preset"
 version = "0.1.1"
 dependencies = [
@@ -1398,6 +1404,7 @@ dependencies = [
  "flate2",
  "qrcodegen",
  "tetrad-assets",
+ "tetrad-openmidi",
  "tetrad-theme",
  "thiserror",
 ]

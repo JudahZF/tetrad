@@ -879,6 +879,9 @@ pub struct State {
     pub fades: fade::Fades,
     /// (O) Settings › Device › Pedal Tuner and where its pedal is.
     pub pedal_tuner: pedal_tuner::PedalTuner,
+    /// (O) A copy of the Mappings bridge's pedals (Settings → MIDI Pedals), so the Custom
+    /// mode tiles can name their Send MIDI actions.
+    pub(in crate::device) midi_pedals: mappings::pedals::Pedals,
     /// This boot's number (`/opt/neuraldsp/boot_count.txt`), for the support file.
     pub boot_count: Option<u32>,
     /// DSP response kinds without a consumer yet; each is noted once.
@@ -982,6 +985,7 @@ impl State {
             custom: custom::CustomMode::default(),
             fades: fade::Fades::default(),
             pedal_tuner: pedal_tuner::PedalTuner::default(),
+            midi_pedals: Default::default(),
             boot_count: None,
             unrouted: HashSet::new(),
         }
@@ -3455,6 +3459,7 @@ impl<P: Platform> Device<P> {
 
     fn mapping_command(&mut self, command: tetrad_ui::MappingCommand) -> Vec<Effect> {
         let step = self.bridges.mappings.command(command, &self.state);
+        (self.state.midi_pedals).clone_from(self.bridges.mappings.pedals());
         self.mapping_step(step)
     }
 

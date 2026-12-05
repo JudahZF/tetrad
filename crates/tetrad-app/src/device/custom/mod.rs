@@ -1805,6 +1805,8 @@ struct ViewInputs {
     times: (Duration, Duration),
     /// The running fades' targets: a Toggle tile shows the state its fade ends at.
     fades: Vec<(Site, u32, u32)>,
+    /// The pedal on each MIDI channel: it names Send MIDI tiles.
+    pedals: super::mappings::pedals::Pedals,
 }
 
 impl ViewInputs {
@@ -1829,6 +1831,7 @@ impl ViewInputs {
             notice: custom.notice.clone(),
             times: custom.gestures.times(),
             fades: state.fades.targets().collect(),
+            pedals: state.midi_pedals.clone(),
         }
     }
 
@@ -1847,6 +1850,7 @@ impl ViewInputs {
             && self.fades.iter().copied().eq(state.fades.targets())
             && self.layout == custom.layout
             && self.preset_layout == custom.preset_layout
+            && self.pedals == state.midi_pedals
     }
 }
 
@@ -2148,16 +2152,25 @@ fn describe(
             (name.clone(), "Load preset".into(), PALETTE[6], loaded, true)
         }
         StoredAction::SendMidi => {
-            let detail = match data.messages.as_slice() {
-                [] => "No messages yet".into(),
-                [one] => mappings::message_text(&ui_message(one)),
-                [first, rest @ ..] => format!(
-                    "{} +{}",
-                    mappings::message_text(&ui_message(first)),
-                    rest.len()
-                ),
+            let first = data.messages.first().map(ui_message);
+            // With a pedal on its channel, the first message names the tile ("Pattern") and the
+            // pedal leads the detail ("Timeline · CC 19 = 4 · Ch 1").
+            let entry = first
+                .as_ref()
+                .and_then(|first| state.midi_pedals.entry(first));
+            let detail = match (&first, entry) {
+                (None, _) => "No messages yet".into(),
+                (Some(first), None) => mappings::message_text(first),
+                (Some(first), Some((pedal, _))) => {
+                    format!("{} · {}", pedal.model, mappings::message_text(first))
+                }
             };
-            ("MIDI".into(), detail, PALETTE[5], held, true)
+            let detail = match data.messages.len() {
+                0 | 1 => detail,
+                count => format!("{detail} +{}", count - 1),
+            };
+            let label = entry.map_or_else(|| "MIDI".into(), |(_, entry)| entry.name.to_owned());
+            (label, detail, PALETTE[5], held, true)
         }
         StoredAction::Command { key, command } => {
             let choice = (state.custom.commands.iter())

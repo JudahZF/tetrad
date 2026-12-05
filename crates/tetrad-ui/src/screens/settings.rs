@@ -45,7 +45,7 @@ fn page_icon(page: SettingsPage) -> Icon {
         HoldTiming | DoublePressCombo => Icon::Timer,
         LatencyCompensation => Icon::Clock,
         GigViewAccess => Icon::ModeScene,
-        Midi => Icon::Midi,
+        Midi | MidiPedals => Icon::Midi,
         AboutContact => Icon::Pulse,
         DeviceInformation => Icon::InfoFilled,
         Diagnostics => Icon::PlusBold,
@@ -356,6 +356,7 @@ pub(super) fn layout(ui: &UiState, l: &mut Layout, page: SettingsPage) {
         SettingsPage::BootSelector => boot_selector(ui, l, body),
         SettingsPage::Ssh => super::ssh::layout(ui, l, body),
         SettingsPage::Bluetooth => super::bluetooth::layout(ui, l, body),
+        SettingsPage::MidiPedals => super::pedals::layout(ui, l, body),
         // Stock 091 rows (dividers, dropdowns) run 8 px past the text inset, to x 784.
         _ => {
             let area = Rect::new(body.x, body.y, body.width + 8, body.height);

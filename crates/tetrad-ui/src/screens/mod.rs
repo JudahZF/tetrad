@@ -23,6 +23,7 @@ mod midi_out;
 pub(crate) mod model_editor;
 mod numeric;
 pub(crate) mod overlay;
+mod pedals;
 mod picker;
 mod preset_metadata;
 mod preset_target;

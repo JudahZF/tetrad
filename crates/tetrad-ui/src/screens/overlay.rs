@@ -2513,7 +2513,10 @@ fn keys(l: &mut Layout, keyboard: &crate::state::Keyboard) {
         false,
         target.accepts(' '),
     );
-    let done = if matches!(target, TextTarget::LibrarySearch | TextTarget::ModelSearch) {
+    let done = if matches!(
+        target,
+        TextTarget::LibrarySearch | TextTarget::ModelSearch | TextTarget::PedalSearch
+    ) {
         "Search"
     } else {
         "Done"

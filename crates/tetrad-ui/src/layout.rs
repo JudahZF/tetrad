@@ -43,6 +43,11 @@ pub(crate) enum ListId {
     PresetResults,
     SettingsMenu,
     SettingsPage,
+    /// Settings → MIDI pedals: the channels, then the library.
+    PedalChannels,
+    PedalLibrary,
+    /// The message editor's list of the pedal's CCs.
+    PedalEntries,
     /// The Extensions list (kept while a detail page or Repositories shows).
     Extensions,
     /// The Mappings list (kept while a detail page shows).
