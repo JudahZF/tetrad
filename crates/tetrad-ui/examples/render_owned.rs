@@ -748,7 +748,7 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
         }
         view if view.starts_with("custom-") => {
             snapshot.mappings = mappings_fixture()?;
-            snapshot.custom = Some(custom_fixture()?);
+            snapshot.custom = Some(std::sync::Arc::new(custom_fixture()?));
             snapshot.footswitch_mode = Some(FootswitchMode::Custom);
         }
         view if view.starts_with("map-") => {

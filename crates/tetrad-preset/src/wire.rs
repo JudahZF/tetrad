@@ -186,6 +186,18 @@ pub(crate) fn parse(data: &[u8], limits: Limits) -> Result<Message> {
 
 /// Parses `data` as the schema message `root` (for example `"Model"`).
 pub(crate) fn parse_as(data: &[u8], limits: Limits, root: &str) -> Result<Message> {
+    walk::<true>(data, limits, root)
+}
+
+/// [`parse`] without the tree: the same checks and errors, and no allocation. For a caller
+/// that needs only to know whether a preset decodes.
+pub(crate) fn check(data: &[u8], limits: Limits) -> Result<()> {
+    walk::<false>(data, limits, "BinaryPreset").map(drop)
+}
+
+/// One parse for both uses. Without `BUILD` the messages stay empty: no field list, no payload
+/// copy. Every check runs either way, so [`check`] fails exactly when [`parse`] fails.
+fn walk<const BUILD: bool>(data: &[u8], limits: Limits, root: &str) -> Result<Message> {
     if data.len() > limits.max_bytes {
         return Err(Error::Limit {
             kind: "bytes",
@@ -194,7 +206,7 @@ pub(crate) fn parse_as(data: &[u8], limits: Limits, root: &str) -> Result<Messag
     }
     let mut budget = Budget { limits, fields: 0 };
     let mut pos = 0;
-    let (message, _) = parse_message(
+    let (message, _) = parse_message::<BUILD>(
         data,
         &mut pos,
         0,
@@ -222,7 +234,7 @@ fn take<'a>(data: &'a [u8], pos: &mut usize, length: usize, base: usize) -> Resu
     Ok(bytes)
 }
 
-fn parse_message(
+fn parse_message<const BUILD: bool>(
     data: &[u8],
     pos: &mut usize,
     base: usize,
@@ -237,15 +249,16 @@ fn parse_message(
             limit: budget.limits.max_depth,
         });
     }
+    let capacity = match end_group {
+        // At most the fields the budget still allows: more fail the parse.
+        None if BUILD => count_fields(
+            &data[*pos..],
+            budget.limits.max_fields.saturating_sub(budget.fields),
+        ),
+        _ => 0,
+    };
     let mut message = Message {
-        fields: Vec::with_capacity(match end_group {
-            // At most the fields the budget still allows: more fail the parse.
-            None => count_fields(
-                &data[*pos..],
-                budget.limits.max_fields.saturating_sub(budget.fields),
-            ),
-            Some(_) => 0,
-        }),
+        fields: Vec::with_capacity(capacity),
         schema: descriptor,
     };
     while *pos < data.len() {
@@ -300,7 +313,7 @@ fn parse_message(
                 }) = descriptor.and_then(|s| s.field(number))
                 {
                     let mut child_pos = 0;
-                    let (body, _) = parse_message(
+                    let (body, _) = parse_message::<BUILD>(
                         payload,
                         &mut child_pos,
                         payload_base,
@@ -319,13 +332,13 @@ fn parse_message(
                     }
                     Value::Bytes {
                         length,
-                        data: payload.to_vec(),
+                        data: if BUILD { payload.to_vec() } else { Vec::new() },
                     }
                 }
             }
             3 => {
                 let (body, end) =
-                    parse_message(data, pos, base, depth + 1, None, Some(number), budget)?;
+                    parse_message::<BUILD>(data, pos, base, depth + 1, None, Some(number), budget)?;
                 Value::Group { body, end }
             }
             5 => Value::Fixed32(take(data, pos, 4, base)?.try_into().expect("four bytes")),
@@ -336,11 +349,13 @@ fn parse_message(
                 });
             }
         };
-        message.fields.push(Field {
-            number,
-            tag: tag_bytes,
-            value,
-        });
+        if BUILD {
+            message.fields.push(Field {
+                number,
+                tag: tag_bytes,
+                value,
+            });
+        }
     }
     if end_group.is_some() {
         return Err(Error::InvalidGroup {

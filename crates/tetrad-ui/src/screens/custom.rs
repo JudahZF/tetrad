@@ -1329,7 +1329,7 @@ pub(crate) mod tests {
         let mut ui = UiState::new();
         ui.set_snapshot(UiSnapshot {
             mappings: sample(),
-            custom: Some(view(active)),
+            custom: Some(std::sync::Arc::new(view(active))),
             footswitch_mode: Some(if active {
                 FootswitchMode::Custom
             } else {
@@ -1517,7 +1517,7 @@ pub(crate) mod tests {
         let mut own = view(false);
         own.preset_slots = Some(vec![Default::default(); 2]);
         let snapshot = UiSnapshot {
-            custom: Some(own),
+            custom: Some(std::sync::Arc::new(own)),
             ..ui.snapshot().clone()
         };
         ui.set_snapshot(snapshot).expect("valid snapshot");

@@ -8,6 +8,7 @@
 //! the build has a VA for every site. A [`HashedZenUi`] carries its digest, so the platform
 //! hashes the image once per boot.
 
+use std::io::Read;
 use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
@@ -103,9 +104,9 @@ impl<T: StockTables + ?Sized> StockTables for Option<&T> {
     }
 }
 
-/// A ZenUI image and its SHA-256. The only constructor ([`From<Vec<u8>>`]) hashes the bytes,
-/// and nothing can change them after, so [`ElfTables::new`] compares this digest with the
-/// running build instead of hashing again. Clones share the bytes.
+/// A ZenUI image and its SHA-256. Each constructor ([`From<Vec<u8>>`], [`HashedZenUi::read`])
+/// hashes the bytes, and nothing can change them after, so [`ElfTables::new`] compares this
+/// digest with the running build instead of hashing again. Clones share the bytes.
 #[derive(Clone)]
 pub struct HashedZenUi {
     image: Arc<Vec<u8>>,
@@ -113,6 +114,30 @@ pub struct HashedZenUi {
 }
 
 impl HashedZenUi {
+    /// Bytes read and hashed per step of [`Self::read`].
+    const CHUNK: u64 = 256 * 1024;
+
+    /// Reads the image from `reader` and hashes it one chunk at a time, as the chunks arrive:
+    /// the kernel reads ahead while a chunk is hashed. A read of the whole file before the hash
+    /// leaves the CPU idle during the read and the storage idle during the hash (22 MB on the
+    /// unit). `size` is the expected length, for one allocation; it is only a hint. The bytes
+    /// and the digest are those of [`From<Vec<u8>>`] of the same bytes.
+    pub fn read(mut reader: impl Read, size: usize) -> std::io::Result<Self> {
+        let mut image = Vec::with_capacity(size);
+        let mut hasher = Sha256::new();
+        loop {
+            let start = image.len();
+            if (&mut reader).take(Self::CHUNK).read_to_end(&mut image)? == 0 {
+                break;
+            }
+            hasher.update(&image[start..]);
+        }
+        Ok(Self {
+            image: Arc::new(image),
+            sha256: hasher.finalize().into(),
+        })
+    }
+
     pub fn sha256(&self) -> &[u8; 32] {
         &self.sha256
     }
@@ -320,5 +345,41 @@ impl StockTables for ElfTables {
             bytes.extend_from_slice(self.mapped(relocate(self.vas, segment)?)?);
         }
         Ok(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HashedZenUi;
+
+    /// A reader that gives at most 1000 bytes per call, as a pipe or a slow file can.
+    struct Short<'a>(&'a [u8]);
+
+    impl std::io::Read for Short<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = buf.len().min(self.0.len()).min(1000);
+            buf[..n].copy_from_slice(&self.0[..n]);
+            self.0 = &self.0[n..];
+            Ok(n)
+        }
+    }
+
+    /// The chunked read gives the bytes and the digest of a hash of the whole image: empty,
+    /// at and next to the chunk edges, with a wrong size hint and with short reads.
+    #[test]
+    fn a_chunked_read_hashes_the_same_bytes() {
+        let chunk = HashedZenUi::CHUNK as usize;
+        for len in [0, 1, chunk - 1, chunk, chunk + 1, 3 * chunk + 17] {
+            let bytes: Vec<u8> = (0..len).map(|i| (i * 31 % 251) as u8).collect();
+            let whole = HashedZenUi::from(bytes.clone());
+            for size in [len, 0, len / 2, len + 5] {
+                let read = HashedZenUi::read(&bytes[..], size).unwrap();
+                assert_eq!(read.bytes(), &bytes[..]);
+                assert_eq!(read.sha256(), whole.sha256());
+            }
+            let short = HashedZenUi::read(Short(&bytes), len).unwrap();
+            assert_eq!(short.bytes(), &bytes[..]);
+            assert_eq!(short.sha256(), whole.sha256());
+        }
     }
 }

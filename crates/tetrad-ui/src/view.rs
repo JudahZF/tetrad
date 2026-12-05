@@ -2110,8 +2110,9 @@ pub struct UiSnapshot {
     pub extensions: crate::ExtensionsView,
     /// Mappings page (`crate::mappings`).
     pub mappings: crate::MappingsView,
-    /// (O) The Custom footswitch mode; `None` when no extension adds one.
-    pub custom: Option<crate::CustomModeView>,
+    /// (O) The Custom footswitch mode; `None` when no extension adds one. Shared: the device
+    /// keeps one built view until its inputs change, so a sync copies and compares a pointer.
+    pub custom: Option<std::sync::Arc<crate::CustomModeView>>,
     /// Remote page (`crate::remote`).
     pub remote: crate::RemoteView,
     /// Bluetooth page (`crate::bluetooth`).
@@ -2830,10 +2831,45 @@ impl DirectoryView {
     /// [`MAX_LIST_ITEMS`], an entry with a path over [`MAX_TEXT_BYTES`] is dropped and a
     /// display text is cut to [`MAX_TEXT_BYTES`] at a char boundary.
     /// Whether [`Self::clamp`] would change nothing (it clones once to find out).
+    /// Whether [`Self::clamp`] leaves the view as it is: the same limits, checked in place. A
+    /// copy to clamp and compare (every preset of every setlist) cost more than the rest of a
+    /// UI sync at each preset change.
     pub fn is_clamped(&self) -> bool {
-        let mut copy = self.clone();
-        copy.clamp();
-        copy == *self
+        let short = |text: &String| text.len() <= MAX_TEXT_BYTES;
+        let fits = |item: &DirectoryItem| short(&item.folder) && short(&item.value);
+        let item = |item: &DirectoryItem| {
+            fits(item) && short(&item.name) && short(&item.author) && short(&item.date)
+        };
+        let lists = [&self.favorites, &self.recents].into_iter().all(|list| {
+            let mut kept = [0; 3];
+            list.iter().all(|entry| {
+                let count = &mut kept[entry.kind as usize];
+                *count += 1;
+                item(entry) && *count <= DIRECTORY_ITEMS_PER_KIND
+            })
+        });
+        let plugins = self.plugins.len() <= MAX_LIST_ITEMS
+            && self.plugins.iter().all(|plugin| {
+                short(&plugin.path)
+                    && short(&plugin.name)
+                    && plugin.children.len() <= MAX_LIST_ITEMS
+                    && plugin.children.iter().all(short)
+                    && plugin.presets.len() <= MAX_LIST_ITEMS
+                    && plugin.presets.iter().all(item)
+            });
+        lists
+            && plugins
+            && self.pinned_captures.len() <= MAX_MEDIA_ITEMS
+            && self.pinned_captures.iter().all(short)
+            && self.media.iter().all(|media| {
+                short(&media.author)
+                    && short(&media.date)
+                    && (media.capture.as_ref()).is_none_or(|meta| short(&meta.version))
+            })
+            && (self.slots.iter())
+                .all(|slot| short(&slot.title) && short(&slot.author) && short(&slot.date))
+            && self.presets.len() <= MAX_MEDIA_ITEMS
+            && self.presets.iter().all(|preset| short(&preset.title))
     }
 
     pub fn clamp(&mut self) {

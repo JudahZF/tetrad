@@ -474,6 +474,7 @@ fn directory_recent_and_favorite_media_lists_use_stock_files_and_reach_the_proje
             library.database.as_ref(),
             &entries,
             &details,
+            &mut Default::default(),
         )
         .unwrap()
     };
@@ -522,6 +523,75 @@ fn directory_recent_and_favorite_media_lists_use_stock_files_and_reach_the_proje
         std::fs::read_to_string(fixture.root.join("favorites-nc")).unwrap(),
         ""
     );
+}
+
+/// The Directory keeps its favorite and recent preset rows between builds (`PresetRows`): a
+/// build with the kept rows equals a fresh build, after a sidecar edit, a preset file that no
+/// longer decodes and a deleted preset too.
+#[test]
+fn kept_preset_rows_follow_every_file_change() {
+    use tetrad_library::stock::{ItemList, ItemRef};
+    use tetrad_storage::media::Collection;
+    let mut fixture = DirectoryFixture::new();
+    let preset =
+        tetrad_preset::PresetDocument::parse(&[], tetrad_preset::Limits::default()).unwrap();
+    let library = fixture.state.library.as_mut().unwrap();
+    let mut paths = Vec::new();
+    for (slot, name) in ["Lead", "Rhythm", "Clean"].into_iter().enumerate() {
+        let sidecar = tetrad_library::sidecar::Sidecar::new_preset(
+            name,
+            std::time::SystemTime::UNIX_EPOCH,
+            "4.1.0",
+        );
+        let path = (library.presets)
+            .store("My Presets", slot, name, &preset, &sidecar)
+            .unwrap()
+            .value;
+        for list in [
+            ItemList::Favorites(Collection::Presets),
+            ItemList::Recents(Collection::Presets),
+        ] {
+            let entry = ItemRef {
+                folder: "/media/p4/Presets/My Presets".into(),
+                item: path.clone(),
+            };
+            library.presets.push_item(list, &entry).unwrap();
+        }
+        paths.push(path);
+    }
+    let mut rows = tetrad_app::device::media::PresetRows::default();
+    let build = |rows: &mut _| {
+        let library = fixture.state.library.as_ref().unwrap();
+        tetrad_app::device::media::directory_view(
+            &library.presets,
+            library.database.as_ref(),
+            &[],
+            &[],
+            rows,
+        )
+        .unwrap()
+        .0
+    };
+    let names = |view: &tetrad_ui::DirectoryView| -> Vec<String> {
+        (view.recents.iter())
+            .map(|item| item.name.clone())
+            .collect()
+    };
+    let first = build(&mut rows);
+    assert_eq!(names(&first), ["Clean", "Rhythm", "Lead"]);
+    assert_eq!(first, build(&mut Default::default()));
+    let file = |path: &str| fixture.root.join(path.strip_prefix("/media/p4/").unwrap());
+    let sidecar = std::fs::read_to_string(file(&paths[0]).with_extension("json")).unwrap();
+    std::fs::write(
+        file(&paths[0]).with_extension("json"),
+        sidecar.replace("\"Lead\"", "\"Solo\""),
+    )
+    .unwrap();
+    std::fs::write(file(&paths[1]), [0x0a, 0xff]).unwrap();
+    std::fs::remove_file(file(&paths[2])).unwrap();
+    let kept = build(&mut rows);
+    assert_eq!(names(&kept), ["Solo"]);
+    assert_eq!(kept, build(&mut Default::default()));
 }
 
 /// Review r11 N18: `0x7d0224` keeps a capture or IR entry only when its folder key names a
@@ -577,6 +647,7 @@ fn media_entries_are_kept_only_when_their_folder_key_holds_the_item() {
         library.database.as_ref(),
         &entries,
         &details,
+        &mut Default::default(),
     )
     .unwrap();
     let kept: Vec<_> = view.favorites.iter().map(|item| &item.folder).collect();

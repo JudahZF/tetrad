@@ -255,8 +255,9 @@ impl LinuxRoot {
     }
 
     /// The start of `tetrad run` and `tetrad bringup`: [`Self::take_stock_comm`], then
-    /// [`Self::check_pinned_firmware`], which hashes the 22 MB ZenUI image (about 3 to 6 s on
-    /// the unit). The outer error is the rename; each caller treats the check in its own way.
+    /// [`Self::check_pinned_firmware`], which reads the 22 MB ZenUI image and hashes it as it
+    /// reads (the read and then the hash took about 3 to 6 s on the unit). The outer error is
+    /// the rename; each caller treats the check in its own way.
     pub fn start_as_stock(&mut self) -> io::Result<Result<&'static Profile, LinuxError>> {
         self.take_stock_comm()?;
         Ok(self.check_pinned_firmware())
@@ -267,6 +268,19 @@ impl LinuxRoot {
         fs::read(&path).map_err(|source| LinuxError::File { path, source })
     }
 
+    /// The ZenUI image, hashed as it is read ([`HashedZenUi::read`]).
+    fn read_zenui(&self) -> Result<HashedZenUi, LinuxError> {
+        /// Largest allocation the file length can ask for up front; a larger file still reads.
+        const MAX_HINT: u64 = 64 * 1024 * 1024;
+        let path = self.path(ZENUI_IMAGE);
+        let read = || {
+            let file = File::open(&path)?;
+            let size = file.metadata()?.len().min(MAX_HINT);
+            HashedZenUi::read(file, usize::try_from(size).unwrap_or(0))
+        };
+        read().map_err(|source| LinuxError::File { path, source })
+    }
+
     /// The `tetrad run` preflight (gap census r48 C6): stock ZenUI and loadsharc must be one
     /// known build (`tetrad_firmware::Firmware::identify`) whose profile is complete and has a
     /// VA for every ZenUI read site, because the seed, table and booter addresses belong to
@@ -275,7 +289,7 @@ impl LinuxRoot {
     /// tables take it, so the boot reads and hashes it once.
     pub fn check_pinned_firmware(&mut self) -> Result<&'static Profile, LinuxError> {
         use sha2::{Digest, Sha256};
-        let zenui = HashedZenUi::from(self.read(ZENUI_IMAGE)?);
+        let zenui = self.read_zenui()?;
         let loadsharc = Sha256::digest(self.read(LOADSHARC)?);
         let profile = Firmware::identify(zenui.sha256(), &loadsharc)
             .and_then(Firmware::profile)
@@ -364,7 +378,7 @@ impl LinuxRoot {
     pub fn zenui_image(&mut self) -> Result<HashedZenUi, LinuxError> {
         match self.zenui.take() {
             Some(zenui) => Ok(zenui),
-            None => Ok(self.read(ZENUI_IMAGE)?.into()),
+            None => self.read_zenui(),
         }
     }
 

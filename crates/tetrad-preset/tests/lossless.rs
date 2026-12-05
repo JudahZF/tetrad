@@ -215,6 +215,50 @@ fn equal_values_and_signed_zero_have_defined_edit_behavior() {
     assert_eq!(doc.to_bytes(), preset(&float(2, 0.0)));
 }
 
+/// `PresetDocument::check` (the Directory lists use it for each favorite and recent) gives the
+/// result of `parse`, error included: for every prefix and every one-byte change of a preset
+/// with nested messages, a packed list and a group, and under tight limits.
+#[test]
+fn check_fails_exactly_when_parse_fails() {
+    let mut data = bytes(2, b"name");
+    data.extend(preset(&[0x88, 0, 1]));
+    data.extend(bytes(14, &[0, 1, 2]));
+    data.extend([
+        0xa3, 6, 8, 0x81, 0, 0xab, 6, 0x15, 1, 2, 3, 4, 0xac, 6, 0xa4, 6,
+    ]);
+    data.extend(float(36, 1.5));
+    let limits = [
+        Limits::default(),
+        Limits {
+            max_depth: 2,
+            ..Limits::default()
+        },
+        Limits {
+            max_fields: 9,
+            ..Limits::default()
+        },
+        Limits {
+            max_bytes: data.len() - 1,
+            ..Limits::default()
+        },
+    ];
+    let mut inputs: Vec<Vec<u8>> = (0..=data.len()).map(|end| data[..end].to_vec()).collect();
+    for at in 0..data.len() {
+        for value in [0, 1, 2, 3, 4, 5, 7, 0x7f, 0x80, 0xff] {
+            let mut changed = data.clone();
+            changed[at] = value;
+            inputs.push(changed);
+        }
+    }
+    for limits in limits {
+        for input in &inputs {
+            let parsed = PresetDocument::parse(input, limits).map(drop);
+            let checked = PresetDocument::check(input, limits);
+            assert_eq!(format!("{checked:?}"), format!("{parsed:?}"), "{input:?}");
+        }
+    }
+}
+
 #[test]
 fn wire_errors_and_resource_bounds_fail_before_editing() {
     for data in [

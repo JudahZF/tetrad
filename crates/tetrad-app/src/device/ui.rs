@@ -278,6 +278,8 @@ pub struct Ui {
     library: Option<LibraryView>,
     library_stale: bool,
     models: Option<(usize, Arc<Vec<ModelEntry>>)>,
+    /// The Custom mode view, kept until its inputs change.
+    custom: super::custom::ViewCache,
     /// IR and capture names for the media picker ([`Ui::set_media`]).
     media: Arc<Vec<MediaEntry>>,
     /// The `deviceType` of each capture by block value: the loaded ones
@@ -288,6 +290,10 @@ pub struct Ui {
     /// type before the capture loads.
     built_devices: BTreeMap<String, tetrad_ui::CaptureDevice>,
     directory_media: Vec<tetrad_ui::DirectoryMedia>,
+    /// The Directory rows of the favorite and recent presets, kept between builds.
+    preset_rows: super::media::PresetRows,
+    /// The setlist sidecars `directory_slots` parsed, kept between builds.
+    sidecars: tetrad_library::stock::SidecarMemo,
     /// The saving destination keys (IR, NC) the library view was built with.
     destinations: (Option<String>, Option<String>),
     last_tap: Option<Duration>,
@@ -323,9 +329,11 @@ pub struct Ui {
 }
 
 impl Ui {
-    /// Rebuilds the picker's model list at the next frame (the catalog changed).
+    /// Rebuilds the picker's model list and the Custom view at the next frame (the catalog
+    /// changed).
     pub(super) fn invalidate_models(&mut self) {
         self.models = None;
+        self.custom.clear();
     }
 
     pub fn new() -> Self {
@@ -407,10 +415,12 @@ impl Ui {
     }
 
     /// The media picker list (`MediaLibrary::entries`); the device sets it when the media
-    /// library loads or the user IRs change.
+    /// library loads or the user IRs change. `State::capture_names` follows it, so the Custom
+    /// view (block names) is built again.
     pub fn set_media(&mut self, media: Vec<MediaEntry>) {
         self.library_stale = true;
         self.media = media.into();
+        self.custom.clear();
     }
 
     /// The capture types the media library has read (`MediaLibrary::capture_devices`); a copy
@@ -1937,6 +1947,7 @@ impl Ui {
             pinned_models: self.picker.pinned(),
             notice: self.pending_notice.clone(),
             site: self.site,
+            custom: self.custom.view(state),
         };
         #[cfg(feature = "dev")]
         let building = Instant::now();
@@ -2111,6 +2122,7 @@ impl Ui {
             library.database.as_ref(),
             &self.media,
             &self.directory_media,
+            &mut self.preset_rows,
         )
         .map_err(|error| UiError::LibraryView(error.to_string()))?;
         if let Some(db) = library.database.as_ref() {
@@ -2132,10 +2144,11 @@ impl Ui {
         // cannot be read counts as empty (its own slots report the error) and is named in
         // `unread_setlists`.
         let mut unread_setlists = Vec::new();
+        let sidecars = &mut self.sidecars;
         directory.presets = (0u64..)
             .zip(&setlists)
             .filter_map(|(id, setlist)| {
-                let Ok(slots) = library.presets.directory_slots(&setlist.name) else {
+                let Ok(slots) = (library.presets).directory_slots(&setlist.name, sidecars) else {
                     unread_setlists.push(id);
                     return None;
                 };
@@ -2227,7 +2240,7 @@ impl Ui {
         }
         match library.presets.slots(&setlist.name) {
             Ok(slots) => {
-                match library.presets.directory_slots(&setlist.name) {
+                match (library.presets).directory_slots(&setlist.name, &mut self.sidecars) {
                     Ok(summaries) => {
                         view.titles = summaries
                             .iter()

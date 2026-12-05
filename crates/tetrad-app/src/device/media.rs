@@ -18,7 +18,7 @@
 //! or capture key that `zenui.db` does not hold is looked up again at the next push, so a
 //! later import or save is seen. The device reads the files through its platform.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -26,7 +26,7 @@ use tetrad_capture::stored::{CaptureMetadata, RecordVersion, v1_runtime_data};
 use tetrad_capture::v2::Capture2File;
 use tetrad_dsp_host::setup::drivers::media::{CabIrs, CaptureData};
 use tetrad_library::stock::media_query::CaptureFacts;
-use tetrad_library::stock::{CaptureCheck, CaptureSource, find_capture};
+use tetrad_library::stock::{CaptureCheck, CaptureSource, PresetFiles, find_capture};
 use tetrad_media::cab::cab_ir;
 use tetrad_media::catalog::{CatalogError, CatalogLimits, FactoryIrCatalog};
 use tetrad_media::factory::DeviceCipher;
@@ -698,16 +698,99 @@ const PLUGIN_FOLDERS: [(&str, u32); 12] = [
     ("Archetype: John Mayer X", 21),
 ];
 
+/// The Directory row of a favorite or recent preset: name, author, date and instrument.
+type PresetRow = (String, String, String, tetrad_ui::PreferredInstrument);
+
+/// The rows of the favorite and recent presets, each kept with the exact files it came from.
+/// Each preset change moves the recents and builds the Directory again; that reads every listed
+/// file again, but checks and parses only the files whose bytes changed (a check of a preset
+/// costs some hundred times a compare of its bytes). The row is a function of the path and the
+/// bytes, so a kept row is the row a fresh read gives. At most `MAX_BYTES` (1 MiB) of files are
+/// kept; the others are checked at each build.
+#[derive(Debug, Default)]
+pub struct PresetRows {
+    /// `None`: `StockLibrary::load` fails on these files, so the entry is skipped.
+    kept: HashMap<String, (PresetFiles, Option<PresetRow>)>,
+}
+
+impl PresetRows {
+    const MAX_BYTES: usize = 1 << 20;
+
+    /// Starts a build of the Directory: only the presets that it reads stay kept.
+    fn build(&mut self) -> RowsBuild<'_> {
+        RowsBuild {
+            old: std::mem::take(&mut self.kept),
+            rows: self,
+            size: 0,
+        }
+    }
+}
+
+/// [`PresetRows`] during one build of the Directory.
+struct RowsBuild<'a> {
+    rows: &'a mut PresetRows,
+    /// The rows of the last build that this one has not read yet.
+    old: HashMap<String, (PresetFiles, Option<PresetRow>)>,
+    /// Bytes kept by this build.
+    size: usize,
+}
+
+impl RowsBuild<'_> {
+    /// The row of the preset at `path`; `None` where `StockLibrary::load` fails. A preset in
+    /// both lists is read once per build.
+    fn row(
+        &mut self,
+        library: &tetrad_library::stock::StockLibrary,
+        path: &str,
+    ) -> Option<PresetRow> {
+        if let Some((_, row)) = self.rows.kept.get(path) {
+            return row.clone();
+        }
+        let files = library.preset_files(path).ok()?;
+        let row = match self.old.remove(path) {
+            Some((kept, row)) if kept == files => row,
+            _ => preset_row(library, path, &files),
+        };
+        if self.size + files.size() <= PresetRows::MAX_BYTES {
+            self.size += files.size();
+            (self.rows.kept).insert(path.to_owned(), (files, row.clone()));
+        }
+        row
+    }
+}
+
+/// The row of the preset at `path` from its files; `None` when `StockLibrary::load` fails.
+fn preset_row(
+    library: &tetrad_library::stock::StockLibrary,
+    path: &str,
+    files: &PresetFiles,
+) -> Option<PresetRow> {
+    let sidecar = library.check_files(files).ok()?.unwrap_or_default();
+    Some((
+        sidecar.text("name").map(str::to_owned).unwrap_or_else(|| {
+            path.rsplit('/')
+                .next()
+                .unwrap_or(path)
+                .trim_end_matches(".pb")
+                .to_owned()
+        }),
+        sidecar.text("author").unwrap_or_default().to_owned(),
+        sidecar.text("date").unwrap_or_default().to_owned(),
+        super::preset::preferred_instrument(sidecar.instrument()),
+    ))
+}
+
 /// Cached file lists, plugin folders and database folders for the Directory, and a notice
 /// detail per list or folder that could not be read: that part is left out and the rest of
 /// the view still builds (review r11 N5, N12). Missing favorite/recent targets are skipped,
 /// as stock does after a delete; so are entries whose folder key names no folder or a folder
-/// without the item (`0x7d0224`, N18).
+/// without the item (`0x7d0224`, N18). `rows` keeps the preset rows between builds.
 pub fn directory_view(
     library: &tetrad_library::stock::StockLibrary,
     db: Option<&StockDb>,
     media: &[MediaEntry],
     details: &[tetrad_ui::DirectoryMedia],
+    rows: &mut PresetRows,
 ) -> Result<(tetrad_ui::DirectoryView, Vec<String>), super::DeviceError> {
     use tetrad_library::sidecar::Instrument;
     use tetrad_storage::media::Collection;
@@ -784,6 +867,7 @@ pub fn directory_view(
             children: folder.children,
         })
         .collect();
+    let mut rows = rows.build();
     for (kind, collection) in [
         (ItemKind::Preset, Collection::Presets),
         (ItemKind::Capture, Collection::Captures),
@@ -813,24 +897,10 @@ pub fn directory_view(
                     if !library.preset_folder_exists(&entry.folder) {
                         continue;
                     }
-                    let Ok(preset) = library.load(&entry.item) else {
+                    let Some(row) = rows.row(library, &entry.item) else {
                         continue;
                     };
-                    let sidecar = preset.sidecar.unwrap_or_default();
-                    (
-                        sidecar.text("name").map(str::to_owned).unwrap_or_else(|| {
-                            entry
-                                .item
-                                .rsplit('/')
-                                .next()
-                                .unwrap_or(&entry.item)
-                                .trim_end_matches(".pb")
-                                .to_owned()
-                        }),
-                        sidecar.text("author").unwrap_or_default().to_owned(),
-                        sidecar.text("date").unwrap_or_default().to_owned(),
-                        super::preset::preferred_instrument(sidecar.instrument()),
-                    )
+                    row
                 } else {
                     let expected = if kind == ItemKind::Capture {
                         MediaKind::Capture

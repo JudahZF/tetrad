@@ -617,7 +617,9 @@ fn directory_occupancy_and_sort_roles_come_from_slots_and_sidecars() {
     metadata.set_text("author", "Player");
     metadata.set_text("date", "2026-10-09T10:00:00Z");
     let path = saved(library.store(DEFAULT_SETLIST, 7, "Empty", &document("Empty"), &metadata));
-    let summaries = library.directory_slots(DEFAULT_SETLIST).unwrap();
+    let summaries = library
+        .directory_slots(DEFAULT_SETLIST, &mut Default::default())
+        .unwrap();
     assert!(summaries[0].path.is_none());
     assert_eq!(summaries[7].path.as_deref(), Some(path.as_str()));
     assert_eq!(
@@ -628,6 +630,37 @@ fn directory_occupancy_and_sort_roles_come_from_slots_and_sidecars() {
             &"2026-10-09T10:00:00Z".to_owned()
         )
     );
+}
+
+/// A kept `SidecarMemo` gives what a fresh one gives after each sidecar change: an edit of the
+/// same length, a sidecar that no longer parses (the setlist fails) and a removed one.
+#[test]
+fn kept_sidecars_follow_every_file_change() {
+    let media = Media::new();
+    let mut library = media.library();
+    for (slot, name) in [(0, "Lead"), (1, "Rhythm")] {
+        saved(library.store(DEFAULT_SETLIST, slot, name, &document(name), &sidecar(name)));
+    }
+    let json = |name: &str| {
+        media
+            .0
+            .join(format!("Presets/{DEFAULT_SETLIST}/{name}.json"))
+    };
+    let mut memo = SidecarMemo::default();
+    let mut both = || {
+        let fresh = library.directory_slots(DEFAULT_SETLIST, &mut Default::default());
+        let kept = library.directory_slots(DEFAULT_SETLIST, &mut memo);
+        assert_eq!(format!("{kept:?}"), format!("{fresh:?}"));
+        kept.map(|slots| slots[0].name.clone())
+    };
+    assert_eq!(both().unwrap(), "Lead");
+    let lead = fs::read_to_string(json("Lead")).unwrap();
+    fs::write(json("Lead"), lead.replace("\"Lead\"", "\"Solo\"")).unwrap();
+    assert_eq!(both().unwrap(), "Solo");
+    fs::write(json("Lead"), "{").unwrap();
+    assert!(both().is_err());
+    fs::remove_file(json("Lead")).unwrap();
+    assert_eq!(both().unwrap(), "Lead");
 }
 
 #[test]

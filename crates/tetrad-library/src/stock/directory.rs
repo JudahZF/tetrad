@@ -1,7 +1,8 @@
 //! Directory summaries and edits over stock files and SQLite rows.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
+use std::path::PathBuf;
 
 use tetrad_storage::media::{SETLIST_SLOTS, check_name, read_file};
 use tetrad_storage::stock::{FolderType, NewFolder, ProductType, StockDb, StockFolder};
@@ -63,35 +64,82 @@ pub enum MoveMode {
     Overwrite,
 }
 
+/// The texts of each sidecar that [`StockLibrary::directory_slots`] parsed, kept with the exact
+/// bytes they came from: each preset change lists every setlist again (the Directory search
+/// spans them), and a parse costs more than the read. Same bytes, same texts, so a kept entry
+/// is what a parse gives. Past `MAX_BYTES` (512 KiB) the memo starts again.
+#[derive(Debug, Default)]
+pub struct SidecarMemo {
+    kept: HashMap<PathBuf, (Vec<u8>, SidecarTexts)>,
+    /// Bytes of the kept files and their paths.
+    size: usize,
+}
+
+/// The sidecar texts that a slot summary shows.
+#[derive(Debug, Clone)]
+struct SidecarTexts {
+    name: Option<String>,
+    author: String,
+    date: String,
+}
+
+impl SidecarMemo {
+    const MAX_BYTES: usize = 512 * 1024;
+
+    /// The texts of the sidecar `file` that holds `bytes`; an error when they do not parse.
+    fn texts(&mut self, file: PathBuf, bytes: Vec<u8>) -> Result<SidecarTexts> {
+        if let Some((kept, texts)) = self.kept.get(&file)
+            && *kept == bytes
+        {
+            return Ok(texts.clone());
+        }
+        let sidecar = Sidecar::parse(&bytes)?;
+        let text = |key| sidecar.text(key).unwrap_or_default().to_owned();
+        let texts = SidecarTexts {
+            name: sidecar.text("name").map(str::to_owned),
+            author: text("author"),
+            date: text("date"),
+        };
+        let path = file.as_os_str().len();
+        if let Some((old, _)) = self.kept.remove(&file) {
+            self.size -= old.len() + path;
+        }
+        if self.size + bytes.len() + path > Self::MAX_BYTES {
+            self.kept.clear();
+            self.size = 0;
+        }
+        self.size += bytes.len() + path;
+        self.kept.insert(file, (bytes, texts.clone()));
+        Ok(texts)
+    }
+}
+
 impl StockLibrary {
     /// Sidecars carry the sort roles (`0x7ee62c`, preset case). Missing sidecars
-    /// retain the file name and leave unavailable roles empty.
-    pub fn directory_slots(&self, setlist: &str) -> Result<Vec<SlotSummary>> {
+    /// retain the file name and leave unavailable roles empty. `memo` keeps the parsed
+    /// sidecars between calls.
+    pub fn directory_slots(
+        &self,
+        setlist: &str,
+        memo: &mut SidecarMemo,
+    ) -> Result<Vec<SlotSummary>> {
         self.slots(setlist)?
             .into_iter()
             .enumerate()
             .map(|(slot, path)| {
-                let sidecar = match &path {
-                    Some(path) => read_file(
-                        &self.preset_file_in(path, true)?.with_extension("json"),
-                        self.limits.max_file_bytes,
-                    )?
-                    .map(|bytes| Sidecar::parse(&bytes))
-                    .transpose()?,
+                let texts = match &path {
+                    Some(path) => {
+                        let file = self.preset_file_in(path, true)?.with_extension("json");
+                        match read_file(&file, self.limits.max_file_bytes)? {
+                            Some(bytes) => Some(memo.texts(file, bytes)?),
+                            None => None,
+                        }
+                    }
                     None => None,
                 };
-                let field = |key| {
-                    sidecar
-                        .as_ref()
-                        .and_then(|s| s.text(key))
-                        .unwrap_or_default()
-                        .to_owned()
-                };
-                let name = sidecar
-                    .as_ref()
-                    .and_then(|s| s.text("name"))
+                let name = (texts.as_ref())
+                    .and_then(|texts| texts.name.clone())
                     .filter(|name| !name.is_empty())
-                    .map(str::to_owned)
                     .unwrap_or_else(|| {
                         path.as_deref()
                             .map_or("Unsaved", |p| {
@@ -99,11 +147,12 @@ impl StockLibrary {
                             })
                             .to_owned()
                     });
+                let (author, date) = texts.map_or_else(Default::default, |t| (t.author, t.date));
                 Ok(SlotSummary {
                     slot,
                     name,
-                    author: field("author"),
-                    date: field("date"),
+                    author,
+                    date,
                     path,
                 })
             })

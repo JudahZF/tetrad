@@ -26,7 +26,8 @@ use tetrad_engine::{
 };
 use tetrad_library::sidecar::{Creator, Instrument, PresetSave, Sidecar, utc_date};
 use tetrad_library::stock::{
-    Committed, ItemList, ReadOnlyFolder, Setlist, StaleSearchIndex, StockLibrary, StockSave,
+    Committed, ItemList, ReadOnlyFolder, Setlist, StaleSearchIndex, StockLibrary, StockPreset,
+    StockSave,
 };
 use tetrad_preset::{
     CatalogModel, CatalogParam, ColBypass, MigrationReport, Model, ModelCatalog, Param, ParamValue,
@@ -258,7 +259,28 @@ pub fn dormant_models(specs: &Specs, licences: &Licences) -> BTreeSet<ModelId> {
 /// scene. Inferred: both global features (input gate, Global EQ) are requested; the fit may
 /// inhibit them. The blocks of `dormant` models load no DSP code ([`dormant_models`]).
 pub fn prepare(
+    preset: Preset,
+    specs: &Specs,
+    dynamic_delay_compensation: bool,
+    previous: Option<&Deployment>,
+    dormant: BTreeSet<ModelId>,
+) -> Result<Prepared, PresetError> {
+    prepare_stored(
+        preset,
+        None,
+        specs,
+        dynamic_delay_compensation,
+        previous,
+        dormant,
+    )
+}
+
+/// [`prepare`] of a preset decoded from `stored`, a file as the library read it. The import
+/// reads the document of the migrated preset's bytes; when those are the file's bytes (no
+/// migration or name change), the file's document is that document, so it is not parsed again.
+pub fn prepare_stored(
     mut preset: Preset,
+    stored: Option<&StockPreset>,
     specs: &Specs,
     dynamic_delay_compensation: bool,
     previous: Option<&Deployment>,
@@ -267,7 +289,22 @@ pub fn prepare(
     // Before the migration, which would empty a slot with an unknown model ID.
     restore_community(&mut preset, specs);
     let migration = preset.migrate(&DeviceCatalog(specs))?;
-    let document = PresetDocument::parse(&preset.to_bytes(), tetrad_preset::Limits::default())?;
+    let bytes = preset.to_bytes();
+    let limits = tetrad_preset::Limits::default();
+    let parsed;
+    let document = match stored {
+        Some(stored) if stored.raw() == bytes && stored.document.limits() == limits => {
+            debug_assert!(
+                stored.document.to_bytes() == bytes,
+                "the stored document was edited after the read"
+            );
+            &stored.document
+        }
+        _ => {
+            parsed = PresetDocument::parse(&bytes, limits)?;
+            &parsed
+        }
+    };
     let imported = import_layout(&document.summary()?, specs, AbsentScalars::Proto3Default)?;
     let scene = preset
         .default_scene

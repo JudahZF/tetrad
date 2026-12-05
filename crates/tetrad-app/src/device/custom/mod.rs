@@ -25,6 +25,7 @@ mod gesture;
 mod stock;
 
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -1750,6 +1751,104 @@ fn ui_message(message: &StoredMessage) -> MidiOutMessage {
 }
 
 // ---- views ----------------------------------------------------------------------------------
+
+/// [`view`] kept between UI syncs. A sync runs on each input and frame, and a fresh view
+/// (three layouts of four pages of ten switches, with their text) cost about half of it, so
+/// the view is built again only when something that [`view`] reads changes. Debug builds check
+/// each kept view against a fresh one.
+///
+/// The catalog and the capture names are not in the key: the UI bridge calls [`Self::clear`]
+/// when they change (a community block install, a new media listing).
+#[derive(Debug, Default)]
+pub struct ViewCache {
+    kept: Option<(ViewInputs, Arc<CustomModeView>)>,
+}
+
+impl ViewCache {
+    /// [`view`] of `state`, the kept one while its inputs are the same.
+    pub fn view(&mut self, state: &State) -> Option<Arc<CustomModeView>> {
+        if let Some((inputs, view)) = &self.kept
+            && inputs.matches(state)
+        {
+            debug_assert!(
+                Some(&**view) == self::view(state).as_ref(),
+                "a kept Custom view differs from a fresh one: an input is not in ViewInputs"
+            );
+            return Some(Arc::clone(view));
+        }
+        let built = Arc::new(self::view(state)?);
+        self.kept = Some((ViewInputs::of(state), Arc::clone(&built)));
+        Some(built)
+    }
+
+    /// Builds the view again at the next [`Self::view`].
+    pub fn clear(&mut self) {
+        self.kept = None;
+    }
+}
+
+/// What [`view`] reads, apart from the catalog and the capture names ([`ViewCache`]). The
+/// loaded preset counts by its change count, so an edit, a scene change or a load is a change.
+#[derive(Debug)]
+struct ViewInputs {
+    current: u64,
+    specs: bool,
+    screen: Screen,
+    active: bool,
+    layout: Vec<Page>,
+    preset_layout: Option<Vec<Page>>,
+    page: u8,
+    /// The page and gesture of each held press: what makes a tile show engaged.
+    held: [Option<(u8, Gesture)>; CUSTOM_SLOTS],
+    commands: Vec<CommandChoice>,
+    notice: Option<String>,
+    times: (Duration, Duration),
+    /// The running fades' targets: a Toggle tile shows the state its fade ends at.
+    fades: Vec<(Site, u32, u32)>,
+}
+
+impl ViewInputs {
+    fn held(custom: &CustomMode) -> [Option<(u8, Gesture)>; CUSTOM_SLOTS] {
+        (custom.held)
+            .each_ref()
+            .map(|held| held.as_ref().map(|held| (held.page, held.gesture)))
+    }
+
+    fn of(state: &State) -> Self {
+        let custom = &state.custom;
+        Self {
+            current: state.current.revision(),
+            specs: state.specs.is_some(),
+            screen: state.screen,
+            active: state.performance.footswitch.custom,
+            layout: custom.layout.clone(),
+            preset_layout: custom.preset_layout.clone(),
+            page: custom.page,
+            held: Self::held(custom),
+            commands: custom.commands.clone(),
+            notice: custom.notice.clone(),
+            times: custom.gestures.times(),
+            fades: state.fades.targets().collect(),
+        }
+    }
+
+    /// Whether `state` has these inputs; compares in place, with no copy.
+    fn matches(&self, state: &State) -> bool {
+        let custom = &state.custom;
+        self.current == state.current.revision()
+            && self.specs == state.specs.is_some()
+            && self.screen == state.screen
+            && self.active == state.performance.footswitch.custom
+            && self.page == custom.page
+            && self.held == Self::held(custom)
+            && self.times == custom.gestures.times()
+            && self.notice == custom.notice
+            && self.commands == custom.commands
+            && self.fades.iter().copied().eq(state.fades.targets())
+            && self.layout == custom.layout
+            && self.preset_layout == custom.preset_layout
+    }
+}
 
 /// The slot editor and Gig View contents.
 pub fn view(state: &State) -> Option<CustomModeView> {
