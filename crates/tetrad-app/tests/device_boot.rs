@@ -1210,3 +1210,45 @@ fn startup_preset_file_keeps_the_last_preset_slot() {
     assert_eq!((last.setlist.as_deref(), last.preset_index), (None, 0));
     assert_eq!(state.performance.footswitch.current_preset, 0);
 }
+
+/// Issue #98: footswitch presses that arrive in one pass (a run of fast presses during a slow
+/// load) load only the newest preset. Each load mutes and redeploys the DSP on the device
+/// loop, so a load per press kept the loop busy for every preset of the run.
+#[test]
+fn fast_footswitch_presses_load_only_the_newest_preset() {
+    let specs = STOCK.specs();
+    let media = Media::new([
+        ("Light", light_preset(&specs, 2)),
+        ("Second", light_preset(&specs, 3)),
+        ("Third", light_preset(&specs, 4)),
+    ]);
+    let (mut device, log, _media) = common::boot(media);
+    while !device.state().splash_dismissed {
+        assert!(device.step().is_none());
+    }
+    drive(
+        &mut device,
+        Event::Action(Action::SetMode(FootswitchMode::Preset)),
+    );
+    let mark = log.borrow().requests.len();
+    for letter in [1, 2] {
+        let element = Element::all().nth(letter).unwrap();
+        for value in [1, 0] {
+            device.push(Event::Hal(HalEvent::Stomp { element, value }));
+        }
+    }
+    assert!(device.step().is_none());
+    assert!(device.step().is_none());
+
+    let state = device.state();
+    assert_eq!(
+        state.current.as_ref().unwrap().path.as_deref(),
+        Some("/media/p4/Presets/My Presets/Third.pb")
+    );
+    assert_eq!(state.performance.footswitch.current_preset, 2);
+    assert_eq!(state.settings.settings().last_preset.preset_index, 2);
+    // Each redeploy sends one `0x19` LimiterBypass after its mute.
+    let kinds = log.borrow().kinds(mark);
+    let redeploys = kinds.iter().filter(|&&kind| kind == 0x19).count();
+    assert_eq!(redeploys, 1, "one deploy for the run: {kinds:x?}");
+}
