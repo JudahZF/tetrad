@@ -915,3 +915,117 @@ fn api_requests_take_the_page_routes_without_http() {
         );
     }
 }
+
+/// Every `/api/*` route in `src/http.rs` (except the dev-only key handshake `/api/auth/nonce`
+/// and `/api/auth/pin`) must refuse requests with a missing or empty PIN before reaching the
+/// device handler. Parsing `src/http.rs` ensures a newly added route cannot skip this check.
+#[test]
+fn every_api_route_in_router_requires_pin_before_device_call() {
+    use std::collections::BTreeSet;
+
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/http.rs")).unwrap();
+    let mut discovered = BTreeSet::new();
+    for segment in src.split("\"/api/").skip(1) {
+        if let Some(end) = segment.find('"') {
+            let suffix = &segment[..end];
+            if !suffix.ends_with('/') {
+                discovered.insert(format!("/api/{suffix}"));
+            }
+        }
+    }
+    assert!(!discovered.is_empty());
+
+    // (method, path_with_valid_query, optional_json_body, is_dev_only)
+    let routes: &[(&str, &str, &str, bool)] = &[
+        ("GET", "/api/status", "", false),
+        ("POST", "/api/irs?name=Cab", "", false),
+        ("GET", "/api/files", "", false),
+        (
+            "POST",
+            "/api/files/chunk?id=a&name=b.nam&offset=0",
+            "",
+            false,
+        ),
+        ("POST", "/api/files/delete?id=a&name=b.nam", "", false),
+        ("GET", "/api/tabs", "", false),
+        ("GET", "/api/tabs/page?id=a", "", false),
+        ("POST", "/api/tabs/call?id=a", "{}", false),
+        ("GET", "/api/support", "", false),
+        ("GET", "/api/notices", "", false),
+        ("GET", "/api/library", "", false),
+        ("POST", "/api/library/rename?id=1&name=a", "", false),
+        ("POST", "/api/library/delete?id=1", "", false),
+        (
+            "POST",
+            "/api/library/link?id=1&folder=1&linked=1",
+            "",
+            false,
+        ),
+        ("POST", "/api/library/destination?folder=1", "", false),
+        ("POST", "/api/library/folder?name=a", "", false),
+        ("GET", "/api/backup", "", false),
+        ("POST", "/api/backup/create", "", false),
+        ("GET", "/api/backup/file?offset=0", "", false),
+        ("POST", "/api/backup/upload?name=a.zip&offset=0", "", false),
+        ("POST", "/api/backup/discard", "", false),
+        ("GET", "/api/extensions", "", false),
+        ("POST", "/api/extensions/command", "{}", false),
+        ("GET", "/api/themes", "", false),
+        ("POST", "/api/themes/save", "{}", false),
+        ("POST", "/api/themes/select?id=stock", "", false),
+        ("POST", "/api/themes/delete?id=file:a", "", false),
+        ("GET", "/api/mappings", "", false),
+        ("POST", "/api/mappings/command", "{}", false),
+        ("GET", "/api/footswitch", "", false),
+        ("POST", "/api/footswitch/command", "{}", false),
+        ("GET", "/api/updates", "", false),
+        ("POST", "/api/updates/channel?channel=stable", "", false),
+        ("GET", "/api/update", "", true),
+        ("POST", "/api/update/begin", r#"{"files":{}}"#, true),
+        (
+            "POST",
+            "/api/update/chunk?path=bin/tetrad&offset=0",
+            "",
+            true,
+        ),
+        ("POST", "/api/update/ready", "", true),
+        ("POST", "/api/update/install", "", true),
+        ("POST", "/api/keys", r#"{"key":"abc"}"#, true),
+        ("GET", "/api/log", "", true),
+    ];
+    let unauthenticated_dev: BTreeSet<&str> = ["/api/auth/nonce", "/api/auth/pin"].into();
+
+    let covered: BTreeSet<String> = routes
+        .iter()
+        .map(|(_, target, _, _)| target.split('?').next().unwrap().to_owned())
+        .chain(unauthenticated_dev.iter().map(|s| (*s).to_owned()))
+        .collect();
+
+    let missing: Vec<_> = discovered.difference(&covered).cloned().collect();
+    assert!(
+        missing.is_empty(),
+        "new /api/* routes in src/http.rs must be added to the PIN enforcement table: {missing:?}"
+    );
+
+    for &(method, target, body, dev_only) in routes {
+        if dev_only && !cfg!(feature = "dev") {
+            continue;
+        }
+        for pin_header in ["", "X-Tetrad-Pin: \r\n"] {
+            let content_len = if method == "POST" {
+                format!("Content-Length: {}\r\n", body.len())
+            } else {
+                String::new()
+            };
+            let req = format!(
+                "{method} {target} HTTP/1.1\r\nHost: 192.168.1.20\r\n{pin_header}{content_len}\r\n{body}"
+            );
+            let (status, _, seen) = exchange(req.as_bytes(), Reply::Off);
+            assert_eq!(seen, None, "{method} {target} reached device without a PIN");
+            assert_eq!(
+                status, "HTTP/1.1 401 Unauthorized",
+                "{method} {target} should return 401 without PIN (got {status})"
+            );
+        }
+    }
+}

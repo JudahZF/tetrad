@@ -28,7 +28,7 @@ The icons are the unit's own: `scripts/icons.mjs` renders them from `crates/tetr
   It sends the Remote API requests through the Link's `remote` op, so the Wi-Fi client
   (`RemoteClient`) and the Link client share one code path. The Link carries about 8 KB/s, so
   large files are faster over Wi-Fi.
-- **Wi-Fi**: the Remote API ([docs/remote-api.md](docs/remote-api.md)). Type the address that
+- **Wi-Fi**: the Remote API ([docs/remote.md](../docs/remote.md), typed in `src/lib/unit/types.ts`). Type the address that
   Settings › Tetrad › Remote shows, or paste the link of its QR code. Tested on a unit: every
   request of the app, and its screens on the unit's data.
 - **Demo**: a unit in the app, with every feature. Use it to try the app with no Quad Cortex.
