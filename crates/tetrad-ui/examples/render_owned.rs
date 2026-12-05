@@ -3363,6 +3363,7 @@ fn custom_fixture() -> Result<CustomModeView, UiError> {
     let first = CustomPageView {
         slots: first,
         combos: vec![lead],
+        off: false,
     };
     // THIS PRESET plays its own E (a scene) and Nothing on H; the other switches are the ALL
     // PRESETS ones.
@@ -3381,14 +3382,21 @@ fn custom_fixture() -> Result<CustomModeView, UiError> {
     let own = CustomPageView {
         slots: own,
         combos: Vec::new(),
+        off: false,
     };
-    let pages = |first| {
+    let pages = |first: CustomPageView| {
         vec![
             first,
             Default::default(),
             Default::default(),
             Default::default(),
         ]
+    };
+    // THIS PRESET skips page 3.
+    let skipped = |first| {
+        let mut pages = pages(first);
+        pages[2].off = true;
+        pages
     };
     let slots = pages(first);
     Ok(CustomModeView {
@@ -3397,9 +3405,9 @@ fn custom_fixture() -> Result<CustomModeView, UiError> {
         pages: 4,
         page: 0,
         active: true,
-        playing: pages(playing),
+        playing: skipped(playing),
         slots,
-        preset_slots: Some(pages(own)),
+        preset_slots: Some(skipped(own)),
         preset: "Studio Crunch".into(),
         commands: vec![CommandChoice {
             key: "tetrad-dev/extensions:control-macro".into(),

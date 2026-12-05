@@ -912,6 +912,8 @@ pub enum CustomControl {
     Move,
     /// COPY PAGE: the next page tab tapped becomes a copy of this page (again: cancel).
     CopyPage,
+    /// THIS PRESET's PAGE ON / PAGE OFF: the loaded preset plays or skips the page that shows.
+    PageOn,
 }
 
 /// The dropdowns of the Mappings detail page.

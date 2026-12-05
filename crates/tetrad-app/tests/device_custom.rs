@@ -16,8 +16,8 @@ use tetrad_services::fake::MemFiles;
 use tetrad_settings::controls::FootswitchMode;
 use tetrad_ui::{
     ActionEdit, BlockTarget, CustomCommand, Gesture, GridPosition, LayoutScope, MappingCommand,
-    MappingScope, MidiMessageKind, MidiOutMessage, ModeKind, SlotAction, SlotEdit, SystemAction,
-    Trigger,
+    MappingScope, MidiMessageKind, MidiOutMessage, ModeKind, PageStep, SlotAction, SlotEdit,
+    SystemAction, Trigger,
 };
 
 fn boot() -> (Device<Sim>, Media) {
@@ -739,4 +739,47 @@ fn send_midi_switches_take_the_pedal_parameter_name() {
     let tile = b(&device);
     assert_eq!(tile.label, "Pattern");
     assert_eq!(tile.detail, "Timeline · CC 19 = 4 · Ch 1");
+}
+
+/// A page that is off in THIS PRESET is saved in the preset's field, page changes skip it, a
+/// Go to it does nothing, and the last page that is on stays on.
+#[test]
+fn this_preset_skips_its_pages_that_are_off() {
+    let (mut device, _media) = boot();
+    device.push(Event::Action(Action::SetMode(FootswitchMode::Stomp)));
+    settle(&mut device);
+    let page_on = |device: &mut Device<Sim>, page, on| {
+        device.push(Event::Custom(CustomCommand::PresetPage { page, on }));
+        settle(device);
+    };
+    let turn = |device: &mut Device<Sim>, step| {
+        device.push(Event::Action(Action::CustomPage(step)));
+        settle(device);
+        device.state().custom.page()
+    };
+    page_on(&mut device, 1, false);
+    let field = preset(&device).unknown.bytes_field(TETRAD_FOOTSWITCH_FIELD);
+    let field = String::from_utf8(field.expect("the preset has its own layout")).unwrap();
+    assert!(field.contains(r#""offPages": ["#), "{field}");
+    assert_eq!(turn(&mut device, PageStep::Next), 2, "page 2 is skipped");
+    assert_eq!(turn(&mut device, PageStep::Previous), 0);
+    assert_eq!(
+        turn(&mut device, PageStep::Go(1)),
+        0,
+        "a Go to it does nothing"
+    );
+
+    // The current page goes off: the next page that is on plays.
+    page_on(&mut device, 0, false);
+    assert_eq!(device.state().custom.page(), 2);
+    page_on(&mut device, 2, false);
+    assert_eq!(device.state().custom.page(), 3);
+    page_on(&mut device, 3, false);
+    let view = custom::view(device.state()).unwrap();
+    assert_eq!(view.notice.as_deref(), Some("One page at least stays on"));
+    assert!(!view.playing[3].off);
+    assert_eq!(turn(&mut device, PageStep::Next), 3, "the only page on");
+
+    page_on(&mut device, 1, true);
+    assert_eq!(turn(&mut device, PageStep::Next), 1);
 }

@@ -13,6 +13,7 @@ they did in Stomp mode ([Stomp-mode data on page 1](#stomp-mode-data-on-page-1))
 - [Choose the actions](#choose-the-actions)
 - [Copy and move switches](#copy-and-move-switches)
 - [Switches for one preset](#switches-for-one-preset)
+- [Pages for one preset](#pages-for-one-preset)
 - [Stomp-mode data on page 1](#stomp-mode-data-on-page-1)
 - [Bank Up and the other switches](#bank-up-and-the-other-switches)
 - [Control it with MIDI](#control-it-with-midi)
@@ -163,12 +164,29 @@ Save the preset to keep its switches, as for any other edit of the preset. Stock
 them and keeps them when it saves the preset.
 
 <p align="center">
-  <img src="images/custom-preset.png" width="600" alt="THIS PRESET: E plays a scene and H plays nothing in this preset; the other switches are the ALL PRESETS ones, dimmed">
+  <img src="images/custom-preset.png" width="600" alt="THIS PRESET: E plays a scene and H plays nothing in this preset; the other switches are the ALL PRESETS ones, dimmed. Page 3 is off in this preset">
 </p>
 
 A block action is for the block in that grid position, in each preset. If a preset has no block
 there, the switch does nothing in that preset. A parameter action also needs the same block
 model as when you chose it.
+
+### Pages for one preset
+
+A preset can turn off pages that it does not use:
+
+1. Tap **THIS PRESET**, then the page tab.
+2. Tap **PAGE ON**. It changes to **PAGE OFF**, and the page tab shows dimmed. Tap it again to
+   turn the page on.
+
+While the preset is loaded:
+
+- Bank Up, the Gig View page button and the Next page and Previous page actions skip the page.
+- A **Page 1** to **Page 4** action for the page does nothing.
+- When the preset loads on a page that is off, the mode goes to the next page that is on.
+
+One page at least stays on. The other presets play all four pages. Save the preset to keep
+the change.
 
 ### Stomp-mode data on page 1
 
@@ -241,8 +259,8 @@ These actions do nothing while the Custom mode is off.
 - The ALL PRESETS switches: `/media/p4/tetrad/footswitch-layout.json`. When the file is missing,
   Tetrad reads the switches of the Custom Footswitch Mode extension of Tetrad 0.1.0-alpha.10
   and earlier (`/media/p4/tetrad/footswitch-modes/`) once and writes them there.
-- The switches of one preset: in the preset (a Tetrad field that stock CorOS keeps), with the
-  Stomp-mode data in the stock fields.
+- The switches and the pages that are off of one preset: in the preset (a Tetrad field that
+  stock CorOS keeps), with the Stomp-mode data in the stock fields.
 - A layout from Tetrad 0.1.0-alpha.10 or earlier (one action per switch) reads as before: a
   parameter's value becomes Set, a momentary bypass and a Looper button become Momentary. Tetrad
   writes it in the new format (format 2), which older Tetrad builds do not read. Tetrad 0.1.x
