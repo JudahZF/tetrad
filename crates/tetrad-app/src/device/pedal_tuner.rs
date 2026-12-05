@@ -9,17 +9,20 @@
 //! opened it, so a tuner opened from a footswitch stays when the pedal moves. An unplugged jack
 //! counts as calibrating: its readings float.
 //!
-//! `State::screen` follows a `ShowTuner` only after the UI bridge runs, and many pedal readings
-//! can come first. So the pedal closes from its own record (`PedalTuner::opened`), never from
-//! the screen; a hide of a tuner that is not open does nothing. The record follows each screen
-//! change ([`PedalTuner::screen_shown`]), not the pedal, which can rest for a long time.
+//! A crossing does not decide at once. It goes to the back of the device queue as
+//! `UiInput::PedalHeel`, behind every tuner show and hide from earlier events (a footswitch, an
+//! earlier crossing), and `Device::on_ui` resolves it ([`resolve`]). The UI applies inputs in
+//! order and reports each new top screen before the next event, so `State::screen` is current
+//! there: one batch of HAL events with heel, toe and heel, or a footswitch press and a heel,
+//! ends as the pedal moved.
 
 use serde::{Deserialize, Serialize};
 use tetrad_hal::node::Pedal;
-use tetrad_ui::{PEDAL_TUNER_THRESHOLDS, SettingId, SettingValue};
+use tetrad_ui::{PEDAL_TUNER_THRESHOLDS, Screen, SettingId, SettingValue};
 
 use super::actions::ActionError;
-use super::{Action, Effect, State};
+use super::ui::UiInput;
+use super::{Effect, State};
 
 /// The stored setting.
 pub const FILE: &str = "/media/p4/tetrad/pedal-tuner.json";
@@ -52,10 +55,8 @@ pub struct PedalTuner {
     threshold: u8,
     /// The pedal was in the heel zone at its last reading; `None` before the first.
     at_heel: Option<bool>,
-    /// The heel opened the tuner that may still show.
+    /// The heel opened the tuner that shows.
     opened: bool,
-    /// The pedal closed the tuner, and the screen may not show that yet.
-    closed: bool,
 }
 
 impl Default for PedalTuner {
@@ -65,7 +66,6 @@ impl Default for PedalTuner {
             threshold: DEFAULT_THRESHOLD,
             at_heel: None,
             opened: false,
-            closed: false,
         }
     }
 }
@@ -102,17 +102,17 @@ impl PedalTuner {
         serde_json::to_vec_pretty(&stored).expect("the pedal tuner file encodes")
     }
 
-    /// The screen on top changed. Any other screen than the tuner ends what the pedal knows:
-    /// its last close has shown, and a tuner it opened was closed (or covered) another way.
-    pub fn screen_shown(&mut self, shown: tetrad_ui::Screen) {
-        if shown != tetrad_ui::Screen::Tuner {
-            (self.opened, self.closed) = (false, false);
+    /// The screen on top changed. Any other screen than the tuner ends a tuner that the heel
+    /// opened: it was closed (or covered) another way.
+    pub fn screen_shown(&mut self, shown: Screen) {
+        if shown != Screen::Tuner {
+            self.opened = false;
         }
     }
 
-    /// A new position (0..=1) of `pedal`, `None` while it calibrates: `Some(shown)` when the
-    /// tuner must open or close.
-    fn moved(&mut self, pedal: Pedal, position: Option<f32>, tuner_shown: bool) -> Option<bool> {
+    /// A new position (0..=1) of `pedal`, `None` while it calibrates: `Some(true)` when it
+    /// enters the heel zone, `Some(false)` when it leaves it.
+    fn crossed(&mut self, pedal: Pedal, position: Option<f32>) -> Option<bool> {
         if self.pedal != Some(pedal) {
             return None;
         }
@@ -126,29 +126,40 @@ impl PedalTuner {
             Some(true) => position <= heel + HYSTERESIS,
             _ => position <= heel,
         };
-        match (self.at_heel.replace(at_heel), at_heel) {
-            // A tuner that shows and that the pedal did not close was opened elsewhere.
-            (Some(false), true) if !tuner_shown || self.closed => {
-                (self.opened, self.closed) = (true, false);
+        let before = self.at_heel.replace(at_heel)?;
+        (before != at_heel).then_some(at_heel)
+    }
+
+    /// A crossing in queue order, with the tuner as it shows now: `Some(shown)` when the tuner
+    /// must open or close. The heel opens only a hidden tuner; the toe closes only that one.
+    fn heel(&mut self, heel: bool, tuner_shown: bool) -> Option<bool> {
+        match heel {
+            true if !tuner_shown => {
+                self.opened = true;
                 Some(true)
             }
-            (Some(true), false) if std::mem::take(&mut self.opened) => {
-                self.closed = true;
-                Some(false)
-            }
-            _ => None,
+            true => None,
+            false => (std::mem::take(&mut self.opened) && tuner_shown).then_some(false),
         }
     }
 }
 
-/// An expression pedal on its jack moved (`position` is `None` while it calibrates): the tuner
-/// opens or closes when the setting's pedal crosses the heel zone.
+/// An expression pedal on its jack moved (`position` is `None` while it calibrates): a
+/// crossing of the setting's pedal goes into the queue, for [`resolve`].
 pub fn on_expression(state: &mut State, pedal: Pedal, position: Option<f32>) -> Option<Effect> {
     let plugged = state.pedals[super::features::pedal_index(pedal)].plugged;
     let position = position.filter(|_| plugged);
-    let shown = state.screen == tetrad_ui::Screen::Tuner;
-    (state.pedal_tuner.moved(pedal, position, shown))
-        .map(|show| Effect::Action(Action::ShowTuner(show)))
+    (state.pedal_tuner.crossed(pedal, position))
+        .map(|heel| Effect::UiInput(UiInput::PedalHeel(heel)))
+}
+
+/// A queued crossing (`UiInput::PedalHeel`): the tuner show or hide it makes, if any.
+pub fn resolve(state: &mut State, heel: bool) -> Option<UiInput> {
+    let shown = state.screen == Screen::Tuner;
+    (state.pedal_tuner.heel(heel, shown)).map(|show| match show {
+        true => UiInput::Show(Screen::Tuner),
+        false => UiInput::Hide(Screen::Tuner),
+    })
 }
 
 /// Settings › Device › Pedal Tuner, as the settings view shows them.
@@ -198,14 +209,12 @@ pub fn change_setting(
     }
     // The next reading decides again where the pedal is.
     tuner.at_heel = None;
-    (tuner.opened, tuner.closed) = (false, false);
+    tuner.opened = false;
     Some(Ok(vec![Effect::PedalTunerChanged]))
 }
 
 #[cfg(test)]
 mod tests {
-    use tetrad_ui::Screen;
-
     use super::*;
 
     fn on(pedal: Pedal) -> PedalTuner {
@@ -216,60 +225,34 @@ mod tests {
     }
 
     #[test]
-    fn the_heel_opens_the_tuner_and_the_toe_closes_it() {
+    fn crossings_have_hysteresis_and_skip_the_first_reading() {
         let mut tuner = on(Pedal::One);
         // The first reading only records: a boot with the pedal down opens nothing.
-        assert_eq!(tuner.moved(Pedal::One, Some(0.0), false), None);
-        assert_eq!(tuner.moved(Pedal::One, Some(0.5), false), None);
-        assert_eq!(tuner.moved(Pedal::One, Some(0.04), false), Some(true));
-        // Inside the hysteresis it stays open.
-        assert_eq!(tuner.moved(Pedal::One, Some(0.07), true), None);
-        assert_eq!(tuner.moved(Pedal::One, Some(0.09), true), Some(false));
+        assert_eq!(tuner.crossed(Pedal::One, Some(0.0)), None);
+        assert_eq!(tuner.crossed(Pedal::One, Some(0.5)), Some(false));
+        assert_eq!(tuner.crossed(Pedal::One, Some(0.04)), Some(true));
+        // Inside the hysteresis it stays at the heel.
+        assert_eq!(tuner.crossed(Pedal::One, Some(0.07)), None);
+        assert_eq!(tuner.crossed(Pedal::One, Some(0.09)), Some(false));
         // The other pedal does nothing.
-        assert_eq!(tuner.moved(Pedal::Two, Some(0.0), false), None);
-        // A calibration forgets where the pedal was: its sweep through the heel opens nothing.
-        assert_eq!(tuner.moved(Pedal::One, None, false), None);
-        assert_eq!(tuner.moved(Pedal::One, Some(0.0), false), None);
+        assert_eq!(tuner.crossed(Pedal::Two, Some(0.0)), None);
+        // A calibration forgets where the pedal was: its sweep through the heel is no crossing.
+        assert_eq!(tuner.crossed(Pedal::One, None), None);
+        assert_eq!(tuner.crossed(Pedal::One, Some(0.0)), None);
     }
 
     #[test]
     fn the_toe_closes_only_a_tuner_that_the_heel_opened() {
         let mut tuner = on(Pedal::Two);
-        tuner.moved(Pedal::Two, Some(0.0), false);
-        // Opened from a footswitch while the pedal is down: rocking forward leaves it.
-        assert_eq!(tuner.moved(Pedal::Two, Some(0.6), true), None);
-        // Already shown when the pedal reaches the heel: the heel did not open it.
-        assert_eq!(tuner.moved(Pedal::Two, Some(0.0), true), None);
-        assert_eq!(tuner.moved(Pedal::Two, Some(0.6), true), None);
-        // Opened by the heel, closed elsewhere: rocking forward does nothing.
-        assert_eq!(tuner.moved(Pedal::Two, Some(0.0), false), Some(true));
+        assert_eq!(tuner.heel(true, false), Some(true));
+        assert_eq!(tuner.heel(false, true), Some(false));
+        // Already shown at the heel (a footswitch opened it): the toe leaves it.
+        assert_eq!(tuner.heel(true, true), None);
+        assert_eq!(tuner.heel(false, true), None);
+        // Opened by the heel, then closed (or covered) another way: the toe does nothing.
+        assert_eq!(tuner.heel(true, false), Some(true));
         tuner.screen_shown(Screen::Grid);
-        assert_eq!(tuner.moved(Pedal::Two, Some(0.6), false), None);
-    }
-
-    #[test]
-    fn a_resting_pedal_leaves_a_footswitch_tuner_alone() {
-        let mut tuner = on(Pedal::One);
-        tuner.moved(Pedal::One, Some(0.5), false);
-        assert_eq!(tuner.moved(Pedal::One, Some(0.0), false), Some(true));
-        tuner.screen_shown(Screen::Tuner);
-        assert_eq!(tuner.moved(Pedal::One, Some(0.5), true), Some(false));
-        // The close shows while the pedal rests; then a footswitch opens the tuner.
-        tuner.screen_shown(Screen::Grid);
-        tuner.screen_shown(Screen::Tuner);
-        assert_eq!(tuner.moved(Pedal::One, Some(0.0), true), None);
-        assert_eq!(tuner.moved(Pedal::One, Some(0.5), true), None);
-    }
-
-    #[test]
-    fn the_pedal_does_not_wait_for_the_screen() {
-        let mut tuner = on(Pedal::One);
-        tuner.moved(Pedal::One, Some(0.5), false);
-        // A fast rock: the screen still shows no tuner when the toe comes back.
-        assert_eq!(tuner.moved(Pedal::One, Some(0.0), false), Some(true));
-        assert_eq!(tuner.moved(Pedal::One, Some(0.5), false), Some(false));
-        // And back to the heel before the screen hid the tuner: it opens again.
-        assert_eq!(tuner.moved(Pedal::One, Some(0.0), true), Some(true));
+        assert_eq!(tuner.heel(false, false), None);
     }
 
     #[test]

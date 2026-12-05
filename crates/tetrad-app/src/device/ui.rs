@@ -96,6 +96,9 @@ pub enum UiInput {
     Show(Screen),
     /// The device closes a screen and every screen above it: `UiState::hide`.
     Hide(Screen),
+    /// (O) The Pedal Tuner pedal entered (`true`) or left the heel zone. `Device::on_ui` turns
+    /// it into a tuner [`Self::Show`] or [`Self::Hide`] in queue order (`pedal_tuner`).
+    PedalHeel(bool),
     /// Power button edges (`newPowerOnOffEventRead`); the mini long press stays in the input
     /// bridge.
     PowerButton {
@@ -593,6 +596,8 @@ impl Ui {
                 commands.extend(self.view.hide(screen));
                 true
             }
+            // `Device::on_ui` resolves it before the bridge.
+            UiInput::PedalHeel(_) => false,
             UiInput::PowerButton { pressed } => {
                 commands.extend(self.power_button(pressed, state));
                 true

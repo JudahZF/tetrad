@@ -2318,6 +2318,13 @@ impl<P: Platform> Device<P> {
     /// One UI input: tetrad-ui requests become effects, actions and bridge handoffs (w2b-ui M2,
     /// M4). A handoff that fails becomes a notice; the other requests still run.
     fn on_ui(&mut self, input: ui::UiInput) -> Vec<Effect> {
+        let input = match input {
+            ui::UiInput::PedalHeel(heel) => match pedal_tuner::resolve(&mut self.state, heel) {
+                Some(input) => input,
+                None => return Vec::new(),
+            },
+            input => input,
+        };
         let now = self.clock.now();
         let mut effects = Vec::new();
         for request in self.bridges.ui.handle(input, &self.state, now) {
