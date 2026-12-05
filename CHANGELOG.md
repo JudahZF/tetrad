@@ -18,6 +18,8 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Changed
 
+- The device build uses NEON, the SIMD unit of the unit's CPU. Screen drawing code can now
+  do many pixels in one step.
 - Scrolling: a flick is less sensitive. A calm drag no longer keeps the list moving, and a quick
   flick goes less far.
 - Custom mode: a Send MIDI with CC Toggle messages becomes a Send MIDI Toggle. It sends the
