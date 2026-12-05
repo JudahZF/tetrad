@@ -1093,7 +1093,7 @@ fn a_slow_or_held_release_does_not_coast_and_a_press_stops_it() {
     assert!(!ui.animating());
     // Held still after a fast move: the finger stopped before it lifted.
     ui.handle_input(InputEvent::PointerDown { x, y });
-    tick(&mut ui, 2_320);
+    tick(&mut ui, 2_095);
     ui.handle_input(InputEvent::PointerMove { x, y: y - 60 });
     tick(&mut ui, 2_500);
     ui.handle_input(InputEvent::PointerUp { x, y: y - 60 });
