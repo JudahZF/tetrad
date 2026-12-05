@@ -446,6 +446,38 @@ fn expression_moves_send_midi_and_toggle_the_heel() {
     assert!(!input.expression_heel(&state, Pedal::Two));
 }
 
+/// (O) Settings › Device › Pedal Tuner on EXP 1: the heel opens the tuner and the toe closes it.
+#[test]
+fn pedal_tuner_opens_the_tuner_at_the_heel() {
+    use tetrad_app::device::actions::reduce;
+    use tetrad_ui::{SettingId, SettingValue};
+    let (mut input, mut state) = (Input::new(), qc(FootswitchMode::Preset));
+    let on = Action::ChangeSetting {
+        id: SettingId::PedalTuner,
+        value: SettingValue::Choice(1),
+    };
+    let saved = reduce(on, &mut state).unwrap();
+    assert!(saved.contains(&Effect::PedalTunerChanged));
+    let mut tuner = |value| {
+        let event = HalEvent::Expression {
+            pedal: Pedal::One,
+            value,
+        };
+        let effects = hal(&mut input, &mut state, event, ZERO);
+        let shown = effects.into_iter().find_map(|effect| match effect {
+            Effect::Action(Action::ShowTuner(shown)) => Some(shown),
+            _ => None,
+        });
+        if let Some(shown) = shown {
+            state.screen = if shown { Screen::Tuner } else { Screen::Grid };
+        }
+        shown
+    };
+    assert_eq!(tuner(255), None);
+    assert_eq!(tuner(0), Some(true));
+    assert_eq!(tuner(255), Some(false));
+}
+
 /// `CALIBRATE EXP 1` tracks the swept range (5 counts inside each extreme) and confirm
 /// stores it in `ExpressionsSettings`.
 #[test]

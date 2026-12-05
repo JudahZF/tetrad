@@ -93,6 +93,11 @@ impl PedalCalibration {
         (self.min, self.max)
     }
 
+    /// Between [`Self::begin`] and a valid [`Self::finish`] or a new saved range.
+    pub fn is_calibrating(&self) -> bool {
+        self.calibrating
+    }
+
     /// `p = clamp((raw − min) · 1/(max − min), 0, 1)` with no smoothing. `None`
     /// for NaN, which stock drops before dispatch.
     pub fn position(&mut self, raw: i32) -> Option<f32> {

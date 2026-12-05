@@ -227,16 +227,20 @@ impl Input {
             }
             HalEvent::Expression { pedal, value } => {
                 let index = pedal_index(pedal);
+                let calibrating = self.expression[index].is_calibrating();
                 match self.expression[index].position(value) {
                     Some(position) => {
-                        vec![
+                        let mut effects = vec![
                             Effect::PresetMidiOut(Trigger::Expression { pedal, position }),
                             Effect::Action(Action::Expression {
                                 pedal,
                                 position,
                                 from_midi: false,
                             }),
-                        ]
+                        ];
+                        let reading = (!calibrating).then_some(position);
+                        effects.extend(super::pedal_tuner::on_expression(state, pedal, reading));
+                        effects
                     }
                     None => Vec::new(),
                 }
