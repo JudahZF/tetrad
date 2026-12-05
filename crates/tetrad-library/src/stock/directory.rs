@@ -104,11 +104,16 @@ impl SidecarMemo {
         if let Some((old, _)) = self.kept.remove(&file) {
             self.size -= old.len() + path;
         }
-        if self.size + bytes.len() + path > Self::MAX_BYTES {
+        let size = bytes.len() + path;
+        // A sidecar larger than the whole memo is parsed at each read instead.
+        if size > Self::MAX_BYTES {
+            return Ok(texts);
+        }
+        if self.size + size > Self::MAX_BYTES {
             self.kept.clear();
             self.size = 0;
         }
-        self.size += bytes.len() + path;
+        self.size += size;
         self.kept.insert(file, (bytes, texts.clone()));
         Ok(texts)
     }
@@ -742,4 +747,25 @@ pub fn delete_media_folder(
         }
         Ok(removed.into_iter().collect())
     })?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SidecarMemo;
+
+    /// The memo stays within its budget: a sidecar larger than all of it is parsed, not kept.
+    #[test]
+    fn a_sidecar_over_the_budget_is_not_kept() {
+        let mut memo = SidecarMemo::default();
+        let small = br#"{"name": "Lead"}"#.to_vec();
+        let texts = memo.texts("a.json".into(), small).unwrap();
+        assert_eq!(texts.name.as_deref(), Some("Lead"));
+        let note = "x".repeat(SidecarMemo::MAX_BYTES);
+        let large = format!(r#"{{"name": "Big", "description": "{note}"}}"#).into_bytes();
+        let texts = memo.texts("b.json".into(), large).unwrap();
+        assert_eq!(texts.name.as_deref(), Some("Big"));
+        assert!(memo.size <= SidecarMemo::MAX_BYTES, "{}", memo.size);
+        assert!(memo.kept.contains_key(std::path::Path::new("a.json")));
+        assert!(!memo.kept.contains_key(std::path::Path::new("b.json")));
+    }
 }

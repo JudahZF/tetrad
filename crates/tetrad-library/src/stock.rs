@@ -183,11 +183,12 @@ impl StockPreset {
     }
 }
 
-/// The bytes of a `.pb` preset file and of its `.json` sidecar ([`StockLibrary::preset_files`]).
+/// The bytes of a `.pb` preset file and of its `.json` sidecar. Only
+/// [`StockLibrary::preset_files`] makes one, so the bytes passed the size limit of `load`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PresetFiles {
-    pub preset: Vec<u8>,
-    pub sidecar: Option<Vec<u8>>,
+    preset: Vec<u8>,
+    sidecar: Option<Vec<u8>>,
 }
 
 impl PresetFiles {
