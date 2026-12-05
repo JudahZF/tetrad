@@ -16,7 +16,8 @@ use tetrad_services::fake::MemFiles;
 use tetrad_settings::controls::FootswitchMode;
 use tetrad_ui::{
     ActionEdit, BlockTarget, CustomCommand, Gesture, GridPosition, LayoutScope, MappingCommand,
-    MappingScope, ModeKind, SlotAction, SlotEdit, SystemAction, Trigger,
+    MappingScope, MidiMessageKind, MidiOutMessage, ModeKind, SlotAction, SlotEdit, SystemAction,
+    Trigger,
 };
 
 fn boot() -> (Device<Sim>, Media) {
@@ -702,4 +703,40 @@ fn the_toggles_of_one_switch_stay_in_line() {
     switch_a(&mut device, 0);
     assert!(plays(&device, 2));
     assert_ne!(value(&device), a, "on with the block");
+}
+
+/// A Send MIDI switch is named after what its first message does on the pedal of its channel
+/// (Settings → MIDI Pedals); without a pedal it stays "MIDI". A typed label still wins.
+#[test]
+fn send_midi_switches_take_the_pedal_parameter_name() {
+    let (mut device, _media) = boot();
+    let edit = |device: &mut Device<Sim>, edit| {
+        device.push(Event::Custom(CustomCommand::Slot {
+            scope: LayoutScope::Global,
+            page: 0,
+            slot: 1,
+            gesture: Gesture::Press,
+            edit,
+        }));
+        settle(device);
+    };
+    let action = |edit| SlotEdit::Action { index: 0, edit };
+    edit(&mut device, action(ActionEdit::Set(SlotAction::SendMidi)));
+    let pattern = MidiOutMessage {
+        kind: MidiMessageKind::Cc,
+        channel: 1,
+        values: [Some(19), Some(4), None],
+    };
+    edit(&mut device, action(ActionEdit::Messages(vec![pattern])));
+    let b = |device: &Device<Sim>| custom::view(device.state()).unwrap().slots[0].slots[1].clone();
+    assert_eq!(b(&device).label, "MIDI");
+
+    device.push(Event::Mappings(MappingCommand::SetPedal {
+        channel: 1,
+        pedal: Some("strymon/timeline".into()),
+    }));
+    settle(&mut device);
+    let tile = b(&device);
+    assert_eq!(tile.label, "Pattern");
+    assert_eq!(tile.detail, "Timeline · CC 19 = 4 · Ch 1");
 }

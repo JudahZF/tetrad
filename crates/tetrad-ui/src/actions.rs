@@ -161,6 +161,7 @@ impl UiState {
             Control::Extension(control) => return self.extension_control(control),
             Control::Mapping(control) => return self.mapping_control(control),
             Control::Custom(control) => return self.custom_control(control),
+            Control::Pedals(control) => return self.pedals_control(control),
             Control::Theme(index) => {
                 let themes = &self.snapshot.appearance.themes;
                 return (themes.get(usize::from(index)))
@@ -663,6 +664,7 @@ impl UiState {
                 self.support = SupportView::List;
                 self.wifi_domains = false;
                 self.extensions = crate::state::ExtensionsPage::List;
+                self.pedal_channel = None;
                 return self.navigate(Screen::Settings(page));
             }
             SettingControl::ExtensionSettings(index) => {
@@ -1467,6 +1469,10 @@ impl UiState {
             TextTarget::ModelSearch => {
                 self.picker.query = text;
                 self.reset_scroll(ListId::PickerModels);
+                Vec::new()
+            }
+            TextTarget::PedalSearch => {
+                self.search_pedals(text);
                 Vec::new()
             }
             TextTarget::DevicePresetName(preset) => self

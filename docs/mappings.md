@@ -114,6 +114,37 @@ Set it on the Values page.
   mapping, MIDI), on a scene change and on a preset load.
 - Up to 16 fades run at one time. A press past that sets the value at once.
 
+## Pedals on your MIDI channels
+
+Tetrad can say what a Send MIDI message does on your pedals. It uses the pedal library from
+[OpenMIDI](https://github.com/Morningstar-Engineering/openmidi) by Morningstar Engineering and
+its contributors. The library has more than 600 pedals, amps and synths.
+
+1. Open **Settings → Device → MIDI Pedals**.
+2. Tap a channel. Search by brand or model, then tap your pedal. Tap **No pedal** to clear it.
+
+<p align="center">
+  <img src="images/midi-pedals.png" width="600" alt="Settings → MIDI Pedals: a Strymon Timeline on channel 1, a Chase Bliss Ayahuasca on channel 2 and a Boss DD-500 on channel 4">
+</p>
+
+Then:
+
+- The Send MIDI row of a mapping shows what its first message does, for example
+  "Timeline: Pattern".
+- A [Custom mode](footswitch-modes.md#choose-the-actions) switch with a Send MIDI action shows
+  the parameter name, such as "Pattern", when it has no label.
+- The message editor shows what the selected message does, above the list.
+- **PEDAL** in the message editor lists the CCs of the pedal on the message's channel. Tap one
+  to set the message's CC and value. Tap PEDAL again or Back to close the list.
+
+<p align="center">
+  <img src="images/midi-pedal-list.png" width="600" alt="The message editor with PEDAL open: the CCs of a Strymon Timeline, with Pattern (CC 19 = 4) selected">
+</p>
+
+- The pedals are saved on the unit with the global mappings, not in presets.
+- The library comes with Tetrad. Its data can have errors or gaps: check your pedal's manual.
+  To fix an entry, send a change to OpenMIDI.
+
 ## Stock data shows as mappings
 
 Some rows are stock preset data. Tetrad shows them in the list and edits the stock data, so

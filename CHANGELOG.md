@@ -10,6 +10,12 @@ All notable changes to Tetrad are in this file. The version numbers follow
 - Pedal Tuner: rock an expression pedal back to the heel to open the tuner, and forward to
   close it. Turn it on in Settings → Device → Pedal Tuner and choose EXP 1 or EXP 2. You no
   longer need a MIDI cable loop for this ([docs/pedal-tuner.md](docs/pedal-tuner.md)).
+- **MIDI Pedals** (Settings → Device): set the pedal on each MIDI channel from a library of
+  more than 600 pedals, amps and synths (OpenMIDI by Morningstar Engineering). Send MIDI rows
+  and the message editor then say what a message does, such as "Timeline: Pattern". A Custom
+  mode switch with a Send MIDI action shows the parameter name ("Pattern") when it has no
+  label. **PEDAL** in the message editor lists the pedal's CCs to pick from
+  ([docs/mappings.md](docs/mappings.md#pedals-on-your-midi-channels)).
 
 ### Changed
 

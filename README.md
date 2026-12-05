@@ -51,7 +51,9 @@ Your presets sound the same. At every boot you choose Tetrad or stock CorOS.
   pedals, tempo and tap tempo, the tuner, the metronome and the Looper.
 - **Pedal Tuner.** Rock an expression pedal to the heel to open the tuner, and forward to close
   it. See [docs/pedal-tuner.md](docs/pedal-tuner.md).
-- **MIDI.** DIN and USB MIDI in and out, program changes, MIDI clock and Preset MIDI Out.
+- **MIDI.** DIN and USB MIDI in and out, program changes, MIDI clock and Preset MIDI Out. Set
+  the pedal on each MIDI channel, and Send MIDI says what a CC does on it
+  ([docs/mappings.md](docs/mappings.md#pedals-on-your-midi-channels)).
 - **Mappings.** One page (⋮ → Mappings) for what footswitches, pedals, MIDI messages and
   extensions do: scenes, presets, tuner, tap tempo, Looper, block bypass and parameters, and
   Send MIDI. See [docs/mappings.md](docs/mappings.md).
@@ -233,6 +235,11 @@ The name "Tetrad" and the logo have their own terms: see [TRADEMARKS.md](TRADEMA
 
 The IBM Plex Sans fonts in `crates/tetrad-assets/fonts/ibm-plex-sans/` keep their own licence, the
 SIL Open Font License 1.1. See `OFL.txt` in that folder.
+
+The pedal library in `crates/tetrad-openmidi/data/` comes from
+[OpenMIDI](https://github.com/Morningstar-Engineering/openmidi) by Morningstar Engineering and
+its contributors. It keeps its own licence, the Apache License 2.0. See `NOTICE` and `LICENSE`
+in that folder.
 
 Tetrad is an independent, unofficial project. It is not affiliated with, endorsed by or
 supported by Neural DSP Technologies. "Neural DSP", "Quad Cortex", "CorOS" and "Cortex Control"

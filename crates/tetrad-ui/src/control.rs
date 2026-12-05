@@ -487,6 +487,22 @@ pub enum MidiOutControl {
     Remove,
     /// Step a field of the selected message.
     Step(MidiField, i8),
+    /// (O) Open or close the CC list of the selected message's pedal (Settings → MIDI pedals).
+    Pedal,
+    /// (O) Entry n of that list: the message takes its CC and its first value.
+    PedalEntry(u16),
+}
+
+/// (O) Settings → MIDI pedals: the pedal library device on each MIDI channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PedalsControl {
+    /// Choose the pedal of channel 1..=16.
+    Channel(u8),
+    /// Search the library by brand and model.
+    Search,
+    ClearSearch,
+    /// Library device n for the open channel, or no pedal.
+    Pick(Option<u16>),
 }
 
 /// Editable fields of one Preset MIDI Out message (labels `0xa36070..0xa360d8`).
@@ -1021,6 +1037,8 @@ pub enum Control {
     Custom(CustomControl),
     /// Settings → Appearance: pick the theme of row n ([`crate::AppearanceView::themes`]).
     Theme(u16),
+    /// Settings → MIDI pedals ([`PedalsControl`]).
+    Pedals(PedalsControl),
     /// The switches of the Remote page (`screens::remote`): Remote, then its PIN in the ⋮ menu.
     RemoteToggle,
     RemotePinInMenuToggle,

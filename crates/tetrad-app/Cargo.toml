@@ -37,6 +37,7 @@ tetrad-loader.workspace = true
 tetrad-preset.workspace = true
 tetrad-services.workspace = true
 tetrad-settings.workspace = true
+tetrad-openmidi.workspace = true
 tetrad-storage.workspace = true
 tetrad-sys.workspace = true
 tetrad-ui.workspace = true

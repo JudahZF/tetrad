@@ -6,6 +6,7 @@ mod firmware;
 mod io;
 mod ir;
 mod library;
+mod openmidi;
 mod preset_build;
 mod settings;
 mod sharc;
@@ -185,6 +186,11 @@ enum Command {
         #[command(subcommand)]
         command: block::Command,
     },
+    /// Build the pedal library file from an OpenMIDI checkout. Reads only.
+    Openmidi {
+        #[command(subcommand)]
+        command: openmidi::Command,
+    },
     /// Print the embedded TOML capability and evidence report.
     Capabilities,
 }
@@ -347,6 +353,7 @@ fn run(cli: Cli) -> Result<bool> {
         Command::Boot { command } => return boot::run(command),
         Command::Engine { command } => return engine::run(command),
         Command::Block { command } => return block::run(command),
+        Command::Openmidi { command } => return openmidi::run(command),
     }
     Ok(true)
 }

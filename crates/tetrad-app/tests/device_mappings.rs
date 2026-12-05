@@ -383,3 +383,35 @@ fn cc_windows_make_buttons_and_value_maps() {
     midi(&mut device, &[0xb0, 24, 127]);
     assert!(gain(&device) > start);
 }
+
+/// Settings → MIDI Pedals: the pedal on each channel is saved in the global file with the
+/// global mappings and comes back after a reboot; a channel outside 1–16 is refused.
+#[test]
+fn channel_pedals_are_saved_with_the_global_mappings() {
+    let files = MemFiles::default();
+    let media = media();
+    let (mut device, media) = boot(media, &files);
+    let pedal = Some("chasebliss/ayahuasca".to_owned());
+    send(
+        &mut device,
+        MappingCommand::SetPedal {
+            channel: 2,
+            pedal: pedal.clone(),
+        },
+    );
+    send(
+        &mut device,
+        MappingCommand::SetPedal {
+            channel: 17,
+            pedal: pedal.clone(),
+        },
+    );
+    assert!(view(&device).notice.is_some());
+    assert!(files.get(GLOBAL_FILE).is_some());
+
+    drop(device);
+    let (device, _media) = boot(media, &files);
+    let pedals = view(&device).pedals;
+    assert_eq!(pedals[1], pedal);
+    assert_eq!(pedals.iter().flatten().count(), 1);
+}

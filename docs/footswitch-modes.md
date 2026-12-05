@@ -72,7 +72,9 @@ Open the editor with **EDIT** in Gig View, or with the **Footswitches** row of t
    page first.
 6. The trash button of the action editor removes the action. Back returns to the switches.
 7. **Label**: the text of the switch in Gig View. Leave it empty to show the name of the first
-   action.
+   action. For Send MIDI, the name is what the first message does on the pedal of its channel,
+   such as "Pattern" ([MIDI Pedals](mappings.md#pedals-on-your-midi-channels)). Without a
+   pedal, it is "MIDI".
 8. **Colour**: the colour of the switch LED and its Gig View tile. **A** (Auto) takes a colour
    from the first action, such as the scene colour or the block colour.
 9. The trash button above the switches clears the switch.

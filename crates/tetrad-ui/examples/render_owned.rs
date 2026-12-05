@@ -7,7 +7,7 @@ use std::path::Path;
 
 use tetrad_ui::*;
 
-const VIEWS: &str = "preset-grid|dir-filter|dir-folder-menu|dir-gain|numeric|params-tabs|params-bypassed|picker-pin|device-info|licences|licence|diagnostics|diag-dsp|diag-fs|diag-usb|send-report|dir-link|dir-media-delete|dir-media-remove|vd-overwrite|vd-delete|dir-category|dir-captures|dir-irs|dir-list|dir-multi|dir-menu|dir-search|dir-recent|favorites|saveas|savedest|copyscene|gigpreset|grid|scenes|gig|presets|draft|params|picker|media|menu|settings|wifi|updates|io|tuner|looper|looper-empty|tempo|capture|keyboard|block|routing|confirm|choice|stomp|diagram|groups|update-ready|update-confirm|update-install|backups|storage|process|ab|picker-amp|vd-presets|vd-menu|expression|media-capture|capture-tab2|capture-save|power|locked|volume|modes|modes-hybrid|modes-add|brightness|bypass|scene-bypass|factory|about|recovery|resetting|io-out|io-usb|io-ret|io-hp|global-eq|midi-out|midi-edit|assign|edit-stomp|notice|gate|exp-range|account|stomp-bar|nc2|nc2-lost|nc2-ab|eq-presets|eq-preset-menu|io-presets|splitter|nc2-saved|pattern|pattern-2|cab|cab-2|cab-missing|restoring|eq|eq-out|eq-type|geq|geq-2|ir|ir-2|nc|nc-missing|dsp-error|synth-filter|parallax-expanded|mini-midi|storage-quarantine|dir-cloud|dir-cloud-empty|cloud-offline|whats-new|backup-name|backup-menu|paste-option|paste-bar|dir-cloud-multi|preset-metadata|upload-overwrite|capture-overwrite|capture-upload-overwrite|upload-failed|upload-done|add-to-grid|dir-media-edit|dir-ir-exists|download-setlist|download-option|upload-status|upload-batch|upload-batch-ask|details|dir-cloud-ir-multi|cpu-status|eq-off|eq-gate-off|extensions|ext-empty|ext-detail|ext-blocks|ext-detail-mid|ext-detail-end|ext-fault|ext-app|ext-settings|ext-remove|ext-sources|ext-trust|map-menu|map-list|map-global|map-detail|map-learn|map-send|map-actions|map-block|map-toggle|map-values|appearance|remote|remote-menu|boot-selector|bluetooth|custom-gig|custom-edit|custom-action|custom-values|custom-actions|custom-copy|custom-preset|custom-picker|picker-ext";
+const VIEWS: &str = "preset-grid|dir-filter|dir-folder-menu|dir-gain|numeric|params-tabs|params-bypassed|picker-pin|device-info|licences|licence|diagnostics|diag-dsp|diag-fs|diag-usb|send-report|dir-link|dir-media-delete|dir-media-remove|vd-overwrite|vd-delete|dir-category|dir-captures|dir-irs|dir-list|dir-multi|dir-menu|dir-search|dir-recent|favorites|saveas|savedest|copyscene|gigpreset|grid|scenes|gig|presets|draft|params|picker|media|menu|settings|wifi|updates|io|tuner|looper|looper-empty|tempo|capture|keyboard|block|routing|confirm|choice|stomp|diagram|groups|update-ready|update-confirm|update-install|backups|storage|process|ab|picker-amp|vd-presets|vd-menu|expression|media-capture|capture-tab2|capture-save|power|locked|volume|modes|modes-hybrid|modes-add|brightness|bypass|scene-bypass|factory|about|recovery|resetting|io-out|io-usb|io-ret|io-hp|global-eq|midi-out|midi-edit|assign|edit-stomp|notice|gate|exp-range|account|stomp-bar|nc2|nc2-lost|nc2-ab|eq-presets|eq-preset-menu|io-presets|splitter|nc2-saved|pattern|pattern-2|cab|cab-2|cab-missing|restoring|eq|eq-out|eq-type|geq|geq-2|ir|ir-2|nc|nc-missing|dsp-error|synth-filter|parallax-expanded|mini-midi|storage-quarantine|dir-cloud|dir-cloud-empty|cloud-offline|whats-new|backup-name|backup-menu|paste-option|paste-bar|dir-cloud-multi|preset-metadata|upload-overwrite|capture-overwrite|capture-upload-overwrite|upload-failed|upload-done|add-to-grid|dir-media-edit|dir-ir-exists|download-setlist|download-option|upload-status|upload-batch|upload-batch-ask|details|dir-cloud-ir-multi|cpu-status|eq-off|eq-gate-off|extensions|ext-empty|ext-detail|ext-blocks|ext-detail-mid|ext-detail-end|ext-fault|ext-app|ext-settings|ext-remove|ext-sources|ext-trust|map-menu|map-list|map-global|map-detail|map-learn|map-send|map-actions|map-block|map-toggle|map-values|appearance|remote|remote-menu|boot-selector|bluetooth|midi-pedals|midi-pedal-pick|midi-pedal-edit|midi-pedal-list|custom-gig|custom-edit|custom-action|custom-values|custom-actions|custom-copy|custom-preset|custom-picker|picker-ext";
 
 fn fixture() -> Result<UiSnapshot, UiError> {
     let mut s = UiSnapshot {
@@ -631,6 +631,18 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
     if view == "boot-selector" {
         snapshot.boot_selector = Some(true);
     }
+    // Settings → MIDI Pedals, and the editor naming what a message does.
+    if view.starts_with("midi-pedal") {
+        let pedals = &mut snapshot.mappings.pedals;
+        pedals[0] = Some("strymon/timeline".into());
+        pedals[1] = Some("chasebliss/ayahuasca".into());
+        pedals[3] = Some("boss/dd-500".into());
+        snapshot.preset_midi.on_load[1] = MidiOutMessage {
+            kind: MidiMessageKind::Cc,
+            channel: 1,
+            values: [Some(19), Some(4), None],
+        };
+    }
     if view == "bluetooth" {
         snapshot.bluetooth = BluetoothView {
             enabled: true,
@@ -1187,6 +1199,26 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
         }
         "bluetooth" => {
             ui.show(Screen::Settings(SettingsPage::Bluetooth));
+        }
+        "midi-pedals" | "midi-pedal-pick" => {
+            ui.show(Screen::Settings(SettingsPage::MidiPedals));
+            if view == "midi-pedal-pick" {
+                activate(&mut ui, Control::Pedals(PedalsControl::Channel(1)));
+                activate(&mut ui, Control::Pedals(PedalsControl::Search));
+                for key in "strymon".chars() {
+                    activate(&mut ui, Control::Key(Key::Char(key)));
+                }
+                activate(&mut ui, Control::Key(Key::Done));
+            }
+        }
+        "midi-pedal-edit" | "midi-pedal-list" => {
+            ui.show(Screen::MidiOut);
+            let on_load = MidiOutTarget::OnLoad;
+            activate(&mut ui, Control::MidiOut(MidiOutControl::Target(on_load)));
+            activate(&mut ui, Control::MidiOut(MidiOutControl::Select(1)));
+            if view == "midi-pedal-list" {
+                activate(&mut ui, Control::MidiOut(MidiOutControl::Pedal));
+            }
         }
         view if view.starts_with("ext") => {
             ui.show(Screen::Settings(SettingsPage::Extensions));
@@ -2995,6 +3027,7 @@ fn mappings_fixture() -> Result<MappingsView, UiError> {
         focus: None,
         learning: None,
         notice: None,
+        pedals: Default::default(),
     })
 }
 

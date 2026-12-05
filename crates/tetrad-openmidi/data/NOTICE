@@ -1,0 +1,10 @@
+openmidi.tsv is derived from OpenMIDI, a database of device MIDI implementations
+by Morningstar Engineering and its contributors:
+https://github.com/Morningstar-Engineering/openmidi
+
+It is licensed under the Apache License, Version 2.0 (LICENSE in this folder).
+
+Changes: `tetrad-cli openmidi build` converts data/all.json and data/mapping.json of a
+checkout to this tab-separated format. It drops CCs without a number from 0 to 127,
+splits ranges such as "0-127", collapses whitespace, sorts and removes duplicates.
+The commit it was built from is in the header of openmidi.tsv.

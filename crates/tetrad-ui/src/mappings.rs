@@ -302,6 +302,9 @@ pub struct MappingsView {
     /// The last refusal, such as "CC 43 is used by the QC's MIDI map". Cleared by the next
     /// accepted command.
     pub notice: Option<String>,
+    /// The pedal library ID (`tetrad_openmidi`) on each MIDI channel, channel 1 first. Set on
+    /// Settings → MIDI pedals; names what Send MIDI messages do.
+    pub pedals: [Option<String>; 16],
 }
 
 impl MappingsView {
@@ -356,5 +359,10 @@ pub enum MappingCommand {
     Remove {
         scope: MappingScope,
         id: MappingId,
+    },
+    /// The pedal library ID on MIDI channel 1..=16, or no pedal.
+    SetPedal {
+        channel: u8,
+        pedal: Option<String>,
     },
 }

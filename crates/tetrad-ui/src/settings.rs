@@ -630,6 +630,8 @@ pub enum SettingsPage {
     GigViewAccess,
     LatencyCompensation,
     Midi,
+    /// Owned (Tetrad): the pedal on each MIDI channel, from the pedal library (OpenMIDI).
+    MidiPedals,
     AboutContact,
     DeviceInformation,
     SendReport,
@@ -694,6 +696,7 @@ impl SettingsGroup {
                 GigViewAccess,
                 LatencyCompensation,
                 Midi,
+                MidiPedals,
             ],
             Self::Support => &[
                 AboutContact,
@@ -790,6 +793,7 @@ impl SettingsPage {
             Self::GigViewAccess => "Gig View Access",
             Self::LatencyCompensation => "Latency Compensation",
             Self::Midi => "MIDI",
+            Self::MidiPedals => "MIDI Pedals",
             Self::AboutContact => "About and Contact",
             Self::DeviceInformation => "Device Information",
             Self::SendReport => "Send Report",
@@ -927,6 +931,7 @@ impl SettingsPage {
             | Self::Extensions
             | Self::Remote
             | Self::Bluetooth
+            | Self::MidiPedals
             | Self::BootSelector
             | Self::Ssh
             | Self::ExtensionSettings

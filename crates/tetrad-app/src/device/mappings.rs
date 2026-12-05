@@ -16,6 +16,7 @@
 //! is the behaviour from before modes.
 
 pub(super) mod mode;
+pub(super) mod pedals;
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -36,6 +37,7 @@ use tetrad_ui::{
 };
 
 use self::mode::{Input, Mode, Param, Source, Target, Window};
+use self::pedals::Pedals;
 use super::extensions::FiredTrigger;
 use super::preset::PresetEdit;
 use super::{Action, Effect, PresetRef, State, fade};
@@ -176,19 +178,24 @@ enum LooperDef {
 struct StoredList {
     format: u32,
     mappings: Vec<Stored>,
+    /// Global file only: the pedal on each MIDI channel. An older Tetrad ignores it.
+    #[serde(default, skip_serializing_if = "Pedals::is_empty")]
+    pedals: Pedals,
 }
 
-fn encode(mappings: &[Stored]) -> Vec<u8> {
+/// A preset field (no pedals) or the global file.
+fn encode(mappings: &[Stored], pedals: &Pedals) -> Vec<u8> {
     let list = StoredList {
         format: FORMAT,
         mappings: mappings.to_vec(),
+        pedals: pedals.clone(),
     };
     serde_json::to_vec(&list).expect("mappings serialize")
 }
 
 /// A stored list of `scope`. Presets and the global file can come from anywhere (shared
 /// presets, backups), so rows that the page could not make are dropped.
-fn decode(bytes: &[u8], scope: MappingScope) -> Result<Vec<Stored>, String> {
+fn decode(bytes: &[u8], scope: MappingScope) -> Result<(Vec<Stored>, Pedals), String> {
     let mut list: StoredList = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     if list.format != FORMAT {
         return Err(format!("format {} is not supported", list.format));
@@ -210,7 +217,7 @@ fn decode(bytes: &[u8], scope: MappingScope) -> Result<Vec<Stored>, String> {
                 .is_none_or(|action| action_allowed(scope, &stored.trigger, action).is_ok())
             && mode_allowed(stored).is_ok()
     });
-    Ok(list.mappings)
+    Ok((list.mappings, list.pedals.checked()))
 }
 
 /// An old footswitch mapping of the loaded preset (Tetrad 0.1.0-alpha.10 and earlier), for the
@@ -269,7 +276,9 @@ pub(super) fn without_footswitch_rows(state: &State) -> Option<PresetEdit> {
     let mut list = preset_list(state);
     let count = list.len();
     list.retain(|stored| !matches!(stored.trigger, StoredTrigger::Stomp { .. }));
-    (list.len() != count).then(|| PresetEdit::Mappings((!list.is_empty()).then(|| encode(&list))))
+    (list.len() != count).then(|| {
+        PresetEdit::Mappings((!list.is_empty()).then(|| encode(&list, &Pedals::default())))
+    })
 }
 
 /// The loaded preset's Tetrad mappings as stored.
@@ -277,6 +286,7 @@ fn preset_list(state: &State) -> Vec<Stored> {
     (state.current.as_ref())
         .and_then(|current| current.preset.unknown.bytes_field(TETRAD_MAPPINGS_FIELD))
         .and_then(|bytes| decode(&bytes, MappingScope::Preset).ok())
+        .map(|(list, _)| list)
         .unwrap_or_default()
 }
 
@@ -315,6 +325,8 @@ pub struct Step {
 #[derive(Debug, Default)]
 pub struct Mappings {
     global: Vec<Stored>,
+    /// The pedal on each MIDI channel, saved with [`Self::global`].
+    pedals: Pedals,
     /// The loaded preset's Tetrad mappings, decoded at `preset_revision`.
     preset: Vec<Stored>,
     preset_revision: Option<u64>,
@@ -339,14 +351,20 @@ pub struct Mappings {
 }
 
 impl Mappings {
+    /// The pedal on each MIDI channel (Settings → MIDI Pedals).
+    pub(in crate::device) fn pedals(&self) -> &Pedals {
+        &self.pedals
+    }
+
     /// The stored global mappings, read at start-up. A bad file is reported and ignored.
     pub fn load_global(&mut self, bytes: Option<&[u8]>) -> Option<String> {
         self.loaded = true;
         self.view_stale = true;
         match bytes.map(|bytes| decode(bytes, MappingScope::Global)) {
             None => None,
-            Some(Ok(mappings)) => {
+            Some(Ok((mappings, pedals))) => {
                 self.global = mappings;
+                self.pedals = pedals;
                 None
             }
             Some(Err(error)) => Some(format!("{GLOBAL_FILE}: {error}")),
@@ -363,6 +381,7 @@ impl Mappings {
         let preset = (state.current.as_ref())
             .and_then(|current| current.preset.unknown.bytes_field(TETRAD_MAPPINGS_FIELD))
             .and_then(|bytes| decode(&bytes, MappingScope::Preset).ok())
+            .map(|(list, _)| list)
             .unwrap_or_default();
         self.rekey(MappingScope::Preset, &preset);
         self.preset = preset;
@@ -849,6 +868,13 @@ impl Mappings {
                 Step::default()
             }
             MappingCommand::Remove { scope, id } => self.remove(scope, &id, state),
+            MappingCommand::SetPedal { channel, pedal } => match self.pedals.set(channel, pedal) {
+                Ok(()) => Step {
+                    effects: Vec::new(),
+                    save_global: Some(encode(&self.global, &self.pedals)),
+                },
+                Err(reason) => self.refuse(reason),
+            },
         }
     }
 
@@ -1243,7 +1269,7 @@ impl Mappings {
     fn store(&mut self, scope: MappingScope, list: Vec<Stored>) -> Step {
         self.view_stale = true;
         self.rekey(scope, &list);
-        let bytes = (!list.is_empty()).then(|| encode(&list));
+        let bytes = (!list.is_empty()).then(|| encode(&list, &Pedals::default()));
         match scope {
             MappingScope::Preset => {
                 let unchanged = list == self.preset;
@@ -1260,7 +1286,7 @@ impl Mappings {
                 self.global = list;
                 Step {
                     effects: Vec::new(),
-                    save_global: Some(encode(&self.global)),
+                    save_global: Some(encode(&self.global, &self.pedals)),
                 }
             }
         }
@@ -1342,6 +1368,7 @@ impl Mappings {
             focus: self.focus.clone(),
             learning: self.learning.clone(),
             notice: self.notice.clone(),
+            pedals: self.pedals.view(),
         }
     }
 }
@@ -1897,6 +1924,7 @@ pub(super) fn message_text(message: &MidiOutMessage) -> String {
 fn action_text(
     state: &State,
     midi: &PresetMidiView,
+    pedals: &Pedals,
     trigger: &StoredTrigger,
     action: &StoredAction,
 ) -> (String, String) {
@@ -1921,10 +1949,16 @@ fn action_text(
             let messages = midi_out_target(trigger)
                 .map(|target| midi.messages(target))
                 .unwrap_or_default();
+            // The pedal's words for the first message when its channel has a pedal.
+            let text = |message| {
+                pedals
+                    .describe(message)
+                    .unwrap_or_else(|| message_text(message))
+            };
             let detail = match messages {
                 [] => "No messages yet: tap Edit messages".into(),
-                [one] => message_text(one),
-                [first, rest @ ..] => format!("{} +{}", message_text(first), rest.len()),
+                [one] => text(one),
+                [first, rest @ ..] => format!("{} +{}", text(first), rest.len()),
             };
             ("Send MIDI".into(), detail)
         }
@@ -2177,7 +2211,7 @@ impl Mappings {
         let action = stored.action.as_ref();
         let (trigger_label, trigger_detail) = trigger_text(trigger, extension_triggers);
         let (action_label, action_detail) = action.map_or_else(Default::default, |action| {
-            action_text(state, midi, trigger, action)
+            action_text(state, midi, &self.pedals, trigger, action)
         });
         let parts = action.map(|action| self.row_parts(state, stored, action, key));
         let (mode, modes, fields, summary, response) = match parts {
@@ -2412,7 +2446,7 @@ mod tests {
             {"trigger":{"kind":"stomp","stomp":1},"action":{"kind":"block","row":0,"column":2,
                 "model":1,"target":{"kind":"bypass"}}}
         ]}"#;
-        let preset = decode(json, MappingScope::Preset).unwrap();
+        let (preset, _) = decode(json, MappingScope::Preset).unwrap();
         let triggers: Vec<_> = preset.iter().map(|stored| stored.trigger.clone()).collect();
         assert_eq!(
             triggers,
@@ -2422,7 +2456,7 @@ mod tests {
             ]
         );
         // Global lists take only MIDI triggers and no block actions.
-        let global = decode(json, MappingScope::Global).unwrap();
+        let (global, _) = decode(json, MappingScope::Global).unwrap();
         assert_eq!(global.len(), 1);
     }
 
@@ -2444,7 +2478,7 @@ mod tests {
                 "mode":{{"kind":"follow","min":1,"max":0,"pickup":true}},"window":{{"low":10,"high":20}}}}
         ]}}"#
         );
-        let rows = decode(json.as_bytes(), MappingScope::Preset).unwrap();
+        let (rows, _) = decode(json.as_bytes(), MappingScope::Preset).unwrap();
         let modes: Vec<_> = rows
             .iter()
             .map(|stored| (stored.mode, stored.window))
@@ -2464,7 +2498,7 @@ mod tests {
             ]
         );
         // The old percent is never written again.
-        let written = String::from_utf8(encode(&rows)).unwrap();
+        let written = String::from_utf8(encode(&rows, &Pedals::default())).unwrap();
         assert!(!written.contains("\"value\":60"), "{written}");
     }
 }

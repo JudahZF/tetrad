@@ -1691,6 +1691,7 @@ pub(crate) mod tests {
             focus: None,
             learning: None,
             notice: None,
+            pedals: Default::default(),
         }
     }
 

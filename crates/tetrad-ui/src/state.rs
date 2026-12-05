@@ -65,6 +65,8 @@ pub(crate) enum TextTarget {
     PresetDetails,
     LibrarySearch,
     ModelSearch,
+    /// (O) Settings → MIDI pedals: search the pedal library by brand and model.
+    PedalSearch,
     WifiPassword(String),
     CaptureName,
     StompLabel(Footswitch),
@@ -100,7 +102,7 @@ impl TextTarget {
             Self::PresetRename(_) | Self::StompLabel(_) | Self::SlotLabel(..) => "Edit name",
             Self::PresetDetails => "Name your Preset",
             Self::SetlistName => "Name your Setlist",
-            Self::LibrarySearch | Self::ModelSearch => "Search for ...",
+            Self::LibrarySearch | Self::ModelSearch | Self::PedalSearch => "Search for ...",
             Self::WifiPassword(_) | Self::LoginPassword(_) => "Password",
             Self::SshPassword => "SSH Password",
             Self::CaptureName => "Name your Neural Capture",
@@ -160,7 +162,7 @@ impl TextTarget {
             Self::DirectoryName(edit) => edit.limits(),
             Self::SceneLabel | Self::StompLabel(_) => (0, 20),
             Self::SlotLabel(..) => (0, 16),
-            Self::LibrarySearch | Self::ModelSearch => (0, 40),
+            Self::LibrarySearch | Self::ModelSearch | Self::PedalSearch => (0, 40),
             Self::WifiPassword(_) => (8, 63),
             Self::LoginEmail => (3, 254),
             Self::LoginPassword(_) => (1, 128),
@@ -737,6 +739,11 @@ pub struct UiState {
     pub(crate) knob_tap: Option<(KnobIndex, u64)>,
     /// Preset MIDI Out: the target whose message editor is open, and its selected message.
     pub(crate) midi_edit: Option<(MidiOutTarget, usize)>,
+    /// (O) The message editor lists the CCs of the selected message's pedal.
+    pub(crate) midi_pedal: bool,
+    /// (O) Settings → MIDI pedals: the channel whose pedal is being chosen, and the search.
+    pub(crate) pedal_channel: Option<u8>,
+    pub(crate) pedal_query: String,
     /// A confirmed factory reset runs: the locked progress screen covers everything.
     pub(crate) resetting: bool,
     /// Neural Capture calibration tab and save page draft.
@@ -832,6 +839,9 @@ impl Default for UiState {
             expression_param: None,
             knob_tap: None,
             midi_edit: None,
+            midi_pedal: false,
+            pedal_channel: None,
+            pedal_query: String::new(),
             resetting: false,
             capture: crate::screens::CaptureUi::default(),
             power: PowerState::Awake,
@@ -2469,6 +2479,10 @@ impl UiState {
             if std::mem::take(&mut self.wifi_domains) {
                 return Vec::new();
             }
+            // The pedal chooser goes back to the channels.
+            if self.pedal_channel.take().is_some() {
+                return Vec::new();
+            }
             match std::mem::take(&mut self.support) {
                 SupportView::List => {}
                 SupportView::Licence(_) => return vec![UiCommand::ShowLicence { package: None }],
@@ -2552,6 +2566,10 @@ impl UiState {
         }
         if self.editing_block().is_some() || self.editing_site().is_some() {
             return vec![UiCommand::ClearBlockSelection];
+        }
+        // The pedal's CC list goes back to the editor.
+        if self.screen() == Screen::MidiOut && std::mem::take(&mut self.midi_pedal) {
+            return Vec::new();
         }
         // The editor goes back to the matrix; opened from a mapping or a Custom mode slot,
         // it closes to that page.
