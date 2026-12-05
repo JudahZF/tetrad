@@ -197,6 +197,8 @@ pub struct CustomComboView {
 pub struct CustomPageView {
     pub slots: [CustomSlotView; CUSTOM_SLOTS],
     pub combos: Vec<CustomComboView>,
+    /// THIS PRESET (and what plays) only: the loaded preset skips the page.
+    pub off: bool,
 }
 
 impl CustomPageView {
@@ -264,6 +266,11 @@ impl CustomModeView {
         &self.playing
     }
 
+    /// The pages that play now: not off in THIS PRESET.
+    pub fn playing_pages(&self) -> usize {
+        self.playing.iter().filter(|page| !page.off).count()
+    }
+
     pub fn slot(&self, scope: LayoutScope, page: u8, slot: usize) -> Option<&CustomSlotView> {
         self.layout(scope)?.get(usize::from(page))?.slots.get(slot)
     }
@@ -309,6 +316,12 @@ pub enum CustomCommand {
         slot: u8,
     },
     Page(PageStep),
+    /// THIS PRESET: page changes play page `page`, or skip it while the preset is loaded. The
+    /// last page that is on stays on.
+    PresetPage {
+        page: u8,
+        on: bool,
+    },
 }
 
 /// An edit of one slot.

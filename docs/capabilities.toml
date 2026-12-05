@@ -115,7 +115,7 @@ gaps = "Tested on one unit over USB audio: gain, saturator, slapback, a 187 ms a
 
 [[capability]]
 id = "custom_footswitch_mode"
-what = "The Custom footswitch mode, in the place of Stomp mode: 4 pages of ten switches (A–D, Down, E–H, Tap); a press, a double press or a combo of two adjacent switches runs up to eight actions (system, page, block, preset, Send MIDI and extension commands, each with a Mappings mode); page 1 plays the preset's Stomp-mode data; LEDs, a Gig View page, an editor with copy, move and copy page, Mappings control, a stored layout (format 2) and per-preset switches."
+what = "The Custom footswitch mode, in the place of Stomp mode: 4 pages of ten switches (A–D, Down, E–H, Tap); a press, a double press or a combo of two adjacent switches runs up to eight actions (system, page, block, preset, Send MIDI and extension commands, each with a Mappings mode); page 1 plays the preset's Stomp-mode data; LEDs, a Gig View page, an editor with copy, move and copy page, Mappings control, a stored layout (format 2), per-preset switches and pages a preset turns off."
 tested = "unit"
 gaps = "Tested on the test unit and on the units of a few testers. Not tested on a unit: double presses and combos. Switch latency is not measured."
 

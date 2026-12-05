@@ -5,6 +5,12 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ## Unreleased
 
+### Added
+
+- Custom mode: turn a page off for one preset. In THIS PRESET, tap **PAGE ON** to make it
+  **PAGE OFF**. While the preset is loaded, page changes skip that page. One page at least
+  stays on ([docs/footswitch-modes.md](docs/footswitch-modes.md#pages-for-one-preset)).
+
 ### Changed
 
 - Scrolling: a flick is less sensitive. A calm drag no longer keeps the list moving, and a quick

@@ -304,6 +304,9 @@ struct Page {
     slots: [Slot; CUSTOM_SLOTS],
     /// At most one per pair, each with an action.
     combos: Vec<Combo>,
+    /// THIS PRESET only: page changes skip the page while the preset is loaded. At least one
+    /// page of a layout stays on.
+    off: bool,
 }
 
 impl Page {
@@ -397,6 +400,10 @@ struct StoredLayout {
     slots: Vec<StoredEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     combos: Vec<StoredCombo>,
+    /// THIS PRESET's pages that are off, 0-based ([`Page::off`]). A Tetrad without it plays
+    /// every page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    off_pages: Vec<u8>,
 }
 
 /// [`ACTIVE_FILE`].
@@ -540,6 +547,7 @@ impl CustomMode {
         let Some(own) = (self.preset_layout.as_ref()).and_then(|layout| layout.get(index)) else {
             return playing;
         };
+        playing.off = own.off;
         for (slot, mine) in playing.slots.iter_mut().zip(&own.slots) {
             if !mine.press.actions.is_empty() || mine.press.stock {
                 (slot.press, slot.colour) = (mine.press.clone(), mine.colour);
@@ -555,6 +563,28 @@ impl CustomMode {
             playing.combos.push(combo.clone());
         }
         playing
+    }
+
+    /// The loaded preset plays `page`: it is in range and not off in THIS PRESET.
+    fn plays(&self, page: u8) -> bool {
+        let off = (self.preset_layout.as_ref())
+            .and_then(|layout| layout.get(usize::from(page)))
+            .is_some_and(|page| page.off);
+        page < tetrad_ui::CUSTOM_PAGES && !off
+    }
+
+    /// The first page from `page` (wrapping, in the direction of `step`) that the loaded preset
+    /// plays; `page` itself when none does.
+    fn playing_from(&self, page: u8, step: PageStep) -> u8 {
+        let pages = tetrad_ui::CUSTOM_PAGES;
+        let next = |page: u8| match step {
+            PageStep::Previous => (page + pages - 1) % pages,
+            _ => (page + 1) % pages,
+        };
+        std::iter::successors(Some(page), |&page| Some(next(page)))
+            .take(usize::from(pages))
+            .find(|&page| self.plays(page))
+            .unwrap_or(page)
     }
 
     /// When a waiting footswitch press is due: call [`expire`] then.
@@ -592,10 +622,15 @@ fn encode(layout: &[Page]) -> Vec<u8> {
             })
         })
         .collect();
+    let off_pages = (0..)
+        .zip(layout)
+        .filter(|(_, data)| data.off)
+        .map(|(page, _)| page);
     serde_json::to_vec_pretty(&StoredLayout {
         format: LAYOUT_FORMAT,
         slots,
         combos,
+        off_pages: off_pages.collect(),
     })
     .expect("a layout encodes")
 }
@@ -631,6 +666,16 @@ fn decode(bytes: &[u8]) -> Result<(Vec<Page>, usize), String> {
             _ => dropped += 1,
         }
     }
+    for page in stored.off_pages {
+        match layout.get_mut(usize::from(page)) {
+            Some(page) => page.off = true,
+            None => dropped += 1,
+        }
+    }
+    // Every page off is not a layout Tetrad writes: all of them play.
+    if layout.iter().all(|page| page.off) {
+        layout.iter_mut().for_each(|page| page.off = false);
+    }
     Ok((layout, dropped))
 }
 
@@ -663,6 +708,8 @@ pub fn sync(state: &mut State) {
     if layout != custom.preset_layout {
         custom.gestures.clear();
         custom.preset_layout = layout;
+        // A preset load or an edit can turn the current page off: the next page it plays.
+        custom.page = custom.playing_from(custom.page, PageStep::Next);
     }
 }
 
@@ -708,7 +755,7 @@ pub fn follow_mode(state: &mut State) -> Vec<Effect> {
     }
     let mut effects = match on {
         true => {
-            state.custom.page = 0;
+            state.custom.page = state.custom.playing_from(0, PageStep::Next);
             state.custom.gestures.clear();
             state.performance.footswitch.overlay = None;
             Vec::new()
@@ -826,12 +873,14 @@ pub fn turn(state: &mut State, step: PageStep) -> Vec<Effect> {
     if !state.performance.footswitch.custom {
         return Vec::new();
     }
-    let page = state.custom.page;
-    state.custom.gestures.clear();
-    state.custom.page = match step {
-        PageStep::Next => (page + 1) % pages,
-        PageStep::Previous => (page + pages - 1) % pages,
-        PageStep::Go(page) if page < pages => page,
+    let custom = &mut state.custom;
+    let page = custom.page;
+    custom.gestures.clear();
+    // The pages that are off in THIS PRESET are skipped; a Go to one does nothing.
+    custom.page = match step {
+        PageStep::Next => custom.playing_from((page + 1) % pages, step),
+        PageStep::Previous => custom.playing_from((page + pages - 1) % pages, step),
+        PageStep::Go(to) if custom.plays(to) => to,
         PageStep::Go(_) => page,
     };
     vec![Effect::Present]
@@ -1328,7 +1377,11 @@ pub fn command(state: &mut State, command: CustomCommand, presets: PresetSlots) 
                 if let Some(page) = layout.get(usize::from(from)).cloned()
                     && let Some(target) = layout.get_mut(usize::from(to))
                 {
-                    *target = page;
+                    // Whether the page is on stays with the page.
+                    *target = Page {
+                        off: target.off,
+                        ..page
+                    };
                 }
                 Ok(())
             })
@@ -1340,6 +1393,18 @@ pub fn command(state: &mut State, command: CustomCommand, presets: PresetSlots) 
             gesture,
             edit,
         } => edit_slot(state, scope, (page, slot, gesture), edit, presets),
+        CustomCommand::PresetPage { page, on } => {
+            change(state, LayoutScope::Preset, Vec::new(), |layout| {
+                let Some(data) = layout.get_mut(usize::from(page)) else {
+                    return Ok(());
+                };
+                data.off = !on;
+                match layout.iter().all(|page| page.off) {
+                    true => Err("One page at least stays on".into()),
+                    false => Ok(()),
+                }
+            })
+        }
     };
     step.unwrap_or_else(|reason| {
         state.custom.notice = Some(reason);
@@ -1666,7 +1731,9 @@ fn change(
         }
         LayoutScope::Preset => {
             effects.extend(stock::store(state, &layout));
-            state.custom.preset_layout = Some(layout);
+            let custom = &mut state.custom;
+            custom.preset_layout = Some(layout);
+            custom.page = custom.playing_from(custom.page, PageStep::Next);
             None
         }
     };
@@ -1975,7 +2042,11 @@ fn page_view(state: &State, data: &Page, page: u8) -> CustomPageView {
             }
         })
         .collect();
-    CustomPageView { slots, combos }
+    CustomPageView {
+        slots,
+        combos,
+        off: data.off,
+    }
 }
 
 /// One press, double press or combo of a switch, with the switch's colour choice for its

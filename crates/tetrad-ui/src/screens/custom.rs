@@ -178,7 +178,7 @@ pub(super) fn gig_header(l: &mut Layout, custom: &CustomModeView, right: i32) {
     l.control(
         page,
         Control::Custom(CustomControl::NextPage),
-        custom.pages > 1,
+        custom.playing_pages() > 1,
         format!("PAGE {text}"),
         Look::Area,
     );
@@ -197,7 +197,8 @@ pub(super) fn gig_header(l: &mut Layout, custom: &CustomModeView, right: i32) {
 }
 
 /// The slot editor: the layout tabs, COPY, MOVE and CLEAR in the header; the page tabs and
-/// COPY PAGE (and, for THIS PRESET, REMOVE) under it; the ten switches; the selected switch.
+/// COPY PAGE (and, for THIS PRESET, PAGE ON / PAGE OFF) under it; the ten switches; the
+/// selected switch. A page that is off in THIS PRESET has a dimmed tab.
 pub(super) fn layout(ui: &UiState, l: &mut Layout) {
     let p = l.palette;
     let Some(custom) = &ui.snapshot.custom else {
@@ -350,6 +351,13 @@ pub(super) fn layout(ui: &UiState, l: &mut Layout) {
             text,
             page == edit.page,
         );
+        if layout.get(usize::from(page)).is_some_and(|page| page.off) {
+            let veil = Look::Veil {
+                color: p.canvas,
+                alpha: 150,
+            };
+            l.push(Rect::new(x, 58, width, 42), "", veil);
+        }
     }
     let combo = combo_tab(edit, layout.get(usize::from(edit.page)));
     let combo_text = match edit.gesture {
@@ -391,6 +399,20 @@ pub(super) fn layout(ui: &UiState, l: &mut Layout) {
     let Some(page) = layout.get(usize::from(edit.page)) else {
         return;
     };
+    if edit.scope == LayoutScope::Preset {
+        let (text, style) = match page.off {
+            false => ("PAGE ON", ButtonStyle::Inset),
+            true => ("PAGE OFF", ButtonStyle::Danger),
+        };
+        l.button_in(
+            Rect::new(688, 58, 104, 42),
+            Control::Custom(CustomControl::PageOn),
+            true,
+            text,
+            style,
+            CAPTION,
+        );
+    }
     let bounds = |index: usize| tile_bounds(index, EDIT_TOP, EDIT_TILE, 94);
     // A switch of THIS PRESET without actions plays the ALL PRESETS switch: it shows dimmed.
     let global = (edit.scope == LayoutScope::Preset)
@@ -994,6 +1016,18 @@ impl UiState {
                     edit,
                 })]
             }
+            C::PageOn => match custom
+                .layout(scope)
+                .and_then(|layout| layout.get(usize::from(page)))
+            {
+                Some(data) if scope == LayoutScope::Preset => {
+                    vec![UiCommand::Custom(CustomCommand::PresetPage {
+                        page,
+                        on: data.off,
+                    })]
+                }
+                _ => Vec::new(),
+            },
             C::Copy | C::Move | C::CopyPage => {
                 let wanted = match control {
                     C::Copy => CustomPending::Copy { page, slot },
@@ -1305,6 +1339,7 @@ pub(crate) mod tests {
         let page = CustomPageView {
             slots: page,
             combos: Vec::new(),
+            off: false,
         };
         let slots = vec![Default::default(), page];
         CustomModeView {
