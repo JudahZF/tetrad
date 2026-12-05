@@ -204,19 +204,13 @@ impl<P: Platform> Device<P> {
             _ => {}
         }
         self.sync_bluetooth_midi();
-        use tetrad_services::exec::Files;
         let bytes = serde_json::to_vec(&Stored {
             enabled,
             host_mode,
             midi,
         })
         .unwrap_or_default();
-        let files = self.platform.services().files();
-        let path = Path::new(SETTINGS_FILE);
-        let saved = (path.parent())
-            .map_or(Ok(()), |dir| files.create_dirs(dir))
-            .and_then(|()| files.write_atomic(path, &bytes));
-        if let Err(error) = saved {
+        if let Err(error) = self.save_owned(Path::new(SETTINGS_FILE), &bytes) {
             self.notice(
                 Subsystem::Bluetooth,
                 format!("Bluetooth not saved: {error}"),
@@ -344,14 +338,8 @@ impl<P: Platform> Device<P> {
     }
 
     fn save_bonds(&mut self) {
-        use tetrad_services::exec::Files;
         let bytes = serde_json::to_vec_pretty(&self.bridges.bluetooth.bonds).unwrap_or_default();
-        let files = self.platform.services().files();
-        let path = Path::new(BONDS_FILE);
-        let saved = (path.parent())
-            .map_or(Ok(()), |dir| files.create_dirs(dir))
-            .and_then(|()| files.write_atomic(path, &bytes));
-        if let Err(error) = saved {
+        if let Err(error) = self.save_owned(Path::new(BONDS_FILE), &bytes) {
             self.notice(Subsystem::Bluetooth, format!("bonds not saved: {error}"));
         }
     }
