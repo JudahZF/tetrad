@@ -5,6 +5,11 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ## Unreleased
 
+## [0.1.2](https://github.com/JudahZF/tetrad/releases/tag/v0.1.2) (2026-12-05)
+
+A unit on 0.1.0 or 0.1.1 gets this release from its own Tetrad Updates (Settings → Tetrad →
+Tetrad Updates, CHECK TETRAD).
+
 ### Added
 
 - Pedal Tuner: rock an expression pedal back to the heel to open the tuner, and forward to
