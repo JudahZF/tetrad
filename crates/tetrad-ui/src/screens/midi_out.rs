@@ -921,4 +921,32 @@ mod tests {
             Some(crate::state::Overlay::Info { .. })
         ));
     }
+
+    /// (O) The pedal list belongs to the open editor: when another screen replaces the
+    /// editor without Back (a footswitch shows Gig View), the next editor opens on its
+    /// messages.
+    #[test]
+    fn the_pedal_list_closes_with_its_editor() {
+        let mut snapshot = UiSnapshot::default();
+        snapshot.preset_midi.footswitches[0] = vec![cc(3, 0, 0)];
+        snapshot.mappings.pedals[2] = Some("chasebliss/ayahuasca".into());
+        let mut ui = UiState::new();
+        ui.set_snapshot(snapshot).expect("valid snapshot");
+        ui.navigate(Screen::MidiOut);
+        let target = MidiOutTarget::Footswitch(Footswitch::A);
+        let activate = |ui: &mut UiState, control| ui.handle_input(InputEvent::Activate(control));
+        activate(&mut ui, Control::MidiOut(MidiOutControl::Target(target)));
+        activate(&mut ui, Control::MidiOut(MidiOutControl::Pedal));
+        assert!(ui.midi_pedal);
+        ui.show(Screen::Gig);
+        // A Send MIDI slot opens the editor again on the same message.
+        ui.midi_edit = Some((target, 0));
+        ui.navigate(Screen::MidiOut);
+        assert!(!ui.midi_pedal);
+        // A screen on top (the tuner) keeps it.
+        activate(&mut ui, Control::MidiOut(MidiOutControl::Pedal));
+        ui.show(Screen::Tuner);
+        ui.hide(Screen::Tuner);
+        assert_eq!((ui.screen(), ui.midi_pedal), (Screen::MidiOut, true));
+    }
 }
