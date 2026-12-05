@@ -640,6 +640,66 @@ pub(crate) enum Gesture {
     },
 }
 
+impl Gesture {
+    /// The context the gesture acts in. No wildcard arm: each new gesture names its scope.
+    fn scope(&self) -> Scope {
+        match self {
+            Self::Idle
+            | Self::Press { .. }
+            | Self::Scroll { .. }
+            | Self::Swipe { .. }
+            | Self::DragSetting { .. }
+            | Self::DragTempo { .. }
+            | Self::DragMode { .. } => Scope::Shown,
+            // A drop moves or removes the block of the preset the drag began in.
+            Self::DragBlock { .. } => Scope::Preset,
+            // A knob drag carries its start value, a value of one scene and one block.
+            Self::DragKnob { .. }
+            | Self::DragParam { .. }
+            | Self::GroupSteps { .. }
+            | Self::DragEditor { .. } => Scope::Block,
+        }
+    }
+}
+
+/// (O) The context a piece of transient UI state belongs to. The state is dropped when its
+/// context ends: [`UiState::drop_ended`] runs after each snapshot and each screen change. So
+/// new transient state names its scope once, in [`Gesture::scope`] or `drop_ended`, and does
+/// not need a reset at each place its context can change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scope {
+    /// Lasts while its target shows: [`UiState::revalidate_gesture`] ends it.
+    Shown,
+    /// Lasts while this screen is open. A screen on top of it keeps it.
+    Screen(Screen),
+    /// Ends when another preset file or slot loads.
+    Preset,
+    /// [`Self::Preset`], and also ends on a scene change or another block selection.
+    Block,
+}
+
+/// The parts of the snapshot that the [`Scope`]s compare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ScopeKey {
+    preset: (u64, Option<u64>, Option<BankSlot>),
+    scene: SceneIndex,
+    block: Option<GridPosition>,
+}
+
+impl ScopeKey {
+    fn of(snapshot: &UiSnapshot) -> Self {
+        Self {
+            preset: (
+                snapshot.preset_load,
+                snapshot.preset_id,
+                snapshot.preset_slot,
+            ),
+            scene: snapshot.selected_scene,
+            block: snapshot.selected_block,
+        }
+    }
+}
+
 /// The knob a [`Gesture::DragKnob`] turns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KnobTarget {
@@ -1034,11 +1094,9 @@ impl UiState {
         self.follow_mappings(&old.mappings);
         self.page = self.page.min(self.last_page());
         self.param_page = self.param_page.min(self.last_param_page());
+        self.drop_ended(ScopeKey::of(&old));
+        // A press acts on one row of a list: a changed list ends it.
         let stale = match self.gesture {
-            Gesture::DragKnob { .. }
-            | Gesture::DragParam { .. }
-            | Gesture::GroupSteps { .. }
-            | Gesture::DragEditor { .. } => selection_changed,
             Gesture::Press {
                 control: Some(Control::Wifi(WifiControl::Network(_))),
                 ..
@@ -1171,6 +1229,7 @@ impl UiState {
             self.cancel_pointer();
             self.stack.truncate(index);
         }
+        self.drop_ended(ScopeKey::of(&self.snapshot));
         self.tuner_transition(was_tuner)
     }
 
@@ -1218,6 +1277,36 @@ impl UiState {
     }
 
     /// Cancel the gesture only when its target no longer exists.
+    /// Drops the transient state whose [`Scope`] ended since `before` (the snapshot's key
+    /// before a change; on a screen change it is the current key).
+    fn drop_ended(&mut self, before: ScopeKey) {
+        if self.ended(self.gesture.scope(), before) {
+            self.cancel_pointer();
+        }
+        if self.ended(Scope::Screen(Screen::MidiOut), before) {
+            self.midi_pedal = false;
+        }
+        if self.ended(
+            Scope::Screen(Screen::Settings(SettingsPage::MidiPedals)),
+            before,
+        ) {
+            self.pedal_channel = None;
+        }
+        if self.ended(Scope::Screen(Screen::Looper), before) {
+            self.looper_swap = None;
+        }
+    }
+
+    fn ended(&self, scope: Scope, before: ScopeKey) -> bool {
+        let now = ScopeKey::of(&self.snapshot);
+        match scope {
+            Scope::Shown => false,
+            Scope::Screen(screen) => !self.stack.contains(&screen),
+            Scope::Preset => now.preset != before.preset,
+            Scope::Block => now != before,
+        }
+    }
+
     fn revalidate_gesture(&mut self) {
         let valid = match self.gesture {
             Gesture::Idle | Gesture::Press { control: None, .. } => true,
@@ -2434,6 +2523,7 @@ impl UiState {
                 }
             }
         }
+        self.drop_ended(ScopeKey::of(&self.snapshot));
         self.tuner_transition(was_tuner)
     }
 
@@ -2442,9 +2532,7 @@ impl UiState {
         if self.stack.len() > 1 {
             self.stack.pop();
         }
-        if self.screen() != Screen::Looper {
-            self.looper_swap = None;
-        }
+        self.drop_ended(ScopeKey::of(&self.snapshot));
         self.tuner_transition(was_tuner)
     }
 
