@@ -151,8 +151,10 @@ pub struct CustomActionView {
     pub fields: Vec<ValueField>,
     /// The values on one line: "25 % ↔ 60 %".
     pub summary: String,
-    /// The messages of a Send MIDI action.
+    /// The messages of a Send MIDI action. In Toggle mode: the A list.
     pub messages: Vec<MidiOutMessage>,
+    /// The B list of a Send MIDI action in Toggle mode: every second press sends it.
+    pub messages_b: Vec<MidiOutMessage>,
 }
 
 /// One slot as the editor and Gig View show it: one press, double press or combo of a switch.
@@ -362,6 +364,8 @@ pub enum ActionEdit {
     Mode(ModeKind),
     /// A stepper tap on a [`ValueField`], as [`crate::MappingCommand::StepField`].
     Field { field: FieldId, ticks: i32 },
-    /// The messages of a Send MIDI action.
+    /// The messages of a Send MIDI action (its A list in Toggle mode).
     Messages(Vec<MidiOutMessage>),
+    /// The B list of a Send MIDI action ([`CustomActionView::messages_b`]).
+    MessagesB(Vec<MidiOutMessage>),
 }

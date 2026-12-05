@@ -147,9 +147,12 @@ struct Act {
     /// `None`: the first mode the action allows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mode: Option<Mode>,
-    /// Send MIDI only.
+    /// Send MIDI only. In Toggle mode: the A list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     messages: Vec<StoredMessage>,
+    /// (O) Send MIDI in Toggle mode: the B list, sent by every second press.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    messages_b: Vec<StoredMessage>,
     /// The preset's stock Stomp data ([`stock`]): never in a layout field, and a press plays
     /// it through the stock stomp path.
     #[serde(skip)]
@@ -162,6 +165,7 @@ impl Act {
             action,
             mode: None,
             messages: Vec::new(),
+            messages_b: Vec::new(),
             stock: false,
         }
     }
@@ -169,11 +173,43 @@ impl Act {
     /// The stored mode, or the first one the action allows.
     fn mode(&self) -> Mode {
         self.mode.unwrap_or_else(|| {
-            let kind = (mode::modes(Source::Press, target(&self.action)).first())
+            let kind = (modes(&self.action).first())
                 .copied()
                 .unwrap_or(ModeKind::OnPress);
             Mode::fresh(kind, 1.0, 0.0)
         })
+    }
+
+    /// A Send MIDI in Toggle mode: a press sends A or B, by [`CustomMode::toggled`].
+    fn midi_toggle(&self) -> bool {
+        self.action == StoredAction::SendMidi && matches!(self.mode, Some(Mode::Toggle { .. }))
+    }
+
+    /// (O) A Send MIDI with CC Toggle messages, from before Send MIDI had a Toggle mode,
+    /// becomes a Toggle that does the same: A sends each CC Toggle's MAX VALUE (the first
+    /// press, as before) and B its MIN VALUE. The other messages are in both lists.
+    fn upgrade_cc_toggle(&mut self) {
+        let old = self.action == StoredAction::SendMidi
+            && !self.midi_toggle()
+            && self.messages_b.is_empty()
+            && (self.messages.iter()).any(|message| message.kind == StoredKind::CcToggle);
+        if !old {
+            return;
+        }
+        let list = |part: usize| {
+            (self.messages.iter())
+                .map(|message| match message.kind {
+                    StoredKind::CcToggle => StoredMessage {
+                        kind: StoredKind::Cc,
+                        channel: message.channel,
+                        values: [message.values[0], message.values[part], None],
+                    },
+                    _ => *message,
+                })
+                .collect()
+        };
+        (self.messages, self.messages_b) = (list(2), list(1));
+        self.mode = Some(Mode::fresh(ModeKind::Toggle, 1.0, 0.0));
     }
 
     fn valid(&self) -> bool {
@@ -182,15 +218,25 @@ impl Act {
             StoredAction::Block { row, column, .. } => mappings::position(*row, *column).is_some(),
             _ => true,
         };
-        let modes = mode::modes(Source::Press, target(&self.action));
+        let modes = modes(&self.action);
         let mode = (self.mode).is_none_or(|mode| modes.contains(&mode.kind()) && mode.valid());
-        action
-            && mode
-            && self.messages.len() <= MAX_MESSAGES
-            && self.messages.iter().all(|message| {
-                (1..=16).contains(&message.channel)
-                    && message.values.iter().flatten().all(|v| *v < 128)
-            })
+        let list = |messages: &[StoredMessage]| {
+            messages.len() <= MAX_MESSAGES
+                && messages.iter().all(|message| {
+                    (1..=16).contains(&message.channel)
+                        && message.values.iter().flatten().all(|v| *v < 128)
+                })
+        };
+        action && mode && list(&self.messages) && list(&self.messages_b)
+    }
+}
+
+/// The modes an action of a switch may use, the default first. (O) A Send MIDI can also
+/// toggle between its A and B lists; a Mappings Send MIDI (a stock list) cannot.
+fn modes(action: &StoredAction) -> &'static [ModeKind] {
+    match action {
+        StoredAction::SendMidi => &[ModeKind::OnPress, ModeKind::Toggle],
+        action => mode::modes(Source::Press, target(action)),
     }
 }
 
@@ -206,7 +252,7 @@ struct Binding {
     stock: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     label: Option<String>,
-    /// Format 1, read only ([`Binding::upgrade`]): one action, a parameter's percent and a
+    /// Format 1, read only ([`Binding::upgrade_format1`]): one action, a parameter's percent and a
     /// bypass's momentary flag.
     #[serde(default, skip_serializing)]
     action: Option<StoredAction>,
@@ -222,7 +268,7 @@ impl Binding {
     /// A format 1 action becomes the first action, with the mode that does what it did: a
     /// parameter's percent is Set, a momentary bypass and a Looper button (held while the
     /// switch is held) are Momentary.
-    fn upgrade(&mut self) {
+    fn upgrade_format1(&mut self) {
         let Some(action) = self.action.take() else {
             return;
         };
@@ -249,6 +295,13 @@ impl Binding {
                 ..Act::new(action)
             });
         }
+    }
+
+    /// Every stored upgrade: format 1 ([`Binding::upgrade_format1`]) and CC Toggle lists
+    /// ([`Act::upgrade_cc_toggle`]).
+    fn upgrade(&mut self) {
+        self.upgrade_format1();
+        self.actions.iter_mut().for_each(Act::upgrade_cc_toggle);
     }
 
     fn valid(&self) -> bool {
@@ -473,8 +526,9 @@ pub struct CustomMode {
     held: [Option<Held>; CUSTOM_SLOTS],
     /// Footswitch presses that wait for a second press or a combo partner.
     gestures: Gestures,
-    /// (page, slot, gesture, action) whose CC Toggle messages send the low value next. A
-    /// combo is keyed on its lower switch.
+    /// (page, slot, gesture, action) of the Send MIDI actions that a toggle press turned on:
+    /// a Toggle sends its B list next, a CC Toggle message its MIN VALUE. The tile shows them
+    /// engaged. A combo is keyed on its lower switch.
     toggled: HashSet<(u8, u8, Gesture, u8)>,
     last_tap: Option<Duration>,
     /// Commands of the running extensions, for the Command action.
@@ -1035,6 +1089,14 @@ pub fn act(state: &mut State, slot: u8, index: u8) -> Vec<Effect> {
         let toggle_to = held
             .toggle_to
             .or_else(|| played.then(|| toggled(state, &action)).flatten());
+        // The stock list flips its CC Toggles ([`tetrad_midi::ToggleState`]); the tile
+        // follows it. Both start again on a preset load.
+        let key = (held.page, slot, held.gesture, index);
+        let cc_toggle =
+            (action.messages.iter()).any(|message| message.kind == StoredKind::CcToggle);
+        if played && cc_toggle && !state.custom.toggled.remove(&key) {
+            state.custom.toggled.insert(key);
+        }
         if let Some(held) = state.custom.held[usize::from(slot)].as_mut() {
             held.toggle_to = toggle_to;
         }
@@ -1173,9 +1235,16 @@ fn run(state: &mut State, key: (u8, u8, Gesture, u8), act: &Act, toggle_to: Opti
             Ran::press(vec![effect])
         }
         StoredAction::SendMidi => {
+            // `low`: the second press of a toggle. A Toggle sends its B list then; a CC
+            // Toggle message its MIN VALUE.
             let low = state.custom.toggled.contains(&key);
-            let mut has_toggle = false;
-            let effects = (act.messages.iter())
+            let mut has_toggle = act.midi_toggle();
+            let list = if has_toggle && low {
+                &act.messages_b
+            } else {
+                &act.messages
+            };
+            let effects = (list.iter())
                 .flat_map(|stored| {
                     let message = ui_message(stored);
                     has_toggle |= message.kind == MidiMessageKind::CcToggle;
@@ -1530,7 +1599,11 @@ enum ActionChange {
         action: StoredAction,
         mode: Mode,
     },
-    Messages(Vec<StoredMessage>),
+    /// The A (or only) list, or with `b` the B list, of a Send MIDI.
+    Messages {
+        b: bool,
+        messages: Vec<StoredMessage>,
+    },
 }
 
 impl ActionChange {
@@ -1559,10 +1632,14 @@ impl ActionChange {
                     act.mode = Some(mode);
                 }
             }
-            ActionChange::Messages(messages) => {
+            ActionChange::Messages { b, messages } => {
                 let act = data.actions.get_mut(index);
                 if let Some(act) = act.filter(|act| act.action == StoredAction::SendMidi) {
-                    act.messages = messages;
+                    *(if b {
+                        &mut act.messages_b
+                    } else {
+                        &mut act.messages
+                    }) = messages;
                 }
             }
         }
@@ -1599,7 +1676,7 @@ fn action_edit(
         (ActionEdit::Remove, Some(_)) => ActionChange::Remove,
         (_, None) => return Ok(None),
         (ActionEdit::Mode(kind), Some(act)) => {
-            if !mode::modes(Source::Press, target(&act.action)).contains(&kind) {
+            if !modes(&act.action).contains(&kind) {
                 return Err(format!(
                     "{} does not fit this action",
                     mappings::mode_label(kind)
@@ -1632,12 +1709,19 @@ fn action_edit(
                 mode,
             }
         }
-        (ActionEdit::Messages(messages), Some(_)) => {
-            if messages.len() > MAX_MESSAGES {
-                return Err(format!("An action sends at most {MAX_MESSAGES} messages"));
-            }
-            ActionChange::Messages(messages.iter().map(stored_message).collect())
+        (ActionEdit::Messages(messages) | ActionEdit::MessagesB(messages), Some(_))
+            if messages.len() > MAX_MESSAGES =>
+        {
+            return Err(format!("An action sends at most {MAX_MESSAGES} messages"));
         }
+        (ActionEdit::Messages(messages), Some(_)) => ActionChange::Messages {
+            b: false,
+            messages: messages.iter().map(stored_message).collect(),
+        },
+        (ActionEdit::MessagesB(messages), Some(_)) => ActionChange::Messages {
+            b: true,
+            messages: messages.iter().map(stored_message).collect(),
+        },
     };
     Ok(Some(change))
 }
@@ -1874,6 +1958,8 @@ struct ViewInputs {
     fades: Vec<(Site, u32, u32)>,
     /// The pedal on each MIDI channel: it names Send MIDI tiles.
     pedals: super::mappings::pedals::Pedals,
+    /// [`CustomMode::toggled`]: a Send MIDI toggle tile shows its state.
+    toggled: HashSet<(u8, u8, Gesture, u8)>,
 }
 
 impl ViewInputs {
@@ -1899,6 +1985,7 @@ impl ViewInputs {
             times: custom.gestures.times(),
             fades: state.fades.targets().collect(),
             pedals: state.midi_pedals.clone(),
+            toggled: custom.toggled.clone(),
         }
     }
 
@@ -1918,6 +2005,7 @@ impl ViewInputs {
             && self.layout == custom.layout
             && self.preset_layout == custom.preset_layout
             && self.pedals == state.midi_pedals
+            && self.toggled == custom.toggled
     }
 }
 
@@ -2012,7 +2100,7 @@ pub fn leds(state: &State) -> [Option<CustomLed>; CUSTOM_SLOTS] {
         let data = &playing.slots[index];
         let first = data.press.actions.first()?;
         let at = (page, index as u8, Gesture::Press);
-        let (_, _, colour, engaged, _) = describe(state, at, first, data.colour);
+        let (_, _, colour, engaged, _) = describe(state, at, 0, first, data.colour);
         Some(CustomLed {
             rgb: colour,
             engaged,
@@ -2066,15 +2154,16 @@ fn binding_view(
             ..CustomSlotView::default()
         };
     };
-    let (label, detail, colour, engaged, available) = describe(state, at, first, swatch);
+    let (label, detail, colour, engaged, available) = describe(state, at, 0, first, swatch);
     let detail = match data.actions.len() {
         1 => detail,
         count => format!("{detail} · +{}", count - 1),
     };
     CustomSlotView {
         action: ui_action(&first.action),
-        actions: (data.actions.iter())
-            .filter_map(|act| action_view(state, at, act))
+        actions: (0..)
+            .zip(&data.actions)
+            .filter_map(|(index, act)| action_view(state, at, index, act))
             .collect(),
         label: data.label.clone().unwrap_or(label),
         custom_label: data.label.clone(),
@@ -2088,8 +2177,13 @@ fn binding_view(
 }
 
 /// One action as the editor shows it, with its mode as the Mappings page shows a row's.
-fn action_view(state: &State, at: (u8, u8, Gesture), act: &Act) -> Option<CustomActionView> {
-    let (label, detail, _, _, available) = describe(state, at, act, None);
+fn action_view(
+    state: &State,
+    at: (u8, u8, Gesture),
+    index: u8,
+    act: &Act,
+) -> Option<CustomActionView> {
+    let (label, detail, _, _, available) = describe(state, at, index, act, None);
     let param = act_param(state, act);
     let block = matches!(act.action, StoredAction::Block { .. });
     let target = (Source::Press, target(&act.action));
@@ -2100,10 +2194,13 @@ fn action_view(state: &State, at: (u8, u8, Gesture), act: &Act) -> Option<Custom
         detail,
         available,
         mode: Some(parts.mode),
-        modes: parts.modes,
+        modes: (modes(&act.action).iter())
+            .map(|&kind| mappings::mode_view(kind, target.0, target.1))
+            .collect(),
         fields: parts.fields,
         summary: parts.summary,
         messages: act.messages.iter().map(ui_message).collect(),
+        messages_b: act.messages_b.iter().map(ui_message).collect(),
     })
 }
 
@@ -2129,11 +2226,12 @@ fn ui_action(stored: &StoredAction) -> Option<SlotAction> {
     })
 }
 
-/// Label, detail, colour, engaged and available of an action at (page, slot, gesture). A held
-/// press shows engaged.
+/// Label, detail, colour, engaged and available of action `index` at (page, slot, gesture). A
+/// held press shows engaged, and so does a Send MIDI toggle that is on.
 fn describe(
     state: &State,
     (page, slot, gesture): (u8, u8, Gesture),
+    index: u8,
     data: &Act,
     swatch: Option<u8>,
 ) -> (String, String, [u8; 3], bool, bool) {
@@ -2240,8 +2338,13 @@ fn describe(
                 0 | 1 => detail,
                 count => format!("{detail} +{}", count - 1),
             };
+            let detail = match data.midi_toggle() {
+                true => format!("{detail} · Toggle"),
+                false => detail,
+            };
             let label = entry.map_or_else(|| "MIDI".into(), |(_, entry)| entry.name.to_owned());
-            (label, detail, PALETTE[5], held, true)
+            let on = (state.custom.toggled).contains(&(page, slot, gesture, index));
+            (label, detail, PALETTE[5], held || on, true)
         }
         StoredAction::Command { key, command } => {
             let choice = (state.custom.commands.iter())
@@ -2349,13 +2452,16 @@ mod tests {
             colour: Some(2),
             double: Some(tuner.clone()),
         };
+        let cc = |value| StoredMessage {
+            kind: StoredKind::Cc,
+            channel: 3,
+            values: [Some(20), Some(value), None],
+        };
         layout[3].slots[0].press = Binding {
             actions: vec![Act {
-                messages: vec![StoredMessage {
-                    kind: StoredKind::CcToggle,
-                    channel: 3,
-                    values: [Some(20), Some(0), Some(127)],
-                }],
+                mode: Some(Mode::fresh(ModeKind::Toggle, 1.0, 0.0)),
+                messages: vec![cc(127)],
+                messages_b: vec![cc(0)],
                 ..Act::new(StoredAction::SendMidi)
             }],
             ..Binding::default()
@@ -2382,6 +2488,88 @@ mod tests {
         );
         assert_eq!(decode(bad.as_bytes()).unwrap().1, 2);
         assert!(decode(br#"{"format":3,"slots":[]}"#).is_err());
+    }
+
+    /// A Send MIDI with a CC Toggle, from before Send MIDI had a Toggle mode, reads as a Toggle
+    /// that sends the same: the MAX VALUE first (A), then the MIN VALUE (B). The other
+    /// messages go in both lists. A stored Toggle keeps its CC Toggles.
+    #[test]
+    fn cc_toggle_lists_upgrade_to_send_midi_toggles() {
+        let old = br#"{"format":2,"slots":[
+            {"page":0,"slot":0,"actions":[{"action":{"kind":"sendMidi"},"messages":[
+                {"kind":"ccToggle","channel":2,"values":[20,0,127]},
+                {"kind":"pc","channel":2,"values":[null,null,5]}]}]},
+            {"page":0,"slot":1,"actions":[{"action":{"kind":"sendMidi"},
+                "mode":{"kind":"toggle","a":1.0,"b":0.0},"messages":[
+                {"kind":"ccToggle","channel":2,"values":[21,0,127]}]}]}
+        ]}"#;
+        let (layout, dropped) = decode(old).unwrap();
+        assert_eq!(dropped, 0);
+        let act = &layout[0].slots[0].press.actions[0];
+        assert!(act.midi_toggle());
+        let pc = StoredMessage {
+            kind: StoredKind::Pc,
+            channel: 2,
+            values: [None, None, Some(5)],
+        };
+        let cc = |value| StoredMessage {
+            kind: StoredKind::Cc,
+            channel: 2,
+            values: [Some(20), Some(value), None],
+        };
+        assert_eq!(act.messages, [cc(127), pc]);
+        assert_eq!(act.messages_b, [cc(0), pc]);
+        let kept = &layout[0].slots[1].press.actions[0];
+        assert_eq!(kept.messages[0].kind, StoredKind::CcToggle);
+        assert!(kept.messages_b.is_empty());
+        assert_eq!(decode(&encode(&layout)).unwrap(), (layout, 0));
+    }
+
+    /// A Send MIDI Toggle sends A, then B, and so on. Its tile and LED show it on after A.
+    #[test]
+    fn send_midi_toggles_send_a_then_b_and_show_their_state() {
+        use tetrad_hal::platform::{Platform, Product};
+        use tetrad_settings::device::{DeviceSettings, Hardware};
+        use tetrad_settings::{SettingsFileId, SettingsStorage};
+        struct NoFiles;
+        impl SettingsStorage for NoFiles {
+            fn read(&self, _: SettingsFileId) -> std::io::Result<Option<Vec<u8>>> {
+                Ok(None)
+            }
+            fn write(&mut self, _: SettingsFileId, _: &[u8]) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn remove(&mut self, _: SettingsFileId) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let (settings, _) = DeviceSettings::load(&NoFiles, Hardware::QuadCortex).unwrap();
+        let mut state = State::new(Product::QuadCortex, Platform::QcOriginal, settings);
+        let cc = |value| StoredMessage {
+            kind: StoredKind::Cc,
+            channel: 1,
+            values: [Some(20), Some(value), None],
+        };
+        let act = Act {
+            mode: Some(Mode::fresh(ModeKind::Toggle, 1.0, 0.0)),
+            messages: vec![cc(127)],
+            messages_b: vec![cc(0)],
+            ..Act::new(StoredAction::SendMidi)
+        };
+        let sent = |message: &StoredMessage| -> Vec<Effect> {
+            (super::super::midi::out_messages(&ui_message(message), false).into_iter())
+                .map(Effect::ExtensionMidiOut)
+                .collect()
+        };
+        let at = (0, 4, Gesture::Press);
+        let key = (0, 4, Gesture::Press, 0);
+        let engaged = |state: &State| describe(state, at, 0, &act, None).3;
+        assert!(!engaged(&state));
+        assert_eq!(run(&mut state, key, &act, None).press, sent(&cc(127)));
+        assert!(engaged(&state), "on after A");
+        assert_eq!(run(&mut state, key, &act, None).press, sent(&cc(0)));
+        assert!(!engaged(&state), "off after B");
+        assert_eq!(run(&mut state, key, &act, None).press, sent(&cc(127)));
     }
 
     /// A format 1 file reads as before: its one action is the first action, with the mode that

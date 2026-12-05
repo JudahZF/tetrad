@@ -216,11 +216,13 @@ fn title(target: MidiOutTarget) -> String {
             page,
             slot,
             gesture,
+            b,
             ..
         } => format!(
-            "{} · page {}",
+            "{} · page {}{}",
             crate::gesture_name(slot, gesture),
-            u16::from(page) + 1
+            u16::from(page) + 1,
+            if b { " · B" } else { "" }
         ),
     }
 }
@@ -234,10 +236,14 @@ fn messages(ui: &UiState, target: MidiOutTarget) -> &[MidiOutMessage] {
             slot,
             gesture,
             action,
+            b,
         } => (ui.snapshot.custom.as_ref())
             .and_then(|custom| custom.binding(scope, page, slot, gesture))
             .and_then(|slot| slot.actions.get(usize::from(action)))
-            .map_or(&[][..], |action| &action.messages),
+            .map_or(&[][..], |action| match b {
+                true => &action.messages_b,
+                false => &action.messages,
+            }),
         target => ui.snapshot.preset_midi.messages(target),
     }
 }
@@ -733,7 +739,12 @@ impl UiState {
                 slot,
                 gesture,
                 action,
+                b,
             } => {
+                let edit = match b {
+                    true => crate::ActionEdit::MessagesB(messages),
+                    false => crate::ActionEdit::Messages(messages),
+                };
                 vec![UiCommand::Custom(crate::CustomCommand::Slot {
                     scope,
                     page,
@@ -741,7 +752,7 @@ impl UiState {
                     gesture,
                     edit: crate::SlotEdit::Action {
                         index: action,
-                        edit: crate::ActionEdit::Messages(messages),
+                        edit,
                     },
                 })]
             }

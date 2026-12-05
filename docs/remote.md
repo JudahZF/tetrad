@@ -111,7 +111,8 @@ part of Tetrad. You do not need an extension. It is in the place of the stock St
   - Each action has a **Mode** and **Values**, as a row of [Mappings](#mappings) has. For
     example, a parameter can **Set** a value, **Toggle** between A and B, be **Momentary**, or
     **Step**. Use − and + to change a value (Shift steps 10). Some actions have one fixed mode.
-  - **Messages** (up to 12) for a Send MIDI action.
+  - **Messages** (up to 12) for a Send MIDI action. In **Toggle**, **Messages A** and
+    **Messages B**: the first press sends A, the next press sends B.
   - **Label** (at most 16 characters; empty uses the name of the first action) and **Colour**
     (Auto or one of the eight).
   - **Copy to** or **Swap with** another switch on any page, and **Clear**.

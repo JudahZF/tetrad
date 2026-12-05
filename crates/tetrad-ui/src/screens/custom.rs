@@ -680,8 +680,10 @@ fn action_page(
     l.push(Rect::new(685, 18, 1, 24), "", Look::Fill(p.section));
     caption(l, 56, "Action");
     let midi = action.is_some_and(|action| action.action == SlotAction::SendMidi);
+    // A Send MIDI Toggle has two lists: A, then B on the next press.
+    let toggle = midi && action.is_some_and(toggles);
     let third = midi || action.is_some_and(|action| !action.fields.is_empty());
-    let rows = if third { 3 } else { 2 };
+    let rows = 2 + u32::from(third) + u32::from(toggle);
     let panel = Rect::new(8, EDITOR_Y, 784, rows * EDITOR_ROW);
     l.panel(panel, p.panel, 8.0, None);
     let row = Rect::new(panel.x, panel.y, panel.width, EDITOR_ROW);
@@ -728,10 +730,24 @@ fn action_page(
     let third = Rect::new(panel.x, mode.bottom(), panel.width, EDITOR_ROW);
     if midi {
         divider(l, mode);
-        let messages = Control::Custom(CustomControl::Messages);
-        l.control(third, messages, true, "EDIT MESSAGES", Look::Area);
-        label(l, third, "Edit messages");
-        chevron(l, third);
+        let lists: &[(bool, &str, &str)] = match toggle {
+            true => &[
+                (false, "EDIT MESSAGES A", "Messages A (first press)"),
+                (true, "EDIT MESSAGES B", "Messages B (next press)"),
+            ],
+            false => &[(false, "EDIT MESSAGES", "Edit messages")],
+        };
+        let mut row = third;
+        for &(b, id, text) in lists {
+            if b {
+                divider(l, row);
+                row = Rect::new(panel.x, row.bottom(), panel.width, EDITOR_ROW);
+            }
+            let messages = Control::Custom(CustomControl::Messages(b));
+            l.control(row, messages, true, id, Look::Area);
+            label(l, row, text);
+            chevron(l, row);
+        }
     } else if !rows.fields.is_empty() {
         divider(l, mode);
         values_row(l, rows, third);
@@ -755,6 +771,14 @@ fn action_page(
     };
     let note = fit(&note, CAPTION, footer.width as f32);
     l.text(footer, note, CAPTION, color, Align::Left);
+}
+
+/// A Send MIDI in Toggle mode: it has an A and a B list.
+fn toggles(action: &CustomActionView) -> bool {
+    action
+        .mode
+        .as_ref()
+        .is_some_and(|mode| mode.kind == ModeKind::Toggle)
 }
 
 /// What a waiting copy or move needs (`true`), else the last refusal (`false`).
@@ -1078,9 +1102,10 @@ impl UiState {
             {
                 send(SlotEdit::SetColour(swatch))
             }
-            C::Messages
+            C::Messages(b)
                 if open.is_some_and(|index| {
-                    selected.actions[usize::from(index)].action == SlotAction::SendMidi
+                    let action = &selected.actions[usize::from(index)];
+                    action.action == SlotAction::SendMidi && (!b || toggles(action))
                 }) =>
             {
                 let target = MidiOutTarget::Slot {
@@ -1089,12 +1114,13 @@ impl UiState {
                     slot,
                     gesture,
                     action: open.unwrap_or_default(),
+                    b,
                 };
                 self.midi_edit = Some((target, 0));
                 self.navigate(Screen::MidiOut)
             }
             C::Clear => send(SlotEdit::Clear),
-            C::Label | C::Colour(_) | C::Messages => Vec::new(),
+            C::Label | C::Colour(_) | C::Messages(_) => Vec::new(),
         }
     }
 
@@ -1310,6 +1336,7 @@ pub(crate) mod tests {
                     fields: Vec::new(),
                     summary: String::new(),
                     messages: Vec::new(),
+                    messages_b: Vec::new(),
                 },
                 CustomActionView {
                     action: SlotAction::Block {
@@ -1328,6 +1355,7 @@ pub(crate) mod tests {
                     }],
                     summary: "6.5".into(),
                     messages: Vec::new(),
+                    messages_b: Vec::new(),
                 },
             ],
             label: "Green Drive".into(),

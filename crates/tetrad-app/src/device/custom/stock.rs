@@ -88,7 +88,10 @@ fn stocked(actions: &[Act], preset: &Preset) -> Vec<bool> {
         .map(|act| {
             let stock = leading
                 && match act.action {
-                    StoredAction::SendMidi => !send && !act.messages.is_empty(),
+                    // A Toggle's two lists do not fit the one stock list.
+                    StoredAction::SendMidi => {
+                        !send && !act.messages.is_empty() && !act.midi_toggle()
+                    }
                     // Stock toggles the blocks before it sends the MIDI list.
                     StoredAction::Block { row, column, .. } => {
                         !send

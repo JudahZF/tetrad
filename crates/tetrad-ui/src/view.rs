@@ -1807,6 +1807,8 @@ pub enum MidiOutTarget {
         slot: u8,
         gesture: crate::Gesture,
         action: u8,
+        /// The B list of a Send MIDI in Toggle mode ([`crate::CustomActionView::messages_b`]).
+        b: bool,
     },
 }
 

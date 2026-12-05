@@ -2048,6 +2048,7 @@ pub(super) fn mode_view(kind: ModeKind, source: Source, target: Target) -> ModeV
         (ModeKind::Set, _, Source::Load) => "Sets the value when the preset loads",
         (ModeKind::Set, ..) => "Each press sets the value",
         (ModeKind::Toggle, Target::Parameter, _) => "Each press swaps A and B",
+        (ModeKind::Toggle, Target::SendMidi, _) => "Sends A, then B on the next press",
         (ModeKind::Toggle, _, Source::Load) => "Switches when the preset loads",
         (ModeKind::Toggle, ..) => "Each press switches on and off",
         (ModeKind::Momentary, Target::Parameter, _) => "Held: the value; released: as before",
