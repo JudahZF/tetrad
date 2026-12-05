@@ -2,7 +2,7 @@
 //!
 //! These tests enforce repository-wide constraints directly in `cargo test` instead of relying on
 //! prose instructions: workspace `unsafe` lints, pure library crate I/O boundaries, non-blocking
-//! device reducer code, early `ZenUI` process naming, POSIX sh compatibility for BusyBox ash 1.23
+//! device reducer code, owned file writes that honour bring-up `--persist`, early `ZenUI` process naming, POSIX sh compatibility for BusyBox ash 1.23
 //! boot scripts, absence of stock binaries/data, and UI theme palette discipline.
 
 use std::collections::BTreeSet;
@@ -268,6 +268,51 @@ fn device_reducer_has_no_blocking_io_or_sleep() {
     assert!(
         violations.is_empty(),
         "blocking call on device reducer path:\n{}",
+        violations.join("\n")
+    );
+}
+
+/// Device code writes a Tetrad-owned file only through `Device::save_owned` (or `write_file`),
+/// which a bring-up run without `--persist` refuses. A hand-rolled `create_dirs` +
+/// `write_atomic` skipped that check: the Pedal Tuner, Custom mode, Mappings, Bluetooth and
+/// theme files were all written by no-persist bring-up runs.
+#[test]
+fn device_owned_writes_go_through_save_owned() {
+    let device_dir = repo_root().join("crates/tetrad-app/src/device");
+    let mut files = Vec::new();
+    collect_rs_files(&device_dir, &mut files);
+    // Each is gated before it writes: `handoff_refusal` (Boot Selector), `boot_refusal`
+    // (legacy capture migration in media.rs), `refusal` of `Effect::Service` (services/), and
+    // the community block IDs, which are saved through a `Platform`, not a `Device`.
+    const GATED_ELSEWHERE: &[&str] = &["boot_selector.rs", "media.rs", "community.rs"];
+    let mut violations = Vec::new();
+    for file in files {
+        let rel = file.strip_prefix(&device_dir).unwrap().to_string_lossy();
+        if GATED_ELSEWHERE.contains(&rel.as_ref()) || rel.starts_with("services/") {
+            continue;
+        }
+        let lines = production_lines(&file);
+        let save_owned = (rel == "mod.rs")
+            .then(|| {
+                lines
+                    .iter()
+                    .position(|(_, code)| code.contains("fn save_owned("))
+            })
+            .flatten();
+        for (index, (line_no, code)) in lines.iter().enumerate() {
+            // The one allowed call sits a few lines into `save_owned`'s own body.
+            let inside_save_owned =
+                save_owned.is_some_and(|start| (start..start + 20).contains(&index));
+            if code.contains("write_atomic(") && !inside_save_owned {
+                violations.push(format!("crates/tetrad-app/src/device/{rel}:{line_no}"));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "an owned file is written with `write_atomic`, so a bring-up run without --persist \
+         writes it; call `self.save_owned(path, bytes)` or `self.write_file(path, bytes, \
+         failure)` instead:\n{}",
         violations.join("\n")
     );
 }
