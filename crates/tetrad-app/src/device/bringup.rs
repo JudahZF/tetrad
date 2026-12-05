@@ -453,9 +453,6 @@ impl RunOptions {
             Effect::StoreDownload(_) if !self.persist => {
                 Some("a Downloads store without --persist")
             }
-            Effect::PedalTunerChanged if !self.persist => {
-                Some("a Pedal Tuner settings write without --persist")
-            }
             Effect::PresetUploaded { .. } if !self.persist => {
                 Some("a preset sidecar write without --persist")
             }

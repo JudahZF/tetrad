@@ -164,18 +164,12 @@ impl<P: Platform> Device<P> {
             (true, false) => self.stop_remote(None),
             (false, _) => {}
         }
-        use tetrad_services::exec::Files;
-        let files = self.platform.services().files();
-        let path = Path::new(SETTINGS_FILE);
         let stored = Stored {
             enabled,
             pin_in_menu,
         };
         let bytes = serde_json::to_vec(&stored).unwrap_or_default();
-        let saved = (path.parent())
-            .map_or(Ok(()), |dir| files.create_dirs(dir))
-            .and_then(|()| files.write_atomic(path, &bytes));
-        if let Err(error) = saved {
+        if let Err(error) = self.save_owned(Path::new(SETTINGS_FILE), &bytes) {
             self.notice(Subsystem::Remote, format!("Remote not saved: {error}"));
         }
     }
@@ -428,7 +422,6 @@ impl<P: Platform> Device<P> {
     /// Takes a public key for the PIN requests. The PIN already proved who asks.
     #[cfg(feature = "dev")]
     fn remote_add_key(&mut self, key: &str) -> Reply {
-        use tetrad_services::exec::Files;
         let key = key.trim();
         if !tetrad_services::updater::tetrad::is_public_key(key) {
             return Reply::Refused("not a base64 Ed25519 public key".into());
@@ -441,12 +434,8 @@ impl<P: Platform> Device<P> {
                 ));
             }
             keys.push(key.to_owned());
-            let files = self.platform.services().files();
-            let path = Path::new(KEYS_FILE);
-            let saved = (path.parent())
-                .map_or(Ok(()), |dir| files.create_dirs(dir))
-                .and_then(|()| files.write_atomic(path, (keys.join("\n") + "\n").as_bytes()));
-            if let Err(error) = saved {
+            let bytes = keys.join("\n") + "\n";
+            if let Err(error) = self.save_owned(Path::new(KEYS_FILE), bytes.as_bytes()) {
                 return Reply::Refused(format!("the key is not saved: {error}"));
             }
             let short: String = key.chars().take(8).collect();

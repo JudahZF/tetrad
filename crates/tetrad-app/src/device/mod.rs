@@ -3338,17 +3338,11 @@ impl<P: Platform> Device<P> {
 
     /// Applies and stores a theme picked on Settings → Appearance.
     fn set_theme(&mut self, id: tetrad_theme::ThemeId) -> Vec<Effect> {
-        use tetrad_services::exec::Files;
         let bytes = match self.bridges.appearance.select(id) {
             Ok(bytes) => bytes,
             Err(reason) => return vec![Effect::Notice(Subsystem::Ui, reason)],
         };
-        let files = self.platform.services().files();
-        let path = Path::new(appearance::FILE);
-        let saved = (path.parent())
-            .map_or(Ok(()), |dir| files.create_dirs(dir))
-            .and_then(|()| files.write_atomic(path, &bytes));
-        match saved {
+        match self.save_owned(Path::new(appearance::FILE), &bytes) {
             Ok(()) => Vec::new(),
             Err(error) => vec![Effect::Notice(
                 Subsystem::Ui,
@@ -3357,15 +3351,34 @@ impl<P: Platform> Device<P> {
         }
     }
 
-    /// Writes `bytes` atomically to `path`, making its folder; a failure is a notice.
-    fn write_file(&mut self, path: &str, bytes: &[u8], failure: &str) {
+    /// (O) The one way the device writes a file that Tetrad owns: the folder first, then an
+    /// atomic write. A bring-up run without `--persist` writes nothing and logs the refusal,
+    /// as [`bringup::Bringup`] does for the stock settings files (P6). Test
+    /// `architecture_invariants::device_owned_writes_go_through_save_owned` keeps other
+    /// `write_atomic` calls out of the device.
+    pub(in crate::device) fn save_owned(
+        &mut self,
+        path: &Path,
+        bytes: &[u8],
+    ) -> Result<(), tetrad_services::exec::FileError> {
         use tetrad_services::exec::Files;
+        if self.options.is_bringup() && !self.options.persist {
+            let detail = format!(
+                "bring-up refused a {} write without --persist",
+                path.display()
+            );
+            self.notice(Subsystem::Platform, detail);
+            return Ok(());
+        }
         let files = self.platform.services().files();
-        let path = Path::new(path);
-        let saved = (path.parent())
+        (path.parent())
             .map_or(Ok(()), |dir| files.create_dirs(dir))
-            .and_then(|()| files.write_atomic(path, bytes));
-        if let Err(error) = saved {
+            .and_then(|()| files.write_atomic(path, bytes))
+    }
+
+    /// [`Self::save_owned`]; a failure is a notice.
+    fn write_file(&mut self, path: impl AsRef<Path>, bytes: &[u8], failure: &str) {
+        if let Err(error) = self.save_owned(path.as_ref(), bytes) {
             self.notice(Subsystem::Extensions, format!("{failure}: {error}"));
         }
     }
@@ -3466,18 +3479,7 @@ impl<P: Platform> Device<P> {
     /// Saves the global mappings a step changed and hands back its effects.
     fn mapping_step(&mut self, step: mappings::Step) -> Vec<Effect> {
         if let Some(bytes) = step.save_global {
-            use tetrad_services::exec::Files;
-            let files = self.platform.services().files();
-            let path = std::path::Path::new(mappings::GLOBAL_FILE);
-            let saved = (path.parent())
-                .map_or(Ok(()), |dir| files.create_dirs(dir))
-                .and_then(|()| files.write_atomic(path, &bytes));
-            if let Err(error) = saved {
-                self.notice(
-                    Subsystem::Extensions,
-                    format!("Mappings not saved: {error}"),
-                );
-            }
+            self.write_file(mappings::GLOBAL_FILE, &bytes, "Mappings not saved");
         }
         step.effects
     }

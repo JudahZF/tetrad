@@ -176,7 +176,6 @@ impl<P: Platform> Device<P> {
     /// Checks a theme file from the page and writes it as the file that holds its id, or as
     /// `<id>.json`.
     fn save_theme(&mut self, json: &[u8]) -> Result<(), String> {
-        use tetrad_services::exec::Files;
         if json.len() as u64 > MAX_FILE {
             return Err(format!("the file is larger than {} KiB", MAX_FILE / 1024));
         }
@@ -207,10 +206,7 @@ impl<P: Platform> Device<P> {
                 name
             }
         };
-        let dir = Path::new(THEMES_DIR);
-        let files = self.platform.services().files();
-        (files.create_dirs(dir))
-            .and_then(|()| files.write_atomic(&dir.join(&name), &spec.to_file()))
+        (self.save_owned(&Path::new(THEMES_DIR).join(&name), &spec.to_file()))
             .map_err(|error| format!("{name} not saved: {error}"))?;
         self.notice(
             Subsystem::Remote,
