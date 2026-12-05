@@ -131,8 +131,9 @@ Then:
 
 - The Send MIDI row of a mapping shows what its first message does, for example
   "Timeline: Pattern".
-- A [Custom mode](footswitch-modes.md#choose-the-actions) switch with a Send MIDI action shows
-  the parameter name, such as "Pattern", when it has no label.
+- A [Custom mode](footswitch-modes.md#choose-the-actions) switch whose first action is Send
+  MIDI shows the parameter name, such as "Pattern", when it has no label.
+- A message with a value that no library entry holds shows only its numbers.
 - The message editor shows what the selected message does, above the list.
 - **PEDAL** in the message editor lists the CCs of the pedal on the message's channel. Tap one
   to set the message's CC and value. Tap PEDAL again or Back to close the list.

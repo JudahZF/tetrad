@@ -793,6 +793,7 @@ impl UiState {
             }],
             ChoicePurpose::SettingsGroup => match SettingsGroup::ALL.get(index) {
                 Some(group) => {
+                    self.pedal_channel = None;
                     self.reset_scroll(ListId::SettingsMenu);
                     self.reset_scroll(ListId::SettingsPage);
                     self.navigate(Screen::Settings(group.pages()[0]))

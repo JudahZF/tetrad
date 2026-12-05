@@ -58,10 +58,10 @@ impl Pedals {
     ) -> Option<(&'static Device<'static>, Control<'static>)> {
         let device = tetrad_openmidi::bundled().device(self.0.get(&message.channel)?)?;
         let cc = message.values[0]?;
-        let entry = match message.kind {
-            MidiMessageKind::Cc => device.describe(cc, message.values[1]),
-            MidiMessageKind::CcToggle => device.describe(cc, None),
-            MidiMessageKind::Pc => None,
+        let entry = match (message.kind, message.values) {
+            (MidiMessageKind::Cc, [_, Some(value), _]) => device.describe(cc, value, value),
+            (MidiMessageKind::CcToggle, [_, Some(a), Some(b)]) => device.describe(cc, a, b),
+            _ => None,
         }?;
         Some((device, entry))
     }
@@ -111,6 +111,19 @@ mod tests {
             Some("Ayahuasca: 1/4")
         );
         assert_eq!(pedals.describe(&cc(4, 21, 3)), None);
+        // No entry holds CC 21 = 127, so no name, not the CC's first entry.
+        assert_eq!(pedals.describe(&cc(3, 21, 127)), None);
+        // A toggle is named only by an entry that holds both of its values.
+        let toggle = |a, b| MidiOutMessage {
+            kind: MidiMessageKind::CcToggle,
+            channel: 3,
+            values: [Some(21), Some(a), Some(b)],
+        };
+        assert_eq!(
+            pedals.describe(&toggle(3, 3)).as_deref(),
+            Some("Ayahuasca: 1/4")
+        );
+        assert_eq!(pedals.describe(&toggle(3, 4)), None);
         let pc = MidiOutMessage {
             kind: MidiMessageKind::Pc,
             channel: 3,

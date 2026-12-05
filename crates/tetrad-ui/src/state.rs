@@ -2479,10 +2479,6 @@ impl UiState {
             if std::mem::take(&mut self.wifi_domains) {
                 return Vec::new();
             }
-            // The pedal chooser goes back to the channels.
-            if self.pedal_channel.take().is_some() {
-                return Vec::new();
-            }
             match std::mem::take(&mut self.support) {
                 SupportView::List => {}
                 SupportView::Licence(_) => return vec![UiCommand::ShowLicence { package: None }],
@@ -2524,6 +2520,12 @@ impl UiState {
                 Overlay::ExtensionTrust(shown) => self.answer_trust(shown, false),
                 _ => Vec::new(),
             };
+        }
+        // The pedal chooser goes back to the channels, after any overlay.
+        if self.screen() == Screen::Settings(SettingsPage::MidiPedals)
+            && self.pedal_channel.take().is_some()
+        {
+            return Vec::new();
         }
         // An extension's detail page and Repositories go back to the Extensions list.
         if self.screen() == Screen::Settings(SettingsPage::Extensions)

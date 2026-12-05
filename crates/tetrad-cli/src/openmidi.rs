@@ -85,9 +85,10 @@ fn convert(all: &Value, mapping: &Value, revision: &str) -> Result<String> {
                 .collect();
             // CC order; one CC's entries keep their source order (value lists read in order).
             entries.sort_by_key(|entry| entry.cc);
-            entries.dedup_by(|a, b| {
-                (a.cc, a.min, a.max, &a.name, &a.description)
-                    == (b.cc, b.min, b.max, &b.name, &b.description)
+            // Drop repeats anywhere in the list, keeping the first.
+            let mut seen = std::collections::HashSet::new();
+            entries.retain(|e| {
+                seen.insert((e.cc, e.min, e.max, e.name.clone(), e.description.clone()))
             });
             for group in entries.chunk_by_mut(|a, b| a.cc == b.cc) {
                 drop_shared_prefix(group);
@@ -310,6 +311,6 @@ mod tests {
         );
         let library = tetrad_openmidi::Library::parse(&text);
         let delay = library.device("acme/delay").unwrap();
-        assert_eq!(delay.describe(21, Some(3)).unwrap().name, "1/4");
+        assert_eq!(delay.describe(21, 3, 3).unwrap().name, "1/4");
     }
 }

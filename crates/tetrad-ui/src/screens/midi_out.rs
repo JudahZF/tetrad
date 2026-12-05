@@ -358,19 +358,13 @@ fn editor(ui: &UiState, l: &mut Layout, target: MidiOutTarget, selected: usize) 
 
 /// "Timeline: Pattern — Pattern Engine", or the pedal's program change notes.
 fn describe(pedal: &tetrad_openmidi::Device, message: &MidiOutMessage) -> String {
-    let control = match message.kind {
-        MidiMessageKind::Pc => {
-            return pedal.program_notes().map_or_else(
-                || format!("{}: program change", pedal.model),
-                |notes| format!("{}: {notes}", pedal.model),
-            );
-        }
-        MidiMessageKind::Cc => {
-            message.values[0].and_then(|cc| pedal.describe(cc, message.values[1]))
-        }
-        MidiMessageKind::CcToggle => message.values[0].and_then(|cc| pedal.describe(cc, None)),
-    };
-    match control {
+    if message.kind == MidiMessageKind::Pc {
+        return pedal.program_notes().map_or_else(
+            || format!("{}: program change", pedal.model),
+            |notes| format!("{}: {notes}", pedal.model),
+        );
+    }
+    match entry(pedal, message) {
         None => format!("{}: no entry for this CC", pedal.model),
         Some(control) if control.description.is_empty() => {
             format!("{}: {}", pedal.model, control.name)
@@ -382,15 +376,22 @@ fn describe(pedal: &tetrad_openmidi::Device, message: &MidiOutMessage) -> String
     }
 }
 
-/// The index in [`tetrad_openmidi::Device::controls`] of the entry that says what `message`
-/// does (the one the editor line shows).
+/// The library entry that holds what `message` sends: its value, or both ends of a toggle.
+fn entry<'a>(
+    pedal: &tetrad_openmidi::Device<'a>,
+    message: &MidiOutMessage,
+) -> Option<tetrad_openmidi::Control<'a>> {
+    match (message.kind, message.values) {
+        (MidiMessageKind::Cc, [Some(cc), Some(value), _]) => pedal.describe(cc, value, value),
+        (MidiMessageKind::CcToggle, [Some(cc), Some(a), Some(b)]) => pedal.describe(cc, a, b),
+        _ => None,
+    }
+}
+
+/// The index in [`tetrad_openmidi::Device::controls`] of [`entry`] (the one the editor line
+/// shows).
 fn current_entry(pedal: &tetrad_openmidi::Device, message: &MidiOutMessage) -> Option<usize> {
-    let value = match message.kind {
-        MidiMessageKind::Pc => return None,
-        MidiMessageKind::Cc => message.values[1],
-        MidiMessageKind::CcToggle => None,
-    };
-    let entry = pedal.describe(message.values[0]?, value)?;
+    let entry = entry(pedal, message)?;
     pedal.controls().position(|control| control == entry)
 }
 

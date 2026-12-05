@@ -144,18 +144,14 @@ impl<'a> Device<'a> {
         self.records('P').find_map(|mut fields| fields.next())
     }
 
-    /// The entry that best says what CC `cc` at `value` does: one that names that value,
-    /// else the narrowest range that holds it, else the CC's first entry. With no value (a
-    /// toggle between two values), the CC's first entry.
-    pub fn describe(&self, cc: u8, value: Option<u8>) -> Option<Control<'a>> {
-        let entries = || self.controls().filter(move |control| control.cc == cc);
-        let Some(value) = value else {
-            return entries().next();
-        };
-        entries()
-            .filter(|control| (control.min..=control.max).contains(&value))
+    /// The entry that says what CC `cc` does for every value from `low` to `high` (one
+    /// value for a CC, both ends of a toggle): the narrowest range that holds them all, so an
+    /// entry that names the value wins. `None` when no one entry holds them all.
+    pub fn describe(&self, cc: u8, low: u8, high: u8) -> Option<Control<'a>> {
+        let (low, high) = (low.min(high), low.max(high));
+        self.controls()
+            .filter(|control| control.cc == cc && control.min <= low && high <= control.max)
             .min_by_key(|control| control.max - control.min)
-            .or_else(|| entries().next())
     }
 
     fn records(&self, kind: char) -> impl Iterator<Item = std::str::Split<'a, char>> + use<'a> {
@@ -199,12 +195,14 @@ mod tests {
     fn describe_prefers_the_entry_that_names_the_value() {
         let library = Library::parse(SAMPLE);
         let delay = library.device("acme/delay").unwrap();
-        let name = |cc, value| delay.describe(cc, value).map(|c| c.name);
-        assert_eq!(name(21, Some(1)), Some("Division: 1/8"));
-        assert_eq!(name(21, Some(9)), Some("Division: 1/4"));
-        assert_eq!(name(21, None), Some("Division: 1/4"));
-        assert_eq!(name(14, Some(64)), Some("Mix"));
-        assert_eq!(name(15, Some(0)), None);
+        let name = |cc, low, high| delay.describe(cc, low, high).map(|c| c.name);
+        assert_eq!(name(21, 1, 1), Some("Division: 1/8"));
+        assert_eq!(name(14, 64, 64), Some("Mix"));
+        assert_eq!(name(14, 127, 0), Some("Mix"), "a toggle inside one range");
+        // No entry holds the value, or both ends of the toggle: no name.
+        assert_eq!(name(21, 9, 9), None);
+        assert_eq!(name(21, 0, 1), None);
+        assert_eq!(name(15, 0, 0), None);
     }
 
     #[test]

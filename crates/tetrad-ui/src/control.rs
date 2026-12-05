@@ -489,7 +489,8 @@ pub enum MidiOutControl {
     Step(MidiField, i8),
     /// (O) Open or close the CC list of the selected message's pedal (Settings → MIDI pedals).
     Pedal,
-    /// (O) Entry n of that list: the message takes its CC and its first value.
+    /// (O) Entry n of that list: the message takes its CC. It keeps its value when the entry's
+    /// range holds it, else takes the entry's lowest value; a CC Toggle takes the range.
     PedalEntry(u16),
 }
 
