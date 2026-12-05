@@ -314,13 +314,15 @@ fn editor(ui: &UiState, l: &mut Layout, target: MidiOutTarget, selected: usize) 
     );
     let message = messages.get(selected);
     let pedal = message.and_then(|message| super::pedals::pedal(ui, message.channel));
+    // The list shows only while the selected message's channel has a pedal.
+    let shown = ui.midi_pedal && pedal.is_some();
     l.control(
         Rect::new(456, 8, 86, 44),
         Control::MidiOut(MidiOutControl::Pedal),
         message.is_some(),
         "PEDAL",
         Look::Button {
-            style: if ui.midi_pedal {
+            style: if shown {
                 ButtonStyle::Primary
             } else {
                 ButtonStyle::Secondary
@@ -329,18 +331,14 @@ fn editor(ui: &UiState, l: &mut Layout, target: MidiOutTarget, selected: usize) 
             font: None,
         },
     );
-    if let (true, Some(pedal), Some(message)) = (ui.midi_pedal, pedal, message) {
+    if let (true, Some(pedal), Some(message)) = (shown, pedal, message) {
         pedal_entries(ui, l, pedal, message);
     } else {
         list(l, messages, selected);
     }
     l.text(
         Rect::new(16, 62, 160, 24),
-        if ui.midi_pedal {
-            "Pedal CCs"
-        } else {
-            "Midi messages"
-        },
+        if shown { "Pedal CCs" } else { "Midi messages" },
         BODY,
         p.muted,
         Align::Left,
@@ -686,6 +684,8 @@ impl UiState {
                 };
                 *message = step(target, *message, field, i32::from(delta));
             }
+            // An open list always closes, even after a step left its channel without a pedal.
+            MidiOutControl::Pedal if std::mem::take(&mut self.midi_pedal) => return Vec::new(),
             MidiOutControl::Pedal => {
                 let Some(message) = messages.get(selected) else {
                     return Vec::new();
@@ -698,7 +698,7 @@ impl UiState {
                             .into(),
                     });
                 } else {
-                    self.midi_pedal = !self.midi_pedal;
+                    self.midi_pedal = true;
                     // The list opens at the message's entry, one row below the top.
                     let pedal = super::pedals::pedal(self, message.channel);
                     match pedal.and_then(|pedal| current_entry(pedal, message)) {
@@ -885,6 +885,21 @@ mod tests {
             with_entry(toggle, &input).values,
             [Some(15), Some(0), Some(127)]
         );
+        // Open on channel 3, then step to channel 4, which has no pedal: PEDAL closes the
+        // list and does not ask for a pedal.
+        activate(&mut ui, Control::MidiOut(MidiOutControl::Pedal));
+        assert!(ui.midi_pedal);
+        let channel = MidiOutControl::Step(MidiField::Channel, 1);
+        let commands = activate(&mut ui, Control::MidiOut(channel));
+        let [UiCommand::SetPresetMidi { messages, .. }] = commands.as_slice() else {
+            panic!("expected one list: {commands:?}");
+        };
+        let mut snapshot = ui.snapshot.clone();
+        snapshot.preset_midi.footswitches[0] = messages.clone();
+        ui.set_snapshot(snapshot).expect("valid snapshot");
+        activate(&mut ui, Control::MidiOut(MidiOutControl::Pedal));
+        assert!(!ui.midi_pedal);
+        assert!(ui.overlay.is_none());
         // Channel 4 has no pedal.
         activate(&mut ui, Control::MidiOut(MidiOutControl::Select(1)));
         activate(&mut ui, Control::MidiOut(MidiOutControl::Pedal));
