@@ -141,7 +141,7 @@ impl Input {
         };
         self.hold = None;
         if state.performance.held & hold.switch.physical().mask() == 0
-            || hold.custom != state.performance.footswitch.custom
+            || hold.custom != state.performance.footswitch.custom_owns(hold.switch)
         {
             return Vec::new();
         }
@@ -482,7 +482,7 @@ impl Input {
                 _ => {}
             }
         }
-        let custom = state.performance.footswitch.custom;
+        let custom = state.performance.footswitch.custom_owns(switch);
         if pressed && custom {
             self.custom_down |= stomp.mask();
         } else if !pressed && self.custom_down & stomp.mask() != 0 {
@@ -527,7 +527,8 @@ impl Input {
         }
         // (O) Custom mode: DOWN and TEMPO are slots (no tap tempo, no TEMPO hold); UP holds for
         // the tuner. An UP press that closes the Tuner or Tempo page (tetrad-ui) cycles nothing.
-        if state.performance.footswitch.custom {
+        // With the fixed controls, DOWN, TEMPO and UP take the path of the other modes.
+        if state.performance.footswitch.custom_owns(switch) {
             if switch == Footswitch::UP {
                 if matches!(state.screen, Screen::Tuner | Screen::Tempo) {
                     self.long |= switch.physical().mask();

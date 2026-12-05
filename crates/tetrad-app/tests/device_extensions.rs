@@ -1623,7 +1623,7 @@ fn custom_mode_footswitches_run_double_presses_and_combos() {
     assert!(clock(&device) >= tapped + Duration::from_millis(500));
     drop(device);
     let (device, _media) = boot_over(media, Web::default(), files);
-    let settings = tetrad_app::device::custom::settings(&device.state().custom);
+    let settings = tetrad_app::device::custom::settings(device.state());
     assert_eq!(settings[0], (SettingId::DoublePressTime, longest));
 }
 

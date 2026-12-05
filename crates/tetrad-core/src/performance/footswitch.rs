@@ -154,6 +154,12 @@ pub struct FootswitchContext {
     /// A..=H, DOWN and TEMPO are its slots and UP is the mode switch. `mode` stays the stored
     /// stock mode.
     pub custom: bool,
+    /// (O) Up and Down step the other way: Up to the previous bank or preset, Down to the
+    /// next.
+    pub invert_up_down: bool,
+    /// (O) In the Custom mode, DOWN, TEMPO and UP keep the controls of the other modes; only
+    /// A..=H are slots.
+    pub custom_fixed: bool,
 }
 
 /// Releases still owed to a mode chord, as a bit mask of logical indices. The
@@ -225,6 +231,22 @@ fn chord_partner(switch: Footswitch) -> Option<Footswitch> {
 }
 
 impl FootswitchContext {
+    /// (O) The Custom mode plays `switch`: A..=H always, DOWN, TEMPO and UP unless
+    /// [`Self::custom_fixed`] is on.
+    pub fn custom_owns(&self, switch: Footswitch) -> bool {
+        self.custom && (switch.letter().is_some() || !self.custom_fixed)
+    }
+
+    /// The bank or preset step of UP (+1) or DOWN (−1), after [`Self::invert_up_down`].
+    fn up_down_step(&self, switch: Footswitch) -> Option<i8> {
+        let step = match switch {
+            Footswitch::UP => 1,
+            Footswitch::DOWN => -1,
+            _ => return None,
+        };
+        Some(if self.invert_up_down { -step } else { step })
+    }
+
     /// A press (value ≥ 0.5). `held` is the HAL pressed mask after the event.
     /// TEMPO presses also feed [`super::tempo::TapTempo`].
     pub fn press(
@@ -233,7 +255,7 @@ impl FootswitchContext {
         held: u16,
         chord: &mut ChordReleases,
     ) -> Option<FootswitchAction> {
-        if self.custom {
+        if self.custom_owns(switch) {
             return (switch != Footswitch::UP)
                 .then_some(FootswitchAction::CustomPress(switch.logical()));
         }
@@ -277,7 +299,7 @@ impl FootswitchContext {
         long_pressed: bool,
         chord: &mut ChordReleases,
     ) -> Option<FootswitchAction> {
-        if self.custom {
+        if self.custom_owns(switch) {
             // The releases of a chord that cycled into Custom stay quiet.
             if chord.settle(switch) {
                 return None;
@@ -296,15 +318,11 @@ impl FootswitchContext {
                 return Some(FootswitchAction::CycleMode);
             }
         }
-        let step = match switch {
-            Footswitch::UP => 1,
-            Footswitch::DOWN => -1,
-            _ => {
-                let letter = switch.letter()?;
-                return (self.overlay.is_none()
-                    && switch.kind_in(self.mode) == Some(FootswitchKind::Stomp))
-                .then(|| FootswitchAction::StompRelease(stomp_of(letter)));
-            }
+        let Some(step) = self.up_down_step(switch) else {
+            let letter = switch.letter()?;
+            return (self.overlay.is_none()
+                && switch.kind_in(self.mode) == Some(FootswitchKind::Stomp))
+            .then(|| FootswitchAction::StompRelease(stomp_of(letter)));
         };
         if long_pressed {
             return None;
@@ -321,14 +339,10 @@ impl FootswitchContext {
     /// Long press of UP/DOWN (`0x20e054`): overlay bank step; release is then
     /// suppressed.
     pub fn long_press(&self, switch: Footswitch) -> Option<FootswitchAction> {
-        if self.custom {
+        if self.custom_owns(switch) {
             return (switch == Footswitch::UP).then_some(FootswitchAction::ShowTuner);
         }
-        match switch {
-            Footswitch::UP => Some(FootswitchAction::StepBank(1)),
-            Footswitch::DOWN => Some(FootswitchAction::StepBank(-1)),
-            _ => None,
-        }
+        self.up_down_step(switch).map(FootswitchAction::StepBank)
     }
 
     /// Bank slot of a lettered switch. A hybrid preset half has four switches, so its
@@ -410,7 +424,76 @@ mod tests {
             gig_view_access: false,
             bank_size: BankSize::QC,
             custom: false,
+            invert_up_down: false,
+            custom_fixed: false,
         }
+    }
+
+    /// Invert Up and Down: UP steps back and DOWN steps on, on the release and on the hold.
+    #[test]
+    fn inverted_up_and_down_step_the_other_way() {
+        let mut chord = ChordReleases::default();
+        for (mode, step) in [
+            (
+                FootswitchMode::Preset,
+                FootswitchAction::StepBank as fn(i8) -> _,
+            ),
+            (FootswitchMode::Scene, FootswitchAction::StepPreset),
+        ] {
+            let inverted = FootswitchContext {
+                invert_up_down: true,
+                ..ctx(mode)
+            };
+            assert_eq!(
+                inverted.release(Footswitch::UP, 0, false, &mut chord),
+                Some(step(-1))
+            );
+            assert_eq!(
+                inverted.release(Footswitch::DOWN, 0, false, &mut chord),
+                Some(step(1))
+            );
+        }
+        let inverted = FootswitchContext {
+            invert_up_down: true,
+            ..ctx(FootswitchMode::Preset)
+        };
+        assert_eq!(
+            inverted.long_press(Footswitch::UP),
+            Some(FootswitchAction::StepBank(-1))
+        );
+    }
+
+    /// Custom mode with fixed controls: A..=H are slots; UP and DOWN step presets, and the
+    /// DOWN+TEMPO chord cycles the mode, as in stock Stomp mode.
+    #[test]
+    fn custom_mode_with_fixed_controls_keeps_up_down_and_tempo() {
+        let fixed = FootswitchContext {
+            custom: true,
+            custom_fixed: true,
+            ..ctx(FootswitchMode::Stomp)
+        };
+        let mut chord = ChordReleases::default();
+        assert_eq!(
+            fixed.press(Footswitch::of_stomp(stomp_of(7)), 0, &mut chord),
+            Some(FootswitchAction::CustomPress(7))
+        );
+        assert_eq!(fixed.press(Footswitch::UP, 0, &mut chord), None);
+        assert_eq!(
+            fixed.release(Footswitch::UP, 0, false, &mut chord),
+            Some(FootswitchAction::StepPreset(1))
+        );
+        assert_eq!(
+            fixed.release(Footswitch::DOWN, 0, false, &mut chord),
+            Some(FootswitchAction::StepPreset(-1))
+        );
+        assert_eq!(
+            fixed.long_press(Footswitch::UP),
+            Some(FootswitchAction::StepBank(1))
+        );
+        assert_eq!(
+            fixed.press(Footswitch::TEMPO, MODE_CHORD_MASK, &mut chord),
+            Some(FootswitchAction::CycleMode)
+        );
     }
 
     /// Custom mode: the ten slots press and release, UP cycles on release or opens the tuner
