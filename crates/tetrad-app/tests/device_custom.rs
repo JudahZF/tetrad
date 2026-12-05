@@ -783,3 +783,41 @@ fn this_preset_skips_its_pages_that_are_off() {
     page_on(&mut device, 1, true);
     assert_eq!(turn(&mut device, PageStep::Next), 1);
 }
+
+/// The stock Send MIDI of A (Preset MIDI Out) keeps its CC Toggle, and its tile and LED show
+/// the toggle: on after the first press, off after the second.
+#[test]
+fn a_stock_cc_toggle_shows_its_state() {
+    use tetrad_ui::{Footswitch, MidiOutTarget};
+    let (mut device, _media) = boot();
+    device.push(Event::Action(Action::SetMode(FootswitchMode::Stomp)));
+    settle(&mut device);
+    let toggle = MidiOutMessage {
+        kind: MidiMessageKind::CcToggle,
+        channel: 1,
+        values: [Some(20), Some(0), Some(127)],
+    };
+    device.push(Event::Action(Action::SetPresetMidi {
+        target: MidiOutTarget::Footswitch(Footswitch::A),
+        messages: vec![toggle],
+    }));
+    settle(&mut device);
+    assert_eq!(
+        preset_a(&device)[0],
+        (SlotAction::SendMidi, Some(ModeKind::OnPress))
+    );
+    let engaged = |device: &Device<Sim>| {
+        let view = custom::view(device.state()).unwrap();
+        let tile = view.preset_slots.unwrap()[0].slots[0].engaged;
+        let led = custom::leds(device.state())[0].unwrap().engaged;
+        assert_eq!(tile, led, "the tile and the LED agree");
+        tile
+    };
+    assert!(!engaged(&device));
+    switch_a(&mut device, 1);
+    switch_a(&mut device, 0);
+    assert!(engaged(&device), "on after the first press");
+    switch_a(&mut device, 1);
+    switch_a(&mut device, 0);
+    assert!(!engaged(&device), "off after the second press");
+}

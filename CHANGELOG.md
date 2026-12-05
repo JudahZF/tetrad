@@ -10,11 +10,20 @@ All notable changes to Tetrad are in this file. The version numbers follow
 - Custom mode: turn a page off for one preset. In THIS PRESET, tap **PAGE ON** to make it
   **PAGE OFF**. While the preset is loaded, page changes skip that page. One page at least
   stays on ([docs/footswitch-modes.md](docs/footswitch-modes.md#pages-for-one-preset)).
+- Custom mode: Send MIDI has a **Toggle** mode with two message lists. The first press sends
+  list A, the next press sends list B, and so on. Each list can hold any CC and PC messages
+  ([docs/footswitch-modes.md](docs/footswitch-modes.md#send-midi-toggle)).
+- Custom mode: a switch that toggles MIDI shows its state. The tile and the LED are on after
+  list A (or the high value of a CC Toggle), and off after list B.
 
 ### Changed
 
 - Scrolling: a flick is less sensitive. A calm drag no longer keeps the list moving, and a quick
   flick goes less far.
+- Custom mode: a Send MIDI with CC Toggle messages becomes a Send MIDI Toggle. It sends the
+  same messages as before: list A has each MAX VALUE and list B each MIN VALUE. The stock
+  Send MIDI of A–H on page 1 of THIS PRESET stays a CC Toggle, so stock CorOS can still play
+  it.
 
 ## [0.1.2](https://github.com/JudahZF/tetrad/releases/tag/v0.1.2) (2026-12-05)
 

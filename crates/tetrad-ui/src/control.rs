@@ -901,8 +901,9 @@ pub enum CustomControl {
     Label,
     /// A colour swatch; `None` is Auto.
     Colour(Option<u8>),
-    /// Edit messages of a Send MIDI action: the message editor.
-    Messages,
+    /// Edit messages of a Send MIDI action: the message editor. `true` edits the B list of
+    /// a Toggle.
+    Messages(bool),
     Clear,
     /// ALL PRESETS or THIS PRESET.
     Scope(crate::LayoutScope),

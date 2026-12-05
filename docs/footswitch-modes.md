@@ -62,12 +62,13 @@ Open the editor with **EDIT** in Gig View, or with the **Footswitches** row of t
    | Page | The next page, the previous page or page 1 to 4. The pages wrap. |
    | BLOCKS → a block → Bypass | Turns the block on or off: **Toggle**, **Momentary** (only while the switch is down) or **Set** (always on, or always off). |
    | BLOCKS → a block → a parameter | **Set** a value, **Toggle** between A and B (with an optional **Fade** time), **Momentary** (the value while the switch is down) or **Step** (move the value on each press). Values show in the parameter's own units. |
-   | MIDI OUT → Send MIDI | Sends up to 12 messages (CC, CC Toggle or PC). Tap **Edit messages**. |
+   | MIDI OUT → Send MIDI | Sends up to 12 messages (CC, CC Toggle or PC). Tap **Edit messages**. In **Toggle**, it sends list A, then list B on the next press (see [Send MIDI Toggle](#send-midi-toggle)). |
    | EXTENSIONS → Commands | Runs a command of a running extension. |
 
 5. **Mode**: how the press drives the action, as on the Mappings page. A block bypass, the Tuner
    and Gig View have Toggle, Momentary and Set. A parameter has Set, Toggle, Momentary and Step.
-   A Looper button has On press and Momentary. The other actions run on each press.
+   A Looper button has On press and Momentary. Send MIDI has On press and Toggle. The other
+   actions run on each press.
    **Values**: tap **−** or **+**, or turn an encoder. Encoder A changes the first value,
    encoder B the second, and so on. When a mode has more than two values, open the **Values**
    page first.
@@ -94,6 +95,29 @@ each of their blocks changes to its opposite state.
 <p align="center">
   <img src="images/custom-action.png" width="600" alt="The action editor of switch D: the Plate Verb Mix in Toggle mode between 25 % and 60 %, with a fade of 1 s">
 </p>
+
+### Send MIDI Toggle
+
+A Send MIDI in **Toggle** has two lists of up to 12 messages each. The first press sends
+**Messages A**, the next press sends **Messages B**, and so on. Use it to turn a pedal on and
+off, or to go between two presets of a synth.
+
+1. Set the **Mode** of the Send MIDI action to **Toggle**.
+2. Tap **Messages A (first press)** and add the messages.
+3. Tap **Messages B (next press)** and add the messages.
+
+<p align="center">
+  <img src="images/custom-midi-toggle.png" width="600" alt="The action editor of switch F: a Send MIDI in Toggle mode, with the Messages A and Messages B rows">
+</p>
+
+- The tile and the LED show the state: on after A, off after B. A held press also shows on.
+- Each Send MIDI Toggle keeps its own state. It is not in line with the block Toggles.
+- A preset load sets every MIDI toggle back to off: the next press sends A.
+- A Send MIDI with CC Toggle messages from an older Tetrad is now a Toggle. It sends the same
+  messages: A has each CC at its MAX VALUE, B at its MIN VALUE.
+- A Send MIDI Toggle is Tetrad data. The stock Send MIDI of A–H on page 1 of THIS PRESET is
+  the preset's Preset MIDI Out list. It stays On press, and its CC Toggle messages still work.
+  When it is the first action of the switch, its tile also shows their state.
 
 A parameter in Toggle has three values: **A**, **B** and **Fade**. Tap **Values** to set them.
 **Fade** is the time to move between A and B: Off (a jump), or 50 ms to 10 s in 50 ms steps.

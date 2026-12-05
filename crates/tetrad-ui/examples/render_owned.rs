@@ -7,7 +7,7 @@ use std::path::Path;
 
 use tetrad_ui::*;
 
-const VIEWS: &str = "preset-grid|dir-filter|dir-folder-menu|dir-gain|numeric|params-tabs|params-bypassed|picker-pin|device-info|licences|licence|diagnostics|diag-dsp|diag-fs|diag-usb|send-report|dir-link|dir-media-delete|dir-media-remove|vd-overwrite|vd-delete|dir-category|dir-captures|dir-irs|dir-list|dir-multi|dir-menu|dir-search|dir-recent|favorites|saveas|savedest|copyscene|gigpreset|grid|scenes|gig|presets|draft|params|picker|media|menu|settings|wifi|updates|io|tuner|looper|looper-empty|tempo|capture|keyboard|block|routing|confirm|choice|stomp|diagram|groups|update-ready|update-confirm|update-install|backups|storage|process|ab|picker-amp|vd-presets|vd-menu|expression|media-capture|capture-tab2|capture-save|power|locked|volume|modes|modes-hybrid|modes-add|brightness|bypass|scene-bypass|factory|about|recovery|resetting|io-out|io-usb|io-ret|io-hp|global-eq|midi-out|midi-edit|assign|edit-stomp|notice|gate|exp-range|account|stomp-bar|nc2|nc2-lost|nc2-ab|eq-presets|eq-preset-menu|io-presets|splitter|nc2-saved|pattern|pattern-2|cab|cab-2|cab-missing|restoring|eq|eq-out|eq-type|geq|geq-2|ir|ir-2|nc|nc-missing|dsp-error|synth-filter|parallax-expanded|mini-midi|storage-quarantine|dir-cloud|dir-cloud-empty|cloud-offline|whats-new|backup-name|backup-menu|paste-option|paste-bar|dir-cloud-multi|preset-metadata|upload-overwrite|capture-overwrite|capture-upload-overwrite|upload-failed|upload-done|add-to-grid|dir-media-edit|dir-ir-exists|download-setlist|download-option|upload-status|upload-batch|upload-batch-ask|details|dir-cloud-ir-multi|cpu-status|eq-off|eq-gate-off|extensions|ext-empty|ext-detail|ext-blocks|ext-detail-mid|ext-detail-end|ext-fault|ext-app|ext-settings|ext-remove|ext-sources|ext-trust|map-menu|map-list|map-global|map-detail|map-learn|map-send|map-actions|map-block|map-toggle|map-values|appearance|remote|remote-menu|boot-selector|bluetooth|midi-pedals|midi-pedal-pick|midi-pedal-edit|midi-pedal-list|custom-gig|custom-edit|custom-action|custom-values|custom-actions|custom-copy|custom-preset|custom-picker|picker-ext";
+const VIEWS: &str = "preset-grid|dir-filter|dir-folder-menu|dir-gain|numeric|params-tabs|params-bypassed|picker-pin|device-info|licences|licence|diagnostics|diag-dsp|diag-fs|diag-usb|send-report|dir-link|dir-media-delete|dir-media-remove|vd-overwrite|vd-delete|dir-category|dir-captures|dir-irs|dir-list|dir-multi|dir-menu|dir-search|dir-recent|favorites|saveas|savedest|copyscene|gigpreset|grid|scenes|gig|presets|draft|params|picker|media|menu|settings|wifi|updates|io|tuner|looper|looper-empty|tempo|capture|keyboard|block|routing|confirm|choice|stomp|diagram|groups|update-ready|update-confirm|update-install|backups|storage|process|ab|picker-amp|vd-presets|vd-menu|expression|media-capture|capture-tab2|capture-save|power|locked|volume|modes|modes-hybrid|modes-add|brightness|bypass|scene-bypass|factory|about|recovery|resetting|io-out|io-usb|io-ret|io-hp|global-eq|midi-out|midi-edit|assign|edit-stomp|notice|gate|exp-range|account|stomp-bar|nc2|nc2-lost|nc2-ab|eq-presets|eq-preset-menu|io-presets|splitter|nc2-saved|pattern|pattern-2|cab|cab-2|cab-missing|restoring|eq|eq-out|eq-type|geq|geq-2|ir|ir-2|nc|nc-missing|dsp-error|synth-filter|parallax-expanded|mini-midi|storage-quarantine|dir-cloud|dir-cloud-empty|cloud-offline|whats-new|backup-name|backup-menu|paste-option|paste-bar|dir-cloud-multi|preset-metadata|upload-overwrite|capture-overwrite|capture-upload-overwrite|upload-failed|upload-done|add-to-grid|dir-media-edit|dir-ir-exists|download-setlist|download-option|upload-status|upload-batch|upload-batch-ask|details|dir-cloud-ir-multi|cpu-status|eq-off|eq-gate-off|extensions|ext-empty|ext-detail|ext-blocks|ext-detail-mid|ext-detail-end|ext-fault|ext-app|ext-settings|ext-remove|ext-sources|ext-trust|map-menu|map-list|map-global|map-detail|map-learn|map-send|map-actions|map-block|map-toggle|map-values|appearance|remote|remote-menu|boot-selector|bluetooth|midi-pedals|midi-pedal-pick|midi-pedal-edit|midi-pedal-list|custom-gig|custom-edit|custom-action|custom-midi-toggle|custom-values|custom-actions|custom-copy|custom-preset|custom-picker|picker-ext";
 
 fn fixture() -> Result<UiSnapshot, UiError> {
     let mut s = UiSnapshot {
@@ -1123,6 +1123,12 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
                     if view == "custom-values" {
                         activate(&mut ui, Control::Mapping(MappingControl::Values));
                     }
+                }
+                "custom-midi-toggle" => {
+                    let all = CustomControl::Scope(tetrad_ui::LayoutScope::Global);
+                    activate(&mut ui, Control::Custom(all));
+                    activate(&mut ui, Control::Custom(CustomControl::Select(5)));
+                    activate(&mut ui, Control::Custom(CustomControl::OpenAction(0)));
                 }
                 // Scene A has one action: Add action is the second row.
                 "custom-actions" | "custom-picker" => {
@@ -3233,6 +3239,7 @@ fn custom_fixture() -> Result<CustomModeView, UiError> {
         fields: Vec::new(),
         summary: String::new(),
         messages: Vec::new(),
+        messages_b: Vec::new(),
     };
     let slot = |label: &str, detail: &str, colour, engaged, action: SlotAction| CustomSlotView {
         action: Some(action.clone()),
@@ -3347,7 +3354,30 @@ fn custom_fixture() -> Result<CustomModeView, UiError> {
         ],
         summary: "25 % ↔ 60 % · 1 s fade".into(),
         messages: Vec::new(),
+        messages_b: Vec::new(),
     });
+    // F is a Send MIDI Toggle, on after its A list.
+    let synth = &mut first[5].actions[0];
+    synth.detail = "PC 12 · Ch 1 · Toggle".into();
+    synth.mode = Some(mode(
+        ModeKind::Toggle,
+        "Toggle",
+        "Sends A, then B on the next press",
+    ));
+    synth.modes = vec![
+        mode(
+            ModeKind::OnPress,
+            "On press",
+            "Sends the messages on each trigger",
+        ),
+        mode(
+            ModeKind::Toggle,
+            "Toggle",
+            "Sends A, then B on the next press",
+        ),
+    ];
+    first[5].detail = "PC 12 · Ch 1 · Toggle".into();
+    first[5].engaged = true;
     first[3].detail = "Bypass · Momentary · +1".into();
     first[3].custom_label = Some("Delay".into());
     first[3].swatch = Some(4);

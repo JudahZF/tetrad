@@ -97,10 +97,12 @@ enum Edit {
     Colour {
         colour: Option<u8>,
     },
-    /// For a Send MIDI action: the whole list.
+    /// For a Send MIDI action: the whole list; `b` is the B list of a Toggle.
     Messages {
         #[serde(default)]
         index: u8,
+        #[serde(default)]
+        b: bool,
         messages: Vec<Message>,
     },
     CopyTo {
@@ -413,15 +415,17 @@ fn checked(
                     }
                     action_edit(index, ActionEdit::Field { field, ticks })
                 }
-                Edit::Messages { index, messages } => {
+                Edit::Messages { index, b, messages } => {
                     if existing(index)?.action != SlotAction::SendMidi {
                         return Err("Choose Send MIDI first".into());
                     }
                     let messages = messages.into_iter().map(midi_message);
-                    action_edit(
-                        index,
-                        ActionEdit::Messages(messages.collect::<Result<_, _>>()?),
-                    )
+                    let messages = messages.collect::<Result<_, _>>()?;
+                    let edit = match b {
+                        true => ActionEdit::MessagesB(messages),
+                        false => ActionEdit::Messages(messages),
+                    };
+                    action_edit(index, edit)
                 }
                 Edit::Clear => SlotEdit::Clear,
                 Edit::Label { label } => SlotEdit::SetLabel(label),
@@ -556,16 +560,18 @@ fn slot(slot: &CustomSlotView) -> Value {
 
 /// One action of a slot with its mode, as a Mappings row has it.
 fn action_view(view: &CustomActionView) -> Value {
-    let messages: Vec<_> = (view.messages.iter())
-        .map(|message| {
-            let kind = match message.kind {
-                MidiMessageKind::Cc => "cc",
-                MidiMessageKind::CcToggle => "ccToggle",
-                MidiMessageKind::Pc => "pc",
-            };
-            json!({ "kind": kind, "channel": message.channel, "values": message.values })
-        })
-        .collect();
+    let messages = |list: &[tetrad_ui::MidiOutMessage]| -> Vec<Value> {
+        (list.iter())
+            .map(|message| {
+                let kind = match message.kind {
+                    MidiMessageKind::Cc => "cc",
+                    MidiMessageKind::CcToggle => "ccToggle",
+                    MidiMessageKind::Pc => "pc",
+                };
+                json!({ "kind": kind, "channel": message.channel, "values": message.values })
+            })
+            .collect()
+    };
     let mode = |mode: &tetrad_ui::ModeView| json!({ "kind": mode_key(mode.kind), "label": mode.label, "detail": mode.detail });
     let fields: Vec<_> = (view.fields.iter())
         .map(|field| json!({ "id": field_key(field.id), "label": field.label, "text": field.text }))
@@ -579,7 +585,8 @@ fn action_view(view: &CustomActionView) -> Value {
         "modes": view.modes.iter().map(mode).collect::<Vec<_>>(),
         "fields": fields,
         "summary": view.summary,
-        "messages": messages,
+        "messages": messages(&view.messages),
+        "messagesB": messages(&view.messages_b),
     })
 }
 

@@ -364,7 +364,12 @@
       parts.push(row("Mode", el("span", { textContent: item.mode.label }), el("small", { textContent: item.mode.detail })));
     }
     if (item.fields.length) parts.push(row("Values", ...item.fields.map((field) => stepper(index, field))));
-    if (item.action.kind === "sendMidi") parts.push(row("Messages", messages(item.messages, index)));
+    if (item.action.kind === "sendMidi") {
+      // A Toggle sends A, then B on the next press.
+      const toggle = item.mode && item.mode.kind === "toggle";
+      parts.push(row(toggle ? "Messages A" : "Messages", messages(item.messages, index, false)));
+      if (toggle) parts.push(row("Messages B", messages(item.messagesB, index, true)));
+    }
     return el("div", { className: "fs-action" }, ...parts);
   }
 
@@ -500,10 +505,10 @@
     return [swatch(null), ...view.colours.map((_, index) => swatch(index))];
   }
 
-  /** The Send MIDI list of action `index`: each change sends the whole list, as the MIDI Out
-      editor does. */
-  function messages(list, index) {
-    const save = (next) => edit({ kind: "messages", index, messages: next });
+  /** The Send MIDI list of action `index` (`b`: the B list of a Toggle): each change sends the
+      whole list, as the MIDI Out editor does. */
+  function messages(list, index, b) {
+    const save = (next) => edit({ kind: "messages", index, b, messages: next });
     const copy = () => list.map((m) => ({ kind: m.kind, channel: m.channel, values: m.values.slice() }));
     const number = (label, value, min, max, empty, change) => {
       const input = el("input", { type: "number", min, max, step: 1, value: value === null ? "" : value, placeholder: empty ? "Off" : "" });
