@@ -470,7 +470,8 @@ fn pedal_tuner_opens_the_tuner_at_the_heel() {
             _ => None,
         });
         if let Some(shown) = shown {
-            state.screen = if shown { Screen::Tuner } else { Screen::Grid };
+            let screen = if shown { Screen::Tuner } else { Screen::Grid };
+            reduce(Action::ScreenShown(screen), &mut state).unwrap();
         }
         shown
     };
