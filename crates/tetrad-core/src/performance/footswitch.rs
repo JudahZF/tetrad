@@ -151,7 +151,7 @@ pub struct FootswitchContext {
     /// From the product and the mode cycle; the caller updates it when the cycle changes.
     pub bank_size: BankSize,
     /// (O) A Custom footswitch mode (an extension's) is on over `mode`: the ten switches
-    /// A..=H, DOWN and TEMPO are its slots and UP is the mode switch. `mode` stays the stored
+    /// A..=H, DOWN and TEMPO are its slots and UP is the page switch. `mode` stays the stored
     /// stock mode.
     pub custom: bool,
 }
@@ -177,7 +177,8 @@ impl ChordReleases {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FootswitchAction {
-    /// Mode cycle on the DOWN+TEMPO chord (`0x4a2620` → `0x58cd0c`): on press
+    /// Mode cycle on the DOWN+TEMPO chord (`0x4a2620` → `0x58cd0c`), or (O) an UP hold in
+    /// the Custom mode. The chord cycles on press
     /// without Gig View access, on release with it.
     CycleMode,
     /// TEMPO press while the bank overlay is active (`0x4a2d00`).
@@ -199,8 +200,9 @@ pub enum FootswitchAction {
     /// (O) Custom mode: slot 0..=9 (the logical index: A..=H, DOWN, TEMPO) went down or up.
     CustomPress(u8),
     CustomRelease(u8),
-    /// (O) Custom mode: UP held. Tap is a slot there, so the tuner moves to UP.
-    ShowTuner,
+    /// (O) Custom mode: UP released after a short press goes to the next page (a hold goes
+    /// to the next mode, [`Self::CycleMode`]).
+    CustomNextPage,
 }
 
 /// A Cortex Control Gig View button (GigViewButton 55, `0x109ab4`) on the page of its tile.
@@ -283,7 +285,7 @@ impl FootswitchContext {
                 return None;
             }
             return match switch {
-                Footswitch::UP => (!long_pressed).then_some(FootswitchAction::CycleMode),
+                Footswitch::UP => (!long_pressed).then_some(FootswitchAction::CustomNextPage),
                 _ => Some(FootswitchAction::CustomRelease(switch.logical())),
             };
         }
@@ -322,7 +324,7 @@ impl FootswitchContext {
     /// suppressed.
     pub fn long_press(&self, switch: Footswitch) -> Option<FootswitchAction> {
         if self.custom {
-            return (switch == Footswitch::UP).then_some(FootswitchAction::ShowTuner);
+            return (switch == Footswitch::UP).then_some(FootswitchAction::CycleMode);
         }
         match switch {
             Footswitch::UP => Some(FootswitchAction::StepBank(1)),
@@ -413,10 +415,10 @@ mod tests {
         }
     }
 
-    /// Custom mode: the ten slots press and release, UP cycles on release or opens the tuner
-    /// when held, and neither the DOWN+TEMPO chord nor the Gig buttons act.
+    /// Custom mode: the ten slots press and release, UP goes to the next page on release or
+    /// to the next mode when held, and neither the DOWN+TEMPO chord nor the Gig buttons act.
     #[test]
-    fn custom_mode_owns_ten_slots_and_up_switches_mode() {
+    fn custom_mode_owns_ten_slots_and_up_turns_the_page() {
         let custom = FootswitchContext {
             custom: true,
             ..ctx(FootswitchMode::Stomp)
@@ -442,11 +444,11 @@ mod tests {
         assert_eq!(custom.press(Footswitch::UP, 0, &mut chord), None);
         assert_eq!(
             custom.release(Footswitch::UP, 0, false, &mut chord),
-            Some(FootswitchAction::CycleMode)
+            Some(FootswitchAction::CustomNextPage)
         );
         assert_eq!(
             custom.long_press(Footswitch::UP),
-            Some(FootswitchAction::ShowTuner)
+            Some(FootswitchAction::CycleMode)
         );
         assert_eq!(custom.release(Footswitch::UP, 0, true, &mut chord), None);
         assert_eq!(custom.long_press(Footswitch::DOWN), None);

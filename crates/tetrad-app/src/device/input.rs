@@ -529,8 +529,9 @@ impl Input {
                 _ => Vec::new(),
             };
         }
-        // (O) Custom mode: DOWN and TEMPO are slots (no tap tempo, no TEMPO hold); UP holds for
-        // the tuner. An UP press that closes the Tuner or Tempo page (tetrad-ui) cycles nothing.
+        // (O) Custom mode: DOWN and TEMPO are slots (no tap tempo, no TEMPO hold); an UP tap goes
+        // to the next page and an UP hold to the next mode. An UP press that closes the Tuner or
+        // Tempo page (tetrad-ui) does neither.
         if state.performance.footswitch.custom {
             if switch == Footswitch::UP {
                 if matches!(state.screen, Screen::Tuner | Screen::Tempo) {
@@ -746,7 +747,7 @@ impl Input {
                     origin: super::custom::Origin::Footswitch,
                 })
             }
-            FootswitchAction::ShowTuner => act(Action::ShowTuner(true)),
+            FootswitchAction::CustomNextPage => act(Action::CustomPage(tetrad_ui::PageStep::Next)),
             FootswitchAction::StompRelease(stomp) => stock_stomp(state, stomp, false),
         }
     }
