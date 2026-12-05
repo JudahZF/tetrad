@@ -63,7 +63,7 @@ pub use captures::{
 pub use conversion::{CONVERTED_SUFFIX, LegacyCommit, LegacyConversion};
 pub use directory::{
     MAX_MEDIA_FOLDER_DEPTH, MAX_MEDIA_FOLDERS, MoveMode, PLUGIN_DEPTH, PluginFolder, PluginPreset,
-    SlotSummary, add_to_media_folder, create_media_folder, delete_media_folder,
+    SidecarMemo, SlotSummary, add_to_media_folder, create_media_folder, delete_media_folder,
     duplicate_media_folder, next_folder_name, rename_media_folder,
 };
 pub use downloads::{
@@ -173,6 +173,29 @@ pub struct StockPreset {
     pub sidecar: Option<Sidecar>,
     raw: Vec<u8>,
     sidecar_raw: Option<Vec<u8>>,
+}
+
+impl StockPreset {
+    /// The `.pb` file bytes as read (or last saved): [`Self::document`] is their parse until it
+    /// is edited.
+    pub fn raw(&self) -> &[u8] {
+        &self.raw
+    }
+}
+
+/// The bytes of a `.pb` preset file and of its `.json` sidecar. Only
+/// [`StockLibrary::preset_files`] makes one, so the bytes passed the size limit of `load`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresetFiles {
+    preset: Vec<u8>,
+    sidecar: Option<Vec<u8>>,
+}
+
+impl PresetFiles {
+    /// The bytes held.
+    pub fn size(&self) -> usize {
+        self.preset.len() + self.sidecar.as_ref().map_or(0, Vec::len)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -520,6 +543,30 @@ impl StockLibrary {
             raw,
             sidecar_raw,
         })
+    }
+
+    /// [`Self::load`] for a caller that needs only the sidecar: the same reads and checks, so it
+    /// fails exactly when `load` fails, but the preset is checked, not decoded (a decode costs
+    /// most of a `load`).
+    pub fn checked_sidecar(&self, path: &str) -> Result<Option<Sidecar>> {
+        self.check_files(&self.preset_files(path)?)
+    }
+
+    /// The files that [`Self::load`] reads for `path`: the preset and its sidecar, if any.
+    pub fn preset_files(&self, path: &str) -> Result<PresetFiles> {
+        let file = self.preset_file_in(path, true)?;
+        let preset = read_file(&file, self.limits.max_file_bytes)?
+            .ok_or_else(|| Error::PresetMissing(path.to_owned()))?;
+        let sidecar = read_file(&file.with_extension("json"), self.limits.max_file_bytes)?;
+        Ok(PresetFiles { preset, sidecar })
+    }
+
+    /// The checks that [`Self::load`] makes on `files`, without the decode of the preset: an
+    /// error exactly when `load` of these files fails, else the parsed sidecar. The result
+    /// depends on the bytes alone, so a caller can keep it while the bytes stay the same.
+    pub fn check_files(&self, files: &PresetFiles) -> Result<Option<Sidecar>> {
+        PresetDocument::check(&files.preset, self.limits.preset)?;
+        files.sidecar.as_deref().map(Sidecar::parse).transpose()
     }
 
     /// The `.json` sidecar of a user or factory `.pb` preset; `None` when it is absent.

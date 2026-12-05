@@ -237,7 +237,10 @@ impl<P: Platform> Device<P> {
     fn setlist_slots(&self, setlist: &str) -> Result<Vec<SlotSummary>, String> {
         let library = (self.state.library.as_ref())
             .ok_or_else(|| "The preset library is not open".to_owned())?;
-        (library.presets.directory_slots(setlist)).map_err(|error| error.to_string())
+        (library
+            .presets
+            .directory_slots(setlist, &mut Default::default()))
+        .map_err(|error| error.to_string())
     }
 
     /// The file and title of the preset in `slot` of `setlist`, as the touch path stores them.

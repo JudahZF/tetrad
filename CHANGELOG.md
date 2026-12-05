@@ -5,6 +5,14 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ## Unreleased
 
+### Changed
+
+- Tetrad does less work for each frame, touch and preset change. The screen, the sound and the
+  files stay the same. In the host timing tests with a full library (eight setlists, 64
+  recents, 20 favorites), a preset change is 2.8 times faster and uses 7 times fewer
+  instructions. A touch and its frame are 2 times faster.
+- At start, Tetrad hashes the stock ZenUI file while it reads it, not after.
+
 ## [0.1.1](https://github.com/JudahZF/tetrad/releases/tag/v0.1.1) (2026-12-04)
 
 A unit on 0.1.0 gets this release from its own Tetrad Updates (Settings → Tetrad → Tetrad

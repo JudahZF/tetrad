@@ -350,7 +350,9 @@ fn every_screen_has_disjoint_in_frame_touch_targets() {
     let custom = |ui: &mut UiState, controls: &[CustomControl]| {
         let snapshot = UiSnapshot {
             mappings: crate::screens::mappings::tests::sample(),
-            custom: Some(crate::screens::custom::tests::view(true)),
+            custom: Some(std::sync::Arc::new(crate::screens::custom::tests::view(
+                true,
+            ))),
             ..ui.snapshot().clone()
         };
         ui.set_snapshot(snapshot).expect("valid snapshot");
@@ -1903,6 +1905,128 @@ fn oversized_directory_files_are_clamped_not_rejected() {
     assert_eq!(recents[63].value, "63.json");
     assert_eq!(recents[64].kind, ItemKind::Ir);
     assert_eq!(recents[0].name.len(), MAX_TEXT_BYTES);
+}
+
+/// `DirectoryView::is_clamped` (checked in place) answers whether `clamp` changes the view,
+/// for a view at every limit and for each one step past a limit.
+#[test]
+fn directory_is_clamped_exactly_when_clamp_changes_nothing() {
+    use crate::{
+        CaptureMeta, DirectoryMedia, DirectoryPlugin, DirectoryPreset, DirectorySlot,
+        DirectoryView, MAX_LIST_ITEMS, MAX_MEDIA_ITEMS,
+    };
+    // A two-byte char at the end: one byte more is past the limit and cut at a boundary.
+    let full = "a".repeat(MAX_TEXT_BYTES - 2) + "é";
+    let item = |kind, text: &str| DirectoryItem {
+        legacy_index: None,
+        kind,
+        folder: text.into(),
+        value: text.into(),
+        name: text.into(),
+        author: text.into(),
+        date: text.into(),
+        instrument: PreferredInstrument::NotSet,
+    };
+    // Each list at its limit; its first entry has every text at its limit.
+    let items = || -> Vec<DirectoryItem> {
+        [ItemKind::Preset, ItemKind::Capture, ItemKind::Ir]
+            .into_iter()
+            .flat_map(|kind| (0..64).map(move |index| (kind, index)))
+            .map(|(kind, index)| item(kind, if index == 0 { &full } else { "x" }))
+            .collect()
+    };
+    let mut pinned = vec![String::new(); MAX_MEDIA_ITEMS];
+    pinned[0].clone_from(&full);
+    let mut presets = vec![
+        DirectoryPreset {
+            setlist: 0,
+            slot: 0,
+            title: String::new(),
+        };
+        MAX_MEDIA_ITEMS
+    ];
+    presets[0].title.clone_from(&full);
+    let mut children = vec![String::new(); MAX_LIST_ITEMS];
+    children[0].clone_from(&full);
+    let mut plugin_presets = vec![item(ItemKind::Preset, ""); MAX_LIST_ITEMS];
+    plugin_presets[0] = item(ItemKind::Preset, &full);
+    let base = DirectoryView {
+        slots: vec![DirectorySlot {
+            title: full.clone(),
+            author: full.clone(),
+            date: full.clone(),
+            ..DirectorySlot::default()
+        }],
+        presets,
+        media: vec![DirectoryMedia {
+            value: full.clone(),
+            author: full.clone(),
+            date: full.clone(),
+            read_only: false,
+            folders: Vec::new(),
+            capture: Some(CaptureMeta {
+                version: full.clone(),
+                ..CaptureMeta::default()
+            }),
+        }],
+        favorites: items(),
+        recents: items(),
+        plugins: vec![DirectoryPlugin {
+            name: full.clone(),
+            path: full.clone(),
+            read_only: false,
+            children,
+            presets: plugin_presets,
+            plugin: None,
+        }],
+        pinned_captures: pinned,
+        ..DirectoryView::default()
+    };
+    let plugin = DirectoryPlugin {
+        children: Vec::new(),
+        presets: Vec::new(),
+        ..base.plugins[0].clone()
+    };
+    let long = |text: &mut String| text.push('x');
+    type Step<'a> = Box<dyn Fn(&mut DirectoryView) + 'a>;
+    let steps: Vec<Step> = vec![
+        Box::new(|_| {}),
+        Box::new(|v| v.plugins.resize(MAX_LIST_ITEMS, plugin.clone())),
+        Box::new(|v| v.favorites.push(item(ItemKind::Capture, ""))),
+        Box::new(|v| v.recents.push(item(ItemKind::Ir, ""))),
+        Box::new(|v| long(&mut v.favorites[64].folder)),
+        Box::new(|v| long(&mut v.recents[128].value)),
+        Box::new(|v| long(&mut v.recents[0].name)),
+        Box::new(|v| long(&mut v.favorites[64].author)),
+        Box::new(|v| long(&mut v.recents[128].date)),
+        Box::new(|v| v.pinned_captures.push(String::new())),
+        Box::new(|v| long(&mut v.pinned_captures[0])),
+        Box::new(|v| long(&mut v.media[0].author)),
+        Box::new(|v| long(&mut v.media[0].date)),
+        Box::new(|v| long(&mut v.media[0].capture.as_mut().unwrap().version)),
+        Box::new(|v| v.plugins.resize(MAX_LIST_ITEMS + 1, plugin.clone())),
+        Box::new(|v| long(&mut v.plugins[0].path)),
+        Box::new(|v| long(&mut v.plugins[0].name)),
+        Box::new(|v| v.plugins[0].children.push(String::new())),
+        Box::new(|v| long(&mut v.plugins[0].children[0])),
+        Box::new(|v| v.plugins[0].presets.push(item(ItemKind::Preset, ""))),
+        Box::new(|v| long(&mut v.plugins[0].presets[0].value)),
+        Box::new(|v| long(&mut v.plugins[0].presets[0].date)),
+        Box::new(|v| long(&mut v.slots[0].title)),
+        Box::new(|v| long(&mut v.slots[0].author)),
+        Box::new(|v| long(&mut v.slots[0].date)),
+        Box::new(|v| v.presets.push(v.presets[1].clone())),
+        Box::new(|v| long(&mut v.presets[0].title)),
+    ];
+    for (index, step) in steps.iter().enumerate() {
+        let mut view = base.clone();
+        step(&mut view);
+        let mut clamped = view.clone();
+        clamped.clamp();
+        assert_eq!(view.is_clamped(), clamped == view, "step {index}");
+        // The first two stay at the limits; every other step passes one.
+        assert_eq!(view.is_clamped(), index < 2, "step {index}");
+    }
 }
 
 #[test]

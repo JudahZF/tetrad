@@ -94,7 +94,7 @@ pub enum Error {
 /// packed scalar elements (to bound typed view allocations).
 /// Opaque unknown length-delimited payloads are bounded by `max_bytes`.
 /// Root depth is zero; effective nesting is capped at 128 for stack safety.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     pub max_bytes: usize,
     pub max_depth: usize,
@@ -131,6 +131,18 @@ impl PresetDocument {
             root: wire::parse(data, limits)?,
             limits,
         })
+    }
+
+    /// The limits the document was parsed with (depth capped at 128).
+    pub fn limits(&self) -> Limits {
+        self.limits
+    }
+
+    /// Whether `data` parses ([`Self::parse`] fails exactly when this fails, with the same
+    /// error), without building the document: no allocation.
+    pub fn check(data: &[u8], mut limits: Limits) -> Result<()> {
+        limits.max_depth = limits.max_depth.min(128);
+        wire::check(data, limits)
     }
 
     pub fn summary(&self) -> Result<PresetSummary> {

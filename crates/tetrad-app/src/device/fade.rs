@@ -54,6 +54,12 @@ impl Fades {
             .map(|fade| fade.to)
     }
 
+    /// Each running fade as [`Self::target`] sees it: the parameter and the bits of its end
+    /// value.
+    pub fn targets(&self) -> impl Iterator<Item = (Site, u32, u32)> + '_ {
+        (self.list.iter()).map(|fade| (fade.site(), fade.index, fade.to.to_bits()))
+    }
+
     pub fn deadline(&self) -> Option<Duration> {
         self.next
     }

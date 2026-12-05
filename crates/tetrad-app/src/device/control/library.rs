@@ -206,7 +206,7 @@ fn add_favorite(
 ) -> DeviceResult<()> {
     let entry = entry(item_type, requested);
     let library = writable(model, FAVORITES)?;
-    if item_type == RecentFavoriteType::Preset && library.load(&entry.item).is_err() {
+    if item_type == RecentFavoriteType::Preset && library.checked_sidecar(&entry.item).is_err() {
         return Ok(());
     }
     let before = library

@@ -133,6 +133,8 @@ pub(super) struct Local<'a> {
     pub notice: Option<tetrad_ui::NoticeView>,
     /// The open lane control or junction editor.
     pub site: Option<tetrad_ui::EditorSite>,
+    /// The Custom mode view ([`super::super::custom::ViewCache`]).
+    pub custom: Option<Arc<tetrad_ui::CustomModeView>>,
 }
 
 /// Device Information (`0x40d27c`) from `State::info`. The Zenjack and Zencoder rows show on
@@ -185,7 +187,7 @@ pub(super) fn snapshot(state: &State, local: &Local) -> UiSnapshot {
         } else {
             footswitch_mode
         }),
-        custom: super::super::custom::view(state),
+        custom: local.custom.clone(),
         // The Modes configuration shows the cycle's hybrid slot while another mode is active.
         hybrid: hybrid
             .or_else(|| {

@@ -694,6 +694,9 @@ impl<P: Platform> Device<P> {
         // r29-media: a stored DOWNLOADS preset (`cloud-0-1/<id>`) reads from its table.
         // `0x58ed3c`: the sidecar instrument starts the Save As picker (I: a stored download
         // and a new preset start on none).
+        // The file as the library read it: `prepare_stored` takes its parse when the preset
+        // still encodes to its bytes.
+        let mut source = None;
         let (mut read, instrument) = match path
             .as_deref()
             .and_then(|path| media::read_download(&self.state, path))
@@ -703,7 +706,17 @@ impl<P: Platform> Device<P> {
                 let sidecar =
                     (path.as_deref()).and_then(|path| library.presets.sidecar(path).ok().flatten());
                 let instrument = sidecar.as_ref().and_then(|s| s.text("instrument_type"));
-                let mut read = preset::read(&library.presets, path.as_deref(), specs)?;
+                let mut read = match path.as_deref() {
+                    Some(path) => {
+                        let file =
+                            (library.presets.load(path)).map_err(preset::PresetError::from)?;
+                        let read =
+                            Preset::try_from(&file.document).map_err(preset::PresetError::from)?;
+                        source = Some(file);
+                        read
+                    }
+                    None => preset::read(&library.presets, None, specs)?,
+                };
                 // Factory presets store no name in the file; stock shows the sidecar name
                 // ("Brit 2203", seen on the QC 2026-10-15), else the file name (I).
                 if read.name.as_deref().is_none_or(str::is_empty)
@@ -742,7 +755,7 @@ impl<P: Platform> Device<P> {
             .general
             .dynamic_delay_compensation;
         let dormant = preset::dormant_models(specs, &self.state.licences);
-        let pushed = preset::prepare(read, specs, ddc, previous, dormant)
+        let pushed = preset::prepare_stored(read, source.as_ref(), specs, ddc, previous, dormant)
             .map_err(DeviceError::from)
             .and_then(|prepared| Ok((self.push_prepared(&prepared)?, prepared)));
         let ((expression, capturing), prepared) = match pushed {

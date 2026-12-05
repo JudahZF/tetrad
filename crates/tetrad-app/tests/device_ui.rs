@@ -3872,6 +3872,80 @@ fn io_settings_timing() {
     );
 }
 
+/// Host timing of a preset change (the load and its frame) with a full library: eight more
+/// setlists of 64 presets with sidecars, 64 recents and 20 favorites. Each change loads a
+/// named preset and builds the Directory again. Timing only:
+/// `cargo test -p tetrad-app --release --test device_ui preset_change_timing -- --ignored
+/// --nocapture`.
+#[test]
+#[ignore = "timing only"]
+fn preset_change_timing() {
+    use std::fmt::Write;
+    use std::time::Instant;
+    use tetrad_storage::media::{SETLIST_SLOTS, encode_setlist};
+    const ROUNDS: u32 = 50;
+    let specs = STOCK.specs();
+    // Saved presets store their names.
+    let named = |column, name: &str| Preset {
+        name: Some(name.into()),
+        ..light_preset(&specs, column)
+    };
+    let media = Media::new([("Light", named(2, "Light")), ("Second", named(3, "Second"))]);
+    let bytes = light_preset(&specs, 4).to_bytes();
+    let mut folders = std::fs::read_to_string(media.0.join("user_preset_folders")).unwrap();
+    let mut listed = String::new();
+    for setlist in 0..8 {
+        let folder = format!("/media/p4/Presets/Set {setlist}");
+        let host = media.0.join(&folder["/media/p4/".len()..]);
+        std::fs::create_dir_all(&host).unwrap();
+        let mut slots = vec![None; SETLIST_SLOTS];
+        for (index, slot) in slots.iter_mut().enumerate().take(64) {
+            let name = format!("P{setlist}-{index}");
+            std::fs::write(host.join(format!("{name}.pb")), &bytes).unwrap();
+            let sidecar = format!(r#"{{"author": "A","date": "2024-01-01","name": "{name}"}}"#);
+            std::fs::write(host.join(format!("{name}.json")), sidecar).unwrap();
+            *slot = Some(format!("{folder}/{name}.pb"));
+            if setlist == 0 {
+                writeln!(listed, "{folder}\n{folder}/{name}.pb").unwrap();
+            }
+        }
+        std::fs::write(host.join("setlist"), encode_setlist(&slots).unwrap()).unwrap();
+        writeln!(folders, "{folder}").unwrap();
+    }
+    std::fs::write(media.0.join("user_preset_folders"), folders).unwrap();
+    std::fs::write(media.0.join("recents"), &listed).unwrap();
+    let favorites: String = listed
+        .lines()
+        .take(40)
+        .map(|line| line.to_owned() + "\n")
+        .collect();
+    std::fs::write(media.0.join("favorites"), favorites).unwrap();
+    let (mut device, _log, _media) = common::boot(media);
+    while !device.state().splash_dismissed {
+        assert!(device.step().is_none());
+    }
+    let start = Instant::now();
+    for round in 0..ROUNDS {
+        let target = tetrad_app::device::PresetRef {
+            setlist: None,
+            index: round % 2,
+        };
+        device.push(Event::Action(Action::LoadPreset {
+            target,
+            reload: false,
+        }));
+        for _ in 0..3 {
+            assert!(device.step().is_none());
+        }
+    }
+    let directory = &device.bridges().ui.view().snapshot().directory;
+    assert_eq!(
+        (directory.recents.len(), directory.favorites.len()),
+        (64, 20)
+    );
+    eprintln!("preset change (3 steps): {:?}", start.elapsed() / ROUNDS);
+}
+
 /// Stock lists the read-only Factory Library first as "Factory Presets" (number 0); a slot of
 /// it loads by the factory path. Tetrad left it out (seen on the QC, 2026-10-15).
 #[test]
@@ -4126,7 +4200,10 @@ fn a_cloud_preset_download_overwrites_or_skips_an_occupied_slot() {
         activate(&mut device, Control::Dialog(button));
         (0..5).for_each(|_| _ = device.step());
         let presets = StockLibrary::open(MediaRoot::new(&media.0), StockLimits::default());
-        let slots = presets.unwrap().directory_slots("My Presets").unwrap();
+        let slots = presets
+            .unwrap()
+            .directory_slots("My Presets", &mut Default::default())
+            .unwrap();
         let names: Vec<&str> = slots[..3].iter().map(|slot| slot.name.as_str()).collect();
         assert_eq!(names, ["Light", kept, "Two"], "{button:?}");
     }
