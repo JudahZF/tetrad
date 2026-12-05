@@ -1084,16 +1084,16 @@ fn a_quick_flick_keeps_the_list_coasting_until_it_slows_down() {
 fn a_slow_or_held_release_does_not_coast_and_a_press_stops_it() {
     let (mut ui, (x, y), list) = settings_page_list();
     let tick = |ui: &mut UiState, now_ms| ui.handle_input(InputEvent::Tick { now_ms });
-    // Slow: 30 px in 300 ms is 0.1 px/ms.
+    // Slow: 30 px in 75 ms is 0.4 px/ms, a calm drag that should not coast.
     tick(&mut ui, 2_000);
     ui.handle_input(InputEvent::PointerDown { x, y });
-    tick(&mut ui, 2_300);
+    tick(&mut ui, 2_075);
     ui.handle_input(InputEvent::PointerMove { x, y: y - 30 });
     ui.handle_input(InputEvent::PointerUp { x, y: y - 30 });
     assert!(!ui.animating());
     // Held still after a fast move: the finger stopped before it lifted.
     ui.handle_input(InputEvent::PointerDown { x, y });
-    tick(&mut ui, 2_320);
+    tick(&mut ui, 2_095);
     ui.handle_input(InputEvent::PointerMove { x, y: y - 60 });
     tick(&mut ui, 2_500);
     ui.handle_input(InputEvent::PointerUp { x, y: y - 60 });

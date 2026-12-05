@@ -5,6 +5,11 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ## Unreleased
 
+### Changed
+
+- Scrolling: a flick is less sensitive. A calm drag no longer keeps the list moving, and a quick
+  flick goes less far.
+
 ## [0.1.2](https://github.com/JudahZF/tetrad/releases/tag/v0.1.2) (2026-12-05)
 
 A unit on 0.1.0 or 0.1.1 gets this release from its own Tetrad Updates (Settings → Tetrad →

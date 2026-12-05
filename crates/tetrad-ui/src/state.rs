@@ -567,12 +567,14 @@ pub(crate) struct Fling {
 }
 
 /// A release faster than this (pixels per ms) within [`FLING_FRESH_MS`] of the last move starts a
-/// [`Fling`]; the speed is capped at [`FLING_MAX`].
-const FLING_MIN: f32 = 0.2;
-const FLING_MAX: f32 = 4.0;
+/// [`Fling`]; the speed is capped at [`FLING_MAX`]. A fling coasts about `speed ×
+/// FLING_FRICTION_MS` pixels: 125 to 750 px. (O) Tuned down from 0.2, 4.0 and 325 ms, which
+/// made a normal drag coast and a quick flick run off a whole list.
+const FLING_MIN: f32 = 0.5;
+const FLING_MAX: f32 = 3.0;
 const FLING_FRESH_MS: u64 = 80;
 /// The speed falls by 1/e every this many ms.
-const FLING_FRICTION_MS: f32 = 325.0;
+const FLING_FRICTION_MS: f32 = 250.0;
 /// A fling below this speed (pixels per ms) stops.
 const FLING_STOP: f32 = 0.03;
 /// A step covers at most this much time, so a slow frame does not jump the list.
