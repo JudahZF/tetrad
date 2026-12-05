@@ -214,6 +214,7 @@ pub(super) fn snapshot(state: &State, local: &Local) -> UiSnapshot {
             let locked = state.master_volume.locked;
             map.insert(SettingId::LockScreen, SettingValue::Bool(locked));
             map.extend(crate::device::custom::settings(&state.custom));
+            map.extend(crate::device::pedal_tuner::settings(&state.pedal_tuner));
             map
         },
         tempo: TempoView {

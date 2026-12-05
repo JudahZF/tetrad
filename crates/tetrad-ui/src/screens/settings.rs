@@ -31,6 +31,7 @@ fn page_icon(page: SettingsPage) -> Icon {
         Updates => Icon::Sync,
         TetradUpdates => Icon::Download,
         SwapTempoTuner => Icon::Swap,
+        PedalTuner => Icon::Pedal,
         Brightness => Icon::Brightness,
         Appearance => Icon::Palette,
         PowerFunctions => Icon::Bolt,

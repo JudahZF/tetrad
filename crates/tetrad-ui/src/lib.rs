@@ -36,8 +36,8 @@ pub use png::{PngColour, png};
 pub use remote::{RemoteRestore, RemoteView, ToastView};
 pub use render::{Frame, HEIGHT, PRESET_GRID_HEIGHT, PRESET_GRID_WIDTH, WIDTH};
 pub use settings::{
-    DeviceAction, InputJack, IoTab, LoopJack, OutputJack, SettingId, SettingKind, SettingValue,
-    SettingsGroup, SettingsPage,
+    DeviceAction, InputJack, IoTab, LoopJack, OutputJack, PEDAL_TUNER_THRESHOLDS, SettingId,
+    SettingKind, SettingValue, SettingsGroup, SettingsPage,
 };
 pub use settings::{EqBand, EqTab, ExcessDownloads};
 pub use ssh::{SshKeyView, SshView};

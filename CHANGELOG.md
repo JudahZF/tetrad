@@ -5,6 +5,12 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ## Unreleased
 
+### Added
+
+- Pedal Tuner: rock an expression pedal back to the heel to open the tuner, and forward to
+  close it. Turn it on in Settings → Device → Pedal Tuner and choose EXP 1 or EXP 2. You no
+  longer need a MIDI cable loop for this ([docs/pedal-tuner.md](docs/pedal-tuner.md)).
+
 ### Changed
 
 - Tetrad does less work for each frame, touch and preset change. The screen, the sound and the

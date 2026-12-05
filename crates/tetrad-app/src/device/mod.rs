@@ -37,6 +37,7 @@ pub mod media;
 pub mod meters;
 pub mod midi;
 pub mod owned;
+pub mod pedal_tuner;
 #[cfg(feature = "dev")]
 mod perf;
 pub mod ssh;
@@ -380,6 +381,8 @@ pub enum Effect {
     LaunchApp(app::AppLaunch),
     /// The Custom mode went on or off: [`custom::ACTIVE_FILE`] follows.
     CustomModeChanged,
+    /// Settings › Device › Pedal Tuner changed: [`pedal_tuner::FILE`] follows.
+    PedalTunerChanged,
     /// Input for the UI bridge: screens, knob steps, footswitch edges, the power button.
     UiInput(ui::UiInput),
     /// A settings group changed; the device tells consumers outside `State` (MIDI).
@@ -874,6 +877,8 @@ pub struct State {
     pub custom: custom::CustomMode,
     /// (O) The parameter fades of Toggles with a Fade time.
     pub fades: fade::Fades,
+    /// (O) Settings › Device › Pedal Tuner and where its pedal is.
+    pub pedal_tuner: pedal_tuner::PedalTuner,
     /// This boot's number (`/opt/neuraldsp/boot_count.txt`), for the support file.
     pub boot_count: Option<u32>,
     /// DSP response kinds without a consumer yet; each is noted once.
@@ -976,6 +981,7 @@ impl State {
             perform: actions::PerformState::default(),
             custom: custom::CustomMode::default(),
             fades: fade::Fades::default(),
+            pedal_tuner: pedal_tuner::PedalTuner::default(),
             boot_count: None,
             unrouted: HashSet::new(),
         }
@@ -1216,6 +1222,7 @@ impl<P: Platform> Device<P> {
         // Before the first Tetrad frame, so a boot shows the chosen theme from the start.
         device.load_appearance();
         device.load_custom();
+        device.load_pedal_tuner();
         // Review r30 C7: one `fw_printenv` per boot for both readers below (stock loads the map
         // once per process, `0x47d994`); a failure is reported by each reader.
         let mut boot_env = None;
@@ -2674,6 +2681,11 @@ impl<P: Platform> Device<P> {
                 self.write_file(custom::ACTIVE_FILE, &bytes, "Footswitch mode not saved");
                 Ok(())
             }
+            Effect::PedalTunerChanged => {
+                let bytes = self.state.pedal_tuner.file();
+                self.write_file(pedal_tuner::FILE, &bytes, "Pedal Tuner not saved");
+                Ok(())
+            }
             Effect::UiInput(input) => {
                 self.queue.push_back(Event::UiInput(input));
                 Ok(())
@@ -3344,6 +3356,20 @@ impl<P: Platform> Device<P> {
             .and_then(|()| files.write_atomic(path, bytes));
         if let Err(error) = saved {
             self.notice(Subsystem::Extensions, format!("{failure}: {error}"));
+        }
+    }
+
+    /// Reads Settings › Device › Pedal Tuner ([`pedal_tuner::FILE`]) at start-up.
+    fn load_pedal_tuner(&mut self) {
+        use tetrad_services::exec::Files;
+        let files = self.platform.services().files();
+        let problem = match files.read_bounded(Path::new(pedal_tuner::FILE), pedal_tuner::MAX_FILE)
+        {
+            Ok(bytes) => self.state.pedal_tuner.load(bytes.as_deref()),
+            Err(error) => Some(error.to_string()),
+        };
+        if let Some(problem) = problem {
+            self.notice(Subsystem::Ui, format!("Pedal Tuner: {problem}"));
         }
     }
 
