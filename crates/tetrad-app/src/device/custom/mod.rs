@@ -2,7 +2,7 @@
 //! the place of stock Stomp mode. It is on while the stored mode (`Mode/mode`) is Stomp, so
 //! stock CorOS, Cortex Control and MIDI CC#47 see Stomp mode. A stored Stomp hybrid (Tetrad
 //! offers none) also plays as Custom. While it is on, the ten switches A–D, Down, E–H and Tap
-//! are the slots of the current page and Bank Up is the mode switch (tetrad-core
+//! are the slots of the current page and Bank Up is the next page switch (tetrad-core
 //! `FootswitchContext::press`).
 //!
 //! A press captures what its release must do, so a release after a page change still ends the

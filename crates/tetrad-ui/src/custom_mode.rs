@@ -1,6 +1,6 @@
 //! Custom footswitch mode contract (owned, Tetrad). An extension declares the mode (its name
 //! and 1..=4 pages); Tetrad runs it. On each page the ten switches A–D, Down (top row) and
-//! E–H, Tap (bottom row) are slots, each with one [`SlotAction`]. Bank Up is the mode switch.
+//! E–H, Tap (bottom row) are slots, each with one [`SlotAction`]. Bank Up is the next page switch.
 //!
 //! A switch can also have a double press, and two [`adjacent`] switches a combo
 //! ([`Gesture`]). Only a switch that has one waits before its press runs: up to the double

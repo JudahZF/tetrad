@@ -13,6 +13,9 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Changed
 
+- Custom mode: a short press of Bank Up goes to the next page. Hold Bank Up to go to the next
+  mode. Bank Up no longer opens the tuner: use a switch action, the screen or the Pedal Tuner
+  ([docs/footswitch-modes.md](docs/footswitch-modes.md)).
 - Tetrad does less work for each frame, touch and preset change. The screen, the sound and the
   files stay the same. In the host timing tests with a full library (eight setlists, 64
   recents, 20 favorites), a preset change is 2.8 times faster and uses 7 times fewer

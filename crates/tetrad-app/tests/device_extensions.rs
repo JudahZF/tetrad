@@ -1096,8 +1096,8 @@ fn a_remote_tab_is_listed_served_and_answered_by_the_extension() {
 }
 
 /// The Custom footswitch mode of a data-only package, end to end: the mode follows the stock
-/// cycle, a momentary bypass held across a page change comes back on its release, Bank Up
-/// leaves the mode, and the layout and the mode come back after a restart.
+/// cycle, a momentary bypass held across a page change comes back on its release, a Bank Up
+/// tap turns the page and a Bank Up hold leaves the mode, and the layout and the mode come back after a restart.
 #[test]
 fn a_custom_footswitch_mode_plays_pages_and_survives_a_restart() {
     use tetrad_app::device::Action;
@@ -1219,8 +1219,20 @@ fn a_custom_footswitch_mode_plays_pages_and_survives_a_restart() {
     switch(&mut device, 0, 0);
     assert_eq!(scene(&device), 2);
 
-    // Bank Up (hardware 10) goes back to the first stock mode; the cycle comes back to Custom.
+    // A Bank Up (hardware 10) tap goes to the next page.
     switch(&mut device, 10, 1);
+    switch(&mut device, 10, 0);
+    assert!(custom(&device));
+    assert_eq!(device.state().custom.page(), 2);
+    // A Bank Up hold goes back to the first stock mode; the cycle comes back to Custom.
+    switch(&mut device, 10, 1);
+    for _ in 0..1000 {
+        if !custom(&device) {
+            break;
+        }
+        assert!(device.step().is_none());
+    }
+    assert!(!custom(&device));
     switch(&mut device, 10, 0);
     assert!(!custom(&device));
     // A switch held while the mode ends releases quietly: no stock action from Custom's press.

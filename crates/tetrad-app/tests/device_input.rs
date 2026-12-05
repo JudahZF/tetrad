@@ -118,6 +118,17 @@ fn stomp_mode_presses_are_custom_switches() {
     );
 }
 
+/// Custom mode: a short UP press goes to the next page, not to the next mode.
+#[test]
+fn custom_mode_up_tap_turns_the_page() {
+    let (mut input, mut state) = (Input::new(), qc(FootswitchMode::Stomp));
+    assert!(actions(&stomp(&mut input, &mut state, UP, 1)).is_empty());
+    assert_eq!(
+        actions(&stomp(&mut input, &mut state, UP, 0)),
+        [&Action::CustomPage(tetrad_ui::PageStep::Next)]
+    );
+}
+
 /// DOWN + TEMPO cycles the mode once, cancels the hold, and both releases are quiet.
 #[test]
 fn down_tempo_chord_cycles_mode_once() {
@@ -144,7 +155,7 @@ fn tempo_hold_shows_the_tuner_when_due() {
     assert_eq!(actions(&effects), [&Action::ShowTuner(true)]);
 }
 
-/// Custom mode: an UP hold opens the tuner, and only while the mode is on. A hold armed in
+/// Custom mode: an UP hold goes to the next mode, and only while the mode is on. A hold armed in
 /// Custom that comes due after the mode ended does nothing, and so does its release.
 #[test]
 fn a_custom_up_hold_ends_with_the_mode() {
@@ -153,7 +164,7 @@ fn a_custom_up_hold_ends_with_the_mode() {
     stomp(&mut input, &mut state, UP, 1);
     let due = input.hold_deadline().expect("UP arms a hold in Custom");
     let effects = input.on_hold_expired(&mut state, due);
-    assert_eq!(actions(&effects), [&Action::ShowTuner(true)]);
+    assert_eq!(actions(&effects), [&Action::CycleMode]);
     assert!(actions(&stomp(&mut input, &mut state, UP, 0)).is_empty());
 
     stomp(&mut input, &mut state, UP, 1);

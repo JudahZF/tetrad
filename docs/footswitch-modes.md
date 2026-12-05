@@ -22,8 +22,8 @@ they did in Stomp mode ([Stomp-mode data on page 1](#stomp-mode-data-on-page-1))
 
 Go to the next mode until the mode button shows **CUSTOM**: tap the mode button of the Grid or
 Gig View, or press **Down** and **Tap** together. The cycle is Preset → Scene → Custom → Preset
-(Settings › Modes changes it, as in stock). In the Custom mode, **Bank Up** goes to the next
-mode.
+(Settings › Modes changes it, as in stock). In the Custom mode, hold **Bank Up** to go to the
+next mode.
 
 The unit stores the mode as Stomp mode, so stock CorOS and Cortex Control show Stomp mode. The
 mode starts on page 1. Tetrad has no hybrid mode with Custom: a unit that had a Stomp hybrid
@@ -209,11 +209,12 @@ action is off, and off when the switch has no action. Bank Up is dimmed white.
 
 ## Bank Up and the other switches
 
-- **Bank Up** belongs to Tetrad in the Custom mode. A short press goes to the next mode. A long
-  press opens the tuner. While the tuner or the tempo page shows, Bank Up closes it.
+- **Bank Up** belongs to Tetrad in the Custom mode. A short press goes to the next page (after
+  page 4, page 1). A long press goes to the next mode. While the tuner or the tempo page shows,
+  Bank Up closes it.
 - **Down** and **Tap** are switches of the mode. The Down + Tap mode chord, tap tempo on Tap and
-  the tuner on a Tap hold do not work in the Custom mode. Use a switch action, the screen or
-  Bank Up for them.
+  the tuner on a Tap hold do not work in the Custom mode. Hold Bank Up for the next mode. Use a
+  switch action or the screen for tap tempo and the tuner.
 - A switch that you hold while the page changes stays on its action: its release ends what its
   press started. When the mode ends, Tetrad releases the switches that are held.
 - MIDI CC#35 to 42 press switches A to H of the current page, as in the other modes.
