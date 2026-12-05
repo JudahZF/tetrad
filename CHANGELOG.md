@@ -31,6 +31,14 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 - A footswitch or mapping that turns many blocks on or off at once is faster. Each
   block no longer rebuilds the whole preset plan. The DSP gets the same messages as before.
+- Grid: a preset that loads while you drag a block ends the drag. The drop no longer moves or
+  removes a block of the new preset.
+- A scene change while you turn a block knob on the screen ends the drag. The new scene no
+  longer gets the old scene's value.
+- Send MIDI: the PEDAL list of the message editor closes when another screen replaces the
+  editor. The next editor opens on its messages.
+- Settings → MIDI Pedals: the pedal chooser closes when another screen replaces the page. The
+  page opens on its channels next time.
 
 ## [0.1.2](https://github.com/JudahZF/tetrad/releases/tag/v0.1.2) (2026-12-05)
 

@@ -137,6 +137,7 @@ Then:
 - The message editor shows what the selected message does, above the list.
 - **PEDAL** in the message editor lists the CCs of the pedal on the message's channel. Tap one
   to set the message's CC and value. Tap PEDAL again or Back to close the list.
+  A screen that replaces the editor also closes the list.
 
 <p align="center">
   <img src="images/midi-pedal-list.png" width="600" alt="The message editor with PEDAL open: the CCs of a Strymon Timeline, with Pattern (CC 19 = 4) selected">
