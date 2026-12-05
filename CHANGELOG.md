@@ -5,6 +5,11 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ## Unreleased
 
+### Changed
+
+- The device build uses NEON, the SIMD unit of the unit's CPU. Screen drawing code can now
+  do many pixels in one step.
+
 ## [0.1.1](https://github.com/JudahZF/tetrad/releases/tag/v0.1.1) (2026-12-04)
 
 A unit on 0.1.0 gets this release from its own Tetrad Updates (Settings → Tetrad → Tetrad
