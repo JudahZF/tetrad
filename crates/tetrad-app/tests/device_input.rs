@@ -163,6 +163,42 @@ fn a_custom_up_hold_ends_with_the_mode() {
     assert!(actions(&stomp(&mut input, &mut state, UP, 0)).is_empty());
 }
 
+/// Custom mode with fixed controls: A is still a switch of the page, Down and Up step the
+/// preset, and an Up hold steps the bank overlay.
+#[test]
+fn custom_fixed_controls_step_presets_with_up_and_down() {
+    let (mut input, mut state) = (Input::new(), qc(FootswitchMode::Stomp));
+    state.performance.footswitch.custom_fixed = true;
+    state.performance.footswitch.current_preset = 5;
+    let slot = Action::CustomSlot {
+        slot: 0,
+        pressed: true,
+        origin: Origin::Footswitch,
+    };
+    assert_eq!(actions(&stomp(&mut input, &mut state, A, 1)), [&slot]);
+    stomp(&mut input, &mut state, A, 0);
+    let load = |index| Action::LoadPreset {
+        target: PresetRef {
+            setlist: None,
+            index,
+        },
+        reload: true,
+    };
+    stomp(&mut input, &mut state, DOWN, 1);
+    assert_eq!(actions(&stomp(&mut input, &mut state, DOWN, 0)), [&load(4)]);
+    stomp(&mut input, &mut state, UP, 1);
+    let due = input.hold_deadline().expect("UP arms a hold");
+    let overlay = BankOverlay {
+        bank: 1,
+        highlighted: None,
+    };
+    assert_eq!(
+        actions(&input.on_hold_expired(&mut state, due)),
+        [&Action::BankOverlay(Some(overlay))]
+    );
+    assert!(actions(&stomp(&mut input, &mut state, UP, 0)).is_empty());
+}
+
 /// Stock gtest `testQCTunerAccess` (`0x43c288`): while the Tuner shows, one TEMPO click
 /// closes it; the press is not a tap (`0x20db38` resets the count) and starts no hold.
 #[test]

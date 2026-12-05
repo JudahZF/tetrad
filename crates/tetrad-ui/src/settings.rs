@@ -86,6 +86,10 @@ pub enum SettingId {
     /// Owned: the combo time of the Custom footswitch mode; index into
     /// [`crate::COMBO_PRESS_CHOICES`].
     ComboTime,
+    /// Owned: Up steps to the previous bank or preset and Down to the next.
+    InvertUpDown,
+    /// Owned: in the Custom footswitch mode, Down, Tap and Up work as in the other modes.
+    CustomFixedControls,
     SwapTempoTuner,
     GigViewAccess,
     LatencyCompensation,
@@ -219,6 +223,8 @@ impl SettingId {
             Self::HoldTiming => "Hold Timing",
             Self::DoublePressTime => "Double Press",
             Self::ComboTime => "Combo",
+            Self::InvertUpDown => "Invert Up and Down",
+            Self::CustomFixedControls => "Fixed Controls in Custom Mode",
             Self::SwapTempoTuner => "SWAP TEMPO AND TUNER",
             Self::GigViewAccess => "Gig View Footswitch Access",
             Self::LatencyCompensation => "Dynamic Latency Compensation",
@@ -612,6 +618,8 @@ pub enum SettingsPage {
     HoldTiming,
     /// Owned (Tetrad): the double press and combo times of the Custom footswitch mode.
     DoublePressCombo,
+    /// Owned (Tetrad): the direction of Up and Down, and their use in the Custom mode.
+    UpDownSwitches,
     SwapTempoTuner,
     GigViewAccess,
     LatencyCompensation,
@@ -675,6 +683,7 @@ impl SettingsGroup {
                 StompModeBypass,
                 HoldTiming,
                 DoublePressCombo,
+                UpDownSwitches,
                 SwapTempoTuner,
                 GigViewAccess,
                 LatencyCompensation,
@@ -769,6 +778,7 @@ impl SettingsPage {
             Self::StompModeBypass => "Stomp Mode Bypass",
             Self::HoldTiming => "Hold Timing",
             Self::DoublePressCombo => "Double Press & Combo",
+            Self::UpDownSwitches => "Up and Down Switches",
             Self::SwapTempoTuner => "Swap Tempo and Tuner",
             Self::GigViewAccess => "Gig View Access",
             Self::LatencyCompensation => "Latency Compensation",
@@ -853,6 +863,16 @@ impl SettingsPage {
                 ),
                 Setting(S::DoublePressTime),
                 Setting(S::ComboTime),
+            ],
+            Self::UpDownSwitches => &[
+                Text(
+                    "Invert Up and Down: Up goes to the previous bank or preset, and Down goes to the next.",
+                ),
+                Setting(S::InvertUpDown),
+                Text(
+                    "Fixed Controls in Custom Mode: Down, Tap and Up work as in the other modes. Only A to H are switches of the page. Press Down and Tap together to change the mode.",
+                ),
+                Setting(S::CustomFixedControls),
             ],
             // QC text `0xa3d5d0`; the bottom-right footswitch is TEMPO.
             Self::SwapTempoTuner => &[

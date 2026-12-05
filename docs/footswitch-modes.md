@@ -15,6 +15,7 @@ they did in Stomp mode ([Stomp-mode data on page 1](#stomp-mode-data-on-page-1))
 - [Switches for one preset](#switches-for-one-preset)
 - [Stomp-mode data on page 1](#stomp-mode-data-on-page-1)
 - [Bank Up and the other switches](#bank-up-and-the-other-switches)
+- [Up and Down switches](#up-and-down-switches)
 - [Control it with MIDI](#control-it-with-midi)
 - [Where it is saved](#where-it-is-saved)
 
@@ -217,6 +218,23 @@ action is off, and off when the switch has no action. Bank Up is dimmed white.
 - A switch that you hold while the page changes stays on its action: its release ends what its
   press started. When the mode ends, Tetrad releases the switches that are held.
 - MIDI CC#35 to 42 press switches A to H of the current page, as in the other modes.
+- To keep Down, Tap and Up as they are in the other modes, turn on **Fixed Controls in Custom
+  Mode** ([Up and Down switches](#up-and-down-switches)).
+
+## Up and Down switches
+
+Settings → Device → **Up and Down Switches** has two settings. Both are off at first.
+
+- **Invert Up and Down**: Up goes to the previous bank or preset, and Down goes to the next.
+  This applies to a short press and to a hold, in every mode.
+- **Fixed Controls in Custom Mode**: in the Custom mode, Down, Tap and Up work as in the other
+  modes:
+  - A short press of Up or Down loads the next or previous preset. A hold opens the bank.
+  - Tap is tap tempo, and a hold of Tap opens the tuner.
+  - Press **Down** and **Tap** together to go to the next mode.
+  - Only A–H are switches of the page. The Down and Tap switches of the layout stay in the
+    editor, and Gig View, MIDI and Mappings can still press them. Their LEDs and the Bank Up
+    LED show no Custom colour.
 
 ## Control it with MIDI
 
@@ -243,5 +261,6 @@ These actions do nothing while the Custom mode is off.
   parameter's value becomes Set, a momentary bypass and a Looper button become Momentary. Tetrad
   writes it in the new format (format 2), which older Tetrad builds do not read. Tetrad 0.1.x
   stays on format 2: each 0.1.x release reads a layout that 0.1.0 writes.
-- The double press and combo times: `/media/p4/tetrad/footswitch-mode.json`.
+- The double press and combo times and the Up and Down Switches settings:
+  `/media/p4/tetrad/footswitch-mode.json`.
 - The mode: the stock footswitch mode setting (Stomp).

@@ -105,7 +105,7 @@ impl Leds {
             display.led_brightness.get() as f32 / 100.0,
         );
         // (O) In the Custom mode the TEMPO LED is a slot's; the colour comes back after it.
-        if state.performance.footswitch.custom {
+        if state.performance.footswitch.custom_owns(Footswitch::TEMPO) {
             self.tempo_colour = None;
         } else if self.tempo_colour.replace(colour) != Some(colour) {
             effects.push(Effect::Hal(Command::TempoLed(colour)));
@@ -149,10 +149,10 @@ fn tempo_blink(state: &State, bpm: i32) -> TempoConfig {
 /// 0.0 is off; a missing value is on (migration default).
 fn tempo_led_on(state: &State) -> bool {
     let overlay = state.performance.footswitch.overlay.is_some();
-    // (O) The Custom mode's Tap slot owns the TEMPO LED.
+    // (O) The Custom mode's Tap slot owns the TEMPO LED, unless the controls are fixed.
     let off = state.ui_leds.standby
         || (overlay && product(state) != Product::QuadCortex)
-        || state.performance.footswitch.custom;
+        || state.performance.footswitch.custom_owns(Footswitch::TEMPO);
     !off && (state.settings.settings().tempo.params)
         .get(&TEMPO_LED_PARAM)
         .is_none_or(|&value| value >= 0.5)
@@ -226,6 +226,7 @@ fn view(state: &State) -> LedView {
         },
         _ if state.performance.footswitch.custom => LedView::Custom {
             slots: super::custom::leds(state),
+            fixed: state.performance.footswitch.custom_fixed,
         },
         _ => LedView::Normal,
     }
