@@ -5,6 +5,17 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ## Unreleased
 
+### Added
+
+- Settings → Device → **Up and Down Switches** has two settings
+  ([docs/footswitch-modes.md](docs/footswitch-modes.md#up-and-down-switches)):
+  - **Invert Up and Down**: Up goes to the previous bank or preset, and Down goes to the next.
+    Use it when Up and Down move the wrong way on your unit (#96).
+  - **Fixed Controls in Custom Mode**: in the Custom mode, Down, Tap and Up work as in the other
+    modes, so Up and Down change the preset (#97). Only A–H are switches of the page.
+  - Both are off by default, so Up, Down and Tap work as before. Turn a setting on to change
+    them.
+
 ### Fixed
 
 - A fast run of preset changes no longer hangs the unit. Before, each footswitch press loaded

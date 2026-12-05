@@ -41,7 +41,7 @@ fn page_icon(page: SettingsPage) -> Icon {
         Licenses => Icon::Document,
         FactoryReset => Icon::Factory,
         GlobalBypass => Icon::Cab,
-        StompModeBypass => Icon::Footswitch,
+        StompModeBypass | UpDownSwitches => Icon::Footswitch,
         HoldTiming | DoublePressCombo => Icon::Timer,
         LatencyCompensation => Icon::Clock,
         GigViewAccess => Icon::ModeScene,

@@ -473,6 +473,12 @@ struct StoredActive {
     double_press_ms: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     combo_press_ms: Option<u16>,
+    /// Settings › Up and Down Switches (`FootswitchContext::invert_up_down`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    invert_up_down: bool,
+    /// Settings › Up and Down Switches (`FootswitchContext::custom_fixed`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    custom_fixed_controls: bool,
 }
 
 /// A stored time when it is one of `choices`, else `default`.
@@ -538,42 +544,50 @@ pub struct CustomMode {
     old_active: Option<String>,
 }
 
+/// [`ACTIVE_FILE`] at start-up. A bad file is reported and ignored.
+pub fn load_active(state: &mut State, bytes: Option<&[u8]>) -> Option<String> {
+    let bytes = bytes?;
+    match serde_json::from_slice::<StoredActive>(bytes) {
+        Ok(stored) if stored.format == ACTIVE_FORMAT => {
+            let custom = &mut state.custom;
+            custom.old_active = stored.active;
+            custom.gestures.set_times(
+                stored_time(stored.double_press_ms, &DOUBLE_PRESS_CHOICES, DOUBLE_PRESS),
+                stored_time(stored.combo_press_ms, &COMBO_PRESS_CHOICES, COMBO_PRESS),
+            );
+            let footswitch = &mut state.performance.footswitch;
+            footswitch.invert_up_down = stored.invert_up_down;
+            footswitch.custom_fixed = stored.custom_fixed_controls;
+            None
+        }
+        Ok(stored) => Some(format!(
+            "{ACTIVE_FILE}: format {} is unknown",
+            stored.format
+        )),
+        Err(error) => Some(format!("{ACTIVE_FILE}: {error}")),
+    }
+}
+
+/// The contents of [`ACTIVE_FILE`]: the double press and combo times and the Up and Down
+/// switch settings.
+pub fn active_file(state: &State) -> Vec<u8> {
+    let (double, combo) = state.custom.gestures.times();
+    let ms = |time: Duration| u16::try_from(time.as_millis()).ok();
+    let footswitch = &state.performance.footswitch;
+    let stored = StoredActive {
+        format: ACTIVE_FORMAT,
+        active: None,
+        double_press_ms: ms(double),
+        combo_press_ms: ms(combo),
+        invert_up_down: footswitch.invert_up_down,
+        custom_fixed_controls: footswitch.custom_fixed,
+    };
+    serde_json::to_vec_pretty(&stored).expect("the active file encodes")
+}
+
 impl CustomMode {
     pub fn page(&self) -> u8 {
         self.page
-    }
-
-    /// [`ACTIVE_FILE`] at start-up. A bad file is reported and ignored.
-    pub fn load_active(&mut self, bytes: Option<&[u8]>) -> Option<String> {
-        let bytes = bytes?;
-        match serde_json::from_slice::<StoredActive>(bytes) {
-            Ok(stored) if stored.format == ACTIVE_FORMAT => {
-                self.old_active = stored.active;
-                self.gestures.set_times(
-                    stored_time(stored.double_press_ms, &DOUBLE_PRESS_CHOICES, DOUBLE_PRESS),
-                    stored_time(stored.combo_press_ms, &COMBO_PRESS_CHOICES, COMBO_PRESS),
-                );
-                None
-            }
-            Ok(stored) => Some(format!(
-                "{ACTIVE_FILE}: format {} is unknown",
-                stored.format
-            )),
-            Err(error) => Some(format!("{ACTIVE_FILE}: {error}")),
-        }
-    }
-
-    /// The contents of [`ACTIVE_FILE`]: the double press and combo times.
-    pub fn active_file(&self) -> Vec<u8> {
-        let (double, combo) = self.gestures.times();
-        let ms = |time: Duration| u16::try_from(time.as_millis()).ok();
-        let stored = StoredActive {
-            format: ACTIVE_FORMAT,
-            active: None,
-            double_press_ms: ms(double),
-            combo_press_ms: ms(combo),
-        };
-        serde_json::to_vec_pretty(&stored).expect("the active file encodes")
     }
 
     /// The file name of the old layout to read when [`LAYOUT_FILE`] is missing: the one of the
@@ -846,6 +860,24 @@ fn release_all(state: &mut State, run: bool) -> Vec<Effect> {
         true => finish(state, held),
         false => Vec::new(),
     }
+}
+
+/// The fixed controls take DOWN and TEMPO (slots 8 and 9) from the Custom mode: their releases
+/// no longer reach it, so their footswitch presses (and combos with them) end now, as a
+/// release ends them. Waiting presses go.
+fn end_fixed_presses(state: &mut State) -> Vec<Effect> {
+    const FIXED: u8 = 8;
+    state.custom.gestures.clear();
+    let ended: Vec<Held> = (state.custom.held.iter_mut().enumerate())
+        .filter_map(|(index, held)| {
+            held.take_if(|held| {
+                held.origin == Origin::Footswitch
+                    && (index >= usize::from(FIXED)
+                        || matches!(held.gesture, Gesture::Combo(other) if other >= FIXED))
+            })
+        })
+        .collect();
+    finish(state, ended)
 }
 
 /// The release effects of `held`, in order. Each momentary bypass inverts its block's bypass
@@ -2045,9 +2077,10 @@ pub fn view(state: &State) -> Option<CustomModeView> {
     })
 }
 
-/// Settings › Double Press & Combo, as the settings view shows them.
-pub fn settings(custom: &CustomMode) -> [(SettingId, SettingValue); 2] {
-    let (double, combo) = custom.gestures.times();
+/// Settings › Double Press & Combo and Up and Down Switches, as the settings view shows them.
+pub fn settings(state: &State) -> [(SettingId, SettingValue); 4] {
+    let (double, combo) = state.custom.gestures.times();
+    let footswitch = &state.performance.footswitch;
     let index = |time: Duration, choices: &[u16]| {
         let at = choices
             .iter()
@@ -2060,16 +2093,44 @@ pub fn settings(custom: &CustomMode) -> [(SettingId, SettingValue); 2] {
             index(double, &DOUBLE_PRESS_CHOICES),
         ),
         (SettingId::ComboTime, index(combo, &COMBO_PRESS_CHOICES)),
+        (
+            SettingId::InvertUpDown,
+            SettingValue::Bool(footswitch.invert_up_down),
+        ),
+        (
+            SettingId::CustomFixedControls,
+            SettingValue::Bool(footswitch.custom_fixed),
+        ),
     ]
 }
 
-/// A change of Settings › Double Press & Combo: the new time applies at once and is saved in
-/// [`ACTIVE_FILE`]. `None` for any other setting.
+/// A change of Settings › Double Press & Combo or Up and Down Switches: the new value applies
+/// at once and is saved in [`ACTIVE_FILE`]. `None` for any other setting.
 pub fn change_setting(
     state: &mut State,
     id: SettingId,
     value: &SettingValue,
 ) -> Option<Result<Vec<Effect>, ActionError>> {
+    if matches!(id, SettingId::InvertUpDown | SettingId::CustomFixedControls) {
+        let &SettingValue::Bool(on) = value else {
+            return Some(Err(ActionError::Unsupported(
+                "that switch setting is on or off",
+            )));
+        };
+        let footswitch = &mut state.performance.footswitch;
+        let mut effects = Vec::new();
+        match id {
+            SettingId::InvertUpDown => footswitch.invert_up_down = on,
+            _ => {
+                if on && !footswitch.custom_fixed {
+                    effects = end_fixed_presses(state);
+                }
+                state.performance.footswitch.custom_fixed = on;
+            }
+        }
+        effects.push(Effect::CustomModeChanged);
+        return Some(Ok(effects));
+    }
     let choices: &[u16] = match id {
         SettingId::DoublePressTime => &DOUBLE_PRESS_CHOICES,
         SettingId::ComboTime => &COMBO_PRESS_CHOICES,
