@@ -263,4 +263,24 @@ mod tests {
             (Screen::Settings(SettingsPage::MidiPedals), None)
         );
     }
+
+    /// (O) The pedal chooser belongs to the MIDI Pedals page: when another screen replaces
+    /// the page without Back, the page opens on its channels next time.
+    #[test]
+    fn the_pedal_chooser_closes_with_its_page() {
+        let mut ui = UiState::new();
+        ui.set_snapshot(UiSnapshot::default())
+            .expect("valid snapshot");
+        let page = Screen::Settings(SettingsPage::MidiPedals);
+        ui.navigate(page);
+        let open = Control::Pedals(PedalsControl::Channel(3));
+        ui.handle_input(InputEvent::Activate(open));
+        assert_eq!(ui.pedal_channel, Some(3));
+        ui.show(Screen::Gig);
+        ui.navigate(page);
+        assert_eq!(ui.pedal_channel, None);
+        // Back from the channels leaves the page.
+        ui.handle_input(InputEvent::Back);
+        assert_ne!(ui.screen(), page);
+    }
 }

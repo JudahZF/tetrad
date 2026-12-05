@@ -25,6 +25,17 @@ All notable changes to Tetrad are in this file. The version numbers follow
   Send MIDI of A–H on page 1 of THIS PRESET stays a CC Toggle, so stock CorOS can still play
   it.
 
+### Fixed
+
+- Grid: a preset that loads while you drag a block ends the drag. The drop no longer moves or
+  removes a block of the new preset.
+- A scene change while you turn a block knob on the screen ends the drag. The new scene no
+  longer gets the old scene's value.
+- Send MIDI: the PEDAL list of the message editor closes when another screen replaces the
+  editor. The next editor opens on its messages.
+- Settings → MIDI Pedals: the pedal chooser closes when another screen replaces the page. The
+  page opens on its channels next time.
+
 ## [0.1.2](https://github.com/JudahZF/tetrad/releases/tag/v0.1.2) (2026-12-05)
 
 A unit on 0.1.0 or 0.1.1 gets this release from its own Tetrad Updates (Settings → Tetrad →

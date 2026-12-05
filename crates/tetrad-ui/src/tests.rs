@@ -7769,3 +7769,58 @@ fn mode_button_shows_the_midi_glyph_while_the_preset_has_midi_out() {
     assert!(!white(cx, cy + 10), "key notch");
     assert!(!white(cx - 12, cy) && !white(cx + 12, cy), "22 px disc");
 }
+
+/// (O) A block drag acts on the preset it started in: another preset that loads under the
+/// finger ends it, even with a block in the same cell, so the drop moves or removes nothing.
+#[test]
+fn a_preset_load_ends_a_block_drag() {
+    let mut ui = ui_with(rich());
+    let from = center(&ui, Control::SelectCell(cell(0, 0)));
+    let to = center(&ui, Control::SelectCell(cell(2, 5)));
+    for (end, label) in [(to, "move"), ((400, 74), "trash")] {
+        ui.handle_input(InputEvent::PointerDown {
+            x: from.0,
+            y: from.1,
+        });
+        ui.handle_input(InputEvent::PointerMove { x: end.0, y: end.1 });
+        let mut snapshot = ui.snapshot().clone();
+        snapshot.preset_load += 1;
+        ui.set_snapshot(snapshot).unwrap();
+        assert!(
+            ui.handle_input(InputEvent::PointerUp { x: end.0, y: end.1 })
+                .is_empty(),
+            "{label}"
+        );
+    }
+    // The same preset under the finger keeps the drag.
+    assert_eq!(
+        drag(&mut ui, from, (400, 74)),
+        vec![UiCommand::RemoveBlock {
+            position: cell(0, 0)
+        }]
+    );
+}
+
+/// (O) A knob drag carries the value it started from: a scene change under the finger ends
+/// it, so the old scene's value plus the drag does not land in the new scene.
+#[test]
+fn a_scene_change_ends_a_knob_drag() {
+    let mut ui = ui_with(UiSnapshot {
+        selected_block: Some(cell(0, 0)),
+        ..rich()
+    });
+    let (x, y) = center(&ui, Control::Param(ParamControl::Knob(KnobIndex(0))));
+    ui.handle_input(InputEvent::PointerDown { x, y });
+    assert!(
+        !ui.handle_input(InputEvent::PointerMove { x, y: y - 17 })
+            .is_empty()
+    );
+    let mut snapshot = ui.snapshot().clone();
+    snapshot.selected_scene = scene(1);
+    ui.set_snapshot(snapshot).unwrap();
+    assert!(
+        ui.handle_input(InputEvent::PointerMove { x, y: y - 40 })
+            .is_empty()
+    );
+    ui.handle_input(InputEvent::PointerUp { x, y: y - 40 });
+}
