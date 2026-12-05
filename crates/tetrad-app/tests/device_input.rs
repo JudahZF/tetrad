@@ -458,6 +458,7 @@ fn pedal_tuner_opens_the_tuner_at_the_heel() {
     };
     let saved = reduce(on, &mut state).unwrap();
     assert!(saved.contains(&Effect::PedalTunerChanged));
+    state.pedals[0].plugged = true;
     let mut tuner = |value| {
         let event = HalEvent::Expression {
             pedal: Pedal::One,
@@ -476,6 +477,16 @@ fn pedal_tuner_opens_the_tuner_at_the_heel() {
     assert_eq!(tuner(255), None);
     assert_eq!(tuner(0), Some(true));
     assert_eq!(tuner(255), Some(false));
+    // An unplugged jack floats: its readings open nothing.
+    state.pedals[0].plugged = false;
+    for value in [255, 0] {
+        let event = HalEvent::Expression {
+            pedal: Pedal::One,
+            value,
+        };
+        let effects = hal(&mut input, &mut state, event, ZERO);
+        assert!(!effects.contains(&Effect::Action(Action::ShowTuner(true))));
+    }
 }
 
 /// `CALIBRATE EXP 1` tracks the swept range (5 counts inside each extreme) and confirm
