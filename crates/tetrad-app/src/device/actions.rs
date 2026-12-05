@@ -1516,6 +1516,9 @@ fn change_setting(
     if let Some(changed) = super::custom::change_setting(state, id, &value) {
         return changed;
     }
+    if let Some(changed) = super::pedal_tuner::change_setting(state, id, &value) {
+        return changed;
+    }
     if let Some(changed) = super::global_eq::change(state, id, &value) {
         effects.extend(changed?);
         return Ok(effects);
@@ -1559,6 +1562,7 @@ fn change_setting(
 /// the tuner screen, engine and poll follow it.
 fn screen_shown(state: &mut State, shown: Screen) -> Vec<Effect> {
     let mut effects = Vec::new();
+    state.pedal_tuner.screen_shown(shown);
     let polled = super::features::tuner_polls(state);
     let tuner_changed = (shown == Screen::Tuner) != (state.screen == Screen::Tuner);
     let capture_changed = (shown == Screen::Capture) != (state.screen == Screen::Capture);

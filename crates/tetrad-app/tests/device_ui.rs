@@ -311,6 +311,55 @@ fn screen_requests_follow_the_ui() {
     assert_eq!(run(tempo()), Screen::Tempo);
 }
 
+/// (O) Pedal Tuner on EXP 1, through the device queue. Each batch of HAL events runs in one
+/// step, before the UI applied the tuner shows of the earlier events in it.
+#[test]
+fn pedal_tuner_follows_the_pedal_in_queue_order() {
+    use tetrad_hal::hal::Event as HalEvent;
+    use tetrad_hal::node::Pedal;
+    use tetrad_ui::{SettingId, SettingValue};
+    let (mut device, _log, _media) = boot();
+    let batch = |device: &mut Device<Sim>, events: Vec<Event>| {
+        events.into_iter().for_each(|event| device.push(event));
+        device.step();
+        device.state().screen
+    };
+    let pedal = |value| {
+        Event::Hal(HalEvent::Expression {
+            pedal: Pedal::One,
+            value,
+        })
+    };
+    let on = Event::Action(Action::ChangeSetting {
+        id: SettingId::PedalTuner,
+        value: SettingValue::Choice(1),
+    });
+    let plugged = |mask| Event::Action(Action::PedalPlugs(mask));
+    assert_ne!(
+        batch(&mut device, vec![on, plugged(0x80), pedal(255)]),
+        Screen::Tuner
+    );
+
+    // Heel, toe, heel in one batch: the tuner shows, and the next toe closes it.
+    let rock = vec![pedal(0), pedal(255), pedal(0)];
+    assert_eq!(batch(&mut device, rock), Screen::Tuner);
+    assert_ne!(batch(&mut device, vec![pedal(255)]), Screen::Tuner);
+
+    // A footswitch opens the tuner in the same batch as a heel: the toe leaves it open.
+    let footswitch = Event::Action(Action::ShowTuner(true));
+    assert_eq!(
+        batch(&mut device, vec![footswitch, pedal(0)]),
+        Screen::Tuner
+    );
+    assert_eq!(batch(&mut device, vec![pedal(255)]), Screen::Tuner);
+    let close = Event::Action(Action::ShowTuner(false));
+    assert_ne!(batch(&mut device, vec![close]), Screen::Tuner);
+
+    // An unplugged jack floats: its readings open nothing.
+    let unplugged = vec![plugged(0), pedal(255), pedal(0)];
+    assert_ne!(batch(&mut device, unplugged), Screen::Tuner);
+}
+
 /// A device (footswitch) show of the Tempo popup is timed: `QTimer::start(4000)` at
 /// `0x382844`, `timeout()` → `hideDialog()`. Each show restarts the timer; a touch open is
 /// not timed.

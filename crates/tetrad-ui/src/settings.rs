@@ -87,6 +87,10 @@ pub enum SettingId {
     /// [`crate::COMBO_PRESS_CHOICES`].
     ComboTime,
     SwapTempoTuner,
+    /// Owned: the expression pedal that opens the tuner at the heel (Off, EXP 1, EXP 2).
+    PedalTuner,
+    /// Owned: the heel zone of [`Self::PedalTuner`]; index into [`PEDAL_TUNER_THRESHOLDS`].
+    PedalTunerThreshold,
     GigViewAccess,
     LatencyCompensation,
     MidiChannel,
@@ -192,6 +196,9 @@ const fn level(min: i32, max: i32) -> SettingKind {
 }
 const ON_OFF: SettingKind = SettingKind::Toggle;
 
+/// (O) The heel zones of [`SettingId::PedalTunerThreshold`], in percent of the pedal's travel.
+pub const PEDAL_TUNER_THRESHOLDS: [u8; 5] = [2, 5, 10, 15, 20];
+
 impl SettingId {
     pub fn label(self) -> &'static str {
         match self {
@@ -220,6 +227,8 @@ impl SettingId {
             Self::DoublePressTime => "Double Press",
             Self::ComboTime => "Combo",
             Self::SwapTempoTuner => "SWAP TEMPO AND TUNER",
+            Self::PedalTuner => "Pedal",
+            Self::PedalTunerThreshold => "Heel Zone",
             Self::GigViewAccess => "Gig View Footswitch Access",
             Self::LatencyCompensation => "Dynamic Latency Compensation",
             Self::MidiChannel => "MIDI Channel",
@@ -352,6 +361,9 @@ impl SettingId {
                 SettingKind::Choice(&["200ms", "250ms", "300ms", "400ms", "500ms"])
             }
             Self::ComboTime => SettingKind::Choice(&["50ms", "80ms", "120ms", "160ms"]),
+            Self::PedalTuner => SettingKind::Choice(&["Off", "EXP 1", "EXP 2"]),
+            // As `PEDAL_TUNER_THRESHOLDS`.
+            Self::PedalTunerThreshold => SettingKind::Choice(&["2%", "5%", "10%", "15%", "20%"]),
             // `0x00416674`: 1..16, then OMNI. Index = stored `Channel` − 1
             // (17 = OMNI).
             Self::MidiChannel => SettingKind::Choice(&[
@@ -613,6 +625,8 @@ pub enum SettingsPage {
     /// Owned (Tetrad): the double press and combo times of the Custom footswitch mode.
     DoublePressCombo,
     SwapTempoTuner,
+    /// Owned (Tetrad): an expression pedal at the heel opens the tuner.
+    PedalTuner,
     GigViewAccess,
     LatencyCompensation,
     Midi,
@@ -676,6 +690,7 @@ impl SettingsGroup {
                 HoldTiming,
                 DoublePressCombo,
                 SwapTempoTuner,
+                PedalTuner,
                 GigViewAccess,
                 LatencyCompensation,
                 Midi,
@@ -730,6 +745,7 @@ impl SettingsPage {
             Self::SceneBypass => "Scene Bypass State Behavior",
             Self::StompModeBypass => "Stomp Mode Bypass Assignment",
             Self::SwapTempoTuner => "Swap Tempo and Tuner Access",
+            Self::PedalTuner => "Expression Pedal Tuner",
             Self::GigViewAccess => "Gig View Footswitch Access",
             Self::LatencyCompensation => "Dynamic Latency Compensation",
             Self::MasterVolume => "Master Volume Knob Assignment",
@@ -770,6 +786,7 @@ impl SettingsPage {
             Self::HoldTiming => "Hold Timing",
             Self::DoublePressCombo => "Double Press & Combo",
             Self::SwapTempoTuner => "Swap Tempo and Tuner",
+            Self::PedalTuner => "Pedal Tuner",
             Self::GigViewAccess => "Gig View Access",
             Self::LatencyCompensation => "Latency Compensation",
             Self::Midi => "MIDI",
@@ -860,6 +877,13 @@ impl SettingsPage {
                     "Enable this option to access the Tuner by double-tapping the bottom-right footswitch, and access the Tempo settings by holding the bottom-right footswitch.",
                 ),
                 Setting(S::SwapTempoTuner),
+            ],
+            Self::PedalTuner => &[
+                Text(
+                    "Rock the chosen expression pedal back to the heel to open the Tuner. Rock it forward again to close the Tuner. The pedal still does its job in the preset, so a volume pedal also mutes as you tune.\n\nThe Heel Zone is how far from the heel the pedal opens the Tuner.",
+                ),
+                Setting(S::PedalTuner),
+                Setting(S::PedalTunerThreshold),
             ],
             // `0xa3b6d8`; its inline footswitch icon is BANK DOWN (tetrad-core DOWN+TEMPO
             // chord, `0x20e4c0`).
