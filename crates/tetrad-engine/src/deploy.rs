@@ -407,47 +407,86 @@ impl Deployment {
         site: Site,
         bypassed: bool,
     ) -> Result<Update, DeployError> {
-        if let Site::Splitter(_) = site {
-            return Err(DeployError::Unsupported {
-                site,
-                index: 0,
-                what: "splitter bypass",
-            });
+        match site {
+            Site::Splitter(_) => {
+                return Err(DeployError::Unsupported {
+                    site,
+                    index: 0,
+                    what: "splitter bypass",
+                });
+            }
+            Site::Slot(slot) => return self.set_block_bypass(specs, slot, bypassed),
+            Site::Mixer(_) => {}
+            _ => return Err(DeployError::NotDeployed(site)),
         }
         let mut layout = self.layout.clone();
         let instance = layout
             .instance_mut(site)
             .ok_or(DeployError::NotDeployed(site))?;
         instance.set_bypass(self.scene, bypassed);
-        let model = instance.model;
+        // The mixer's BYPASS mutes LEVEL B (`0x514378`) and the slave output of a split-only
+        // pair (`0x5147cc`); re-writing every lane VOLUME at once is inferred.
+        let index = instance.bypass_index();
         let compiled = self.recompile(&layout, specs)?;
         let plan = &compiled.plan;
-        let mut ops = Vec::new();
-        if let Site::Mixer(_) = site {
-            // The mixer's BYPASS mutes LEVEL B (`0x514378`) and the slave
-            // output of a split-only pair (`0x5147cc`); re-writing every
-            // lane VOLUME at once is inferred.
-            let index = layout
-                .instance(site)
-                .ok_or(DeployError::NotDeployed(site))?
-                .bypass_index();
-            ops.push(PlanOp::Junction { site, index });
-            ops.extend((0..ROWS).map(|row| PlanOp::Lane {
-                row: Row::new(row as u8).expect("row in range"),
-                index: VOLUME,
-            }));
-        } else {
-            let Some(at) = self.placement(plan, &layout, site)? else {
-                self.commit(layout, compiled);
-                return Ok(Update::Ops(Vec::new()));
-            };
-            ops.push(PlanOp::SetBypass { at, bypassed });
-            if let Some(op) = sidechain_active(plan, specs.model(model.0), site, at, bypassed) {
-                ops.push(op);
-            }
-        }
+        let mut ops = vec![PlanOp::Junction { site, index }];
+        ops.extend((0..ROWS).map(|row| PlanOp::Lane {
+            row: Row::new(row as u8).expect("row in range"),
+            index: VOLUME,
+        }));
         ops.extend(delay_ops(plan, self.scene));
         self.commit(layout, compiled);
+        Ok(Update::Ops(ops))
+    }
+
+    /// [`Self::set_bypass`] of a grid block. The plan takes the bypass in place
+    /// ([`DeploymentPlan::bypass_block`]): a footswitch that toggles many blocks does not
+    /// compile the whole preset once per block (issue #99). Debug builds check the result
+    /// against a full compile.
+    fn set_block_bypass(
+        &mut self,
+        specs: &Specs,
+        slot: Slot,
+        bypassed: bool,
+    ) -> Result<Update, DeployError> {
+        let site = Site::Slot(slot);
+        // A bypass changes no placement: the current plan's is the new one.
+        let at = self.placement(&self.plan, &self.layout, site)?;
+        let instance = self
+            .layout
+            .instance_mut(site)
+            .ok_or(DeployError::NotDeployed(site))?;
+        instance.set_bypass(self.scene, bypassed);
+        let (model, bypass) = (instance.model, instance.bypass);
+        let Some(at) = at else {
+            // A dormant block is not in `dsp_layout` or the plan.
+            return Ok(Update::Ops(Vec::new()));
+        };
+        if let Some(deployed) = self.dsp_layout.instance_mut(site) {
+            deployed.bypass = bypass;
+        }
+        self.plan.bypass_block(&self.dsp_layout, at, bypass);
+        #[cfg(debug_assertions)]
+        {
+            let compiled = self
+                .recompile(&self.layout, specs)
+                .expect("a bypass keeps the preset compilable");
+            assert_eq!(compiled.dsp_layout, self.dsp_layout);
+            assert_eq!(
+                compiled.plan, self.plan,
+                "in-place bypass differs from a compile"
+            );
+        }
+        let plan = &self.plan;
+        let mut ops = vec![PlanOp::SetBypass { at, bypassed }];
+        ops.extend(sidechain_active(
+            plan,
+            specs.model(model.0),
+            site,
+            at,
+            bypassed,
+        ));
+        ops.extend(delay_ops(plan, self.scene));
         Ok(Update::Ops(ops))
     }
 

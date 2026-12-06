@@ -12,6 +12,7 @@ use tetrad_catalog::{ModuleStats, Specs};
 use crate::fit::{Assignment, Fit, Globals, Inhibited, StoredMasks, fit, fit_stored};
 use crate::gate::GatePlan;
 use crate::layout::collapse;
+use crate::routers::LatencyTables;
 use crate::routing::{RouteError, RoutingGraph, SidechainSource, route};
 use crate::{
     DspCore, FitError, InputPort, Layout, ModelId, OutputPort, Pair, ROWS, Row, SCENES, SceneIndex,
@@ -324,6 +325,9 @@ pub struct DeploymentPlan {
     pub lane_routes: Vec<RouterWrite>,
     /// The Input Gate module; `None` when the fit placed no gate.
     pub gate: Option<GatePlan>,
+    /// The builder's latency terms, kept so a bypass can align again without a compile
+    /// ([`Self::bypass_block`]).
+    pub(crate) latency: LatencyTables,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -404,6 +408,35 @@ impl DeploymentPlan {
             })
             .collect()
     }
+
+    /// A block bypass in place: the bypass and the BYPASS value of the block's placement, then
+    /// the alignment again (DDC drops a bypassed block's latency). `dsp_layout` already holds
+    /// the new bypass. Owned: equal to a full compile of `dsp_layout` (the fit, routes and
+    /// router build do not read the bypass), without its cost per block when one footswitch
+    /// toggles many blocks (issue #99).
+    pub(crate) fn bypass_block(
+        &mut self,
+        dsp_layout: &Layout,
+        at: Placement,
+        bypass: Scened<bool>,
+    ) {
+        if let Some(deployed) = self.cores[at.core.index()].slots.get_mut(at.slot.index()) {
+            deployed.bypass = bypass;
+            // `block_values` appends MUTE then BYPASS.
+            if let Some(value) = deployed.values.last_mut() {
+                *value = crate::routers::flag_values(bypass);
+            }
+        }
+        let inputs = crate::align::Inputs {
+            latency: &self.latency,
+            routers: &self.routers,
+            slots: self.cores.each_ref().map(|core| core.slots.as_slice()),
+        };
+        let alignment = crate::align::align(dsp_layout, &inputs, self.gate_core, self.ddc);
+        self.delays = alignment.pairs;
+        self.lane_latency = alignment.lanes;
+        self.delay_writes = alignment.writes;
+    }
 }
 
 /// Validates, fits and plans a layout: the stock full-compile result.
@@ -450,7 +483,12 @@ fn plan(
 ) -> Result<DeploymentPlan, CompileError> {
     let built = crate::routers::build(layout, specs, graph, fit)?;
     crate::junction::check_models(layout)?;
-    let alignment = crate::align::align(layout, &built, fit.gate_core, options.ddc);
+    let inputs = crate::align::Inputs {
+        latency: &built.latency,
+        routers: &built.routers,
+        slots: built.slots.each_ref().map(Vec::as_slice),
+    };
+    let alignment = crate::align::align(layout, &inputs, fit.gate_core, options.ddc);
     let gate = fit
         .gate_core
         .map(|core| GatePlan::new(layout, specs, core, fed_rows(layout)));
@@ -479,6 +517,7 @@ fn plan(
         delay_writes: alignment.writes,
         lane_routes,
         gate,
+        latency: built.latency,
     })
 }
 
