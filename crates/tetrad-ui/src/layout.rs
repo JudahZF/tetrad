@@ -64,6 +64,8 @@ pub(crate) enum ListId {
     Changelog,
     /// Directory bank column (manual §5).
     Banks,
+    /// Bank View preset list: every preset of the setlist, bank after bank.
+    BankPresets,
     /// Directory favorites list.
     Favorites,
     /// Directory capture/IR list and the presets List View.
