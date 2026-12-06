@@ -25,6 +25,11 @@ All notable changes to Tetrad are in this file. The version numbers follow
   Send MIDI of A–H on page 1 of THIS PRESET stays a CC Toggle, so stock CorOS can still play
   it.
 
+### Fixed
+
+- A footswitch or mapping that turns many blocks on or off at once is faster. Each
+  block no longer rebuilds the whole preset plan. The DSP gets the same messages as before.
+
 ## [0.1.2](https://github.com/JudahZF/tetrad/releases/tag/v0.1.2) (2026-12-05)
 
 A unit on 0.1.0 or 0.1.1 gets this release from its own Tetrad Updates (Settings → Tetrad →

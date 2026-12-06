@@ -899,3 +899,29 @@ fn a_drop_on_a_block_shifts_its_row_towards_the_nearest_gap() {
 fn column(index: u8) -> tetrad_engine::Column {
     tetrad_engine::Column::new(index).unwrap()
 }
+
+/// (O) Issue #99: a block bypass updates the plan in place (no compile per block). The
+/// result equals a full compile, here where the bypass changes a merge delay in one scene
+/// only (scene-mode bypass, DDC).
+#[test]
+fn block_bypass_in_place_equals_a_full_compile() {
+    let specs = specs();
+    let scene = SceneIndex::new(2).unwrap();
+    let mut preset = split_pair(&specs);
+    let site = Site::Slot(slot(0, 1));
+    preset.instance_mut(site).unwrap().bypass_scene_mode = true;
+    let options = options(false, false);
+    let (mut deployment, _) = Deployment::new(preset, &specs, options, scene).unwrap();
+    let before = deployment.plan().delays;
+    let Update::Ops(ops) = deployment.set_bypass(&specs, site, true).unwrap() else {
+        panic!("bypass is incremental");
+    };
+    assert!(ops.iter().any(|op| matches!(op, PlanOp::PairDelay { .. })));
+    let after = deployment.plan().delays;
+    assert_ne!(after[0][2], before[0][2]);
+    assert_eq!(after[0][0], before[0][0]);
+    assert_eq!(
+        deployment.plan(),
+        &compile(deployment.dsp_layout(), &specs, options).unwrap()
+    );
+}
