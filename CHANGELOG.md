@@ -39,6 +39,9 @@ All notable changes to Tetrad are in this file. The version numbers follow
   editor. The next editor opens on its messages.
 - Settings → MIDI Pedals: the pedal chooser closes when another screen replaces the page. The
   page opens on its channels next time.
+- Bring-up: a run without `--persist` no longer saves Tetrad's own settings files. Before, a
+  change to Custom mode, Mappings, Bluetooth, Remote or Appearance wrote its file under
+  `/media/p4/tetrad`. The run log now says each write that it refused.
 
 ## [0.1.2](https://github.com/JudahZF/tetrad/releases/tag/v0.1.2) (2026-12-05)
 

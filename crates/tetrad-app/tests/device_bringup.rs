@@ -705,6 +705,41 @@ fn no_persist_writes_nothing_to_real_paths() {
     );
 }
 
+/// P6 for the files Tetrad owns: a Settings change that saves one (here the Double Press time
+/// in `footswitch-mode.json`) writes nothing without `--persist` and is logged as refused;
+/// with `--persist` it is written.
+#[test]
+fn no_persist_refuses_owned_file_writes() {
+    use tetrad_app::device::custom::ACTIVE_FILE;
+    use tetrad_ui::{SettingId, SettingValue};
+    let bench = Bench::new("owned-writes");
+    for persist in [false, true] {
+        let files = MemFiles::default();
+        let mut sim = bench.sim(None);
+        sim.services.files = files.clone();
+        let options = RunOptions {
+            persist,
+            ..bench.options(Stage::Probe, 60_000)
+        };
+        let platform = bench.decorate(sim, &options);
+        let mut device = Device::start_with(platform, options).unwrap();
+        device.push(Event::Action(Action::ChangeSetting {
+            id: SettingId::DoublePressTime,
+            value: SettingValue::Choice(4),
+        }));
+        assert_eq!(device.step(), None);
+        assert_eq!(
+            files.get(ACTIVE_FILE).is_some(),
+            persist,
+            "persist={persist}"
+        );
+        drop(device);
+        let refused = format!("bring-up refused a {ACTIVE_FILE} write without --persist");
+        let log = bench.read_log("run.000.log");
+        assert_eq!(log.contains(&refused), !persist, "{log}");
+    }
+}
+
 /// R17: 48 V is refused where it reaches the hardware. Cortex Control reduces its actions
 /// inside the bridge (`control.rs` `act`), as `Event::Action` does here, so the action gate
 /// never sees them: TYPE → XLR, then PHANTOM on, must still write no `XlrPhantom`.
