@@ -1841,7 +1841,7 @@ fn snapshot_limits_preserve_last_valid_state() {
         ),
         (
             UiSnapshot {
-                presets: (0..=MAX_PRESETS as u64)
+                presets: (0..=MAX_SETLIST_PRESETS as u64)
                     .map(|id| PresetItem {
                         id,
                         title: String::new(),

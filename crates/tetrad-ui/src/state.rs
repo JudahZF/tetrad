@@ -1915,7 +1915,8 @@ impl UiState {
                     .iter()
                     .find(|scroller| scroller.id == list)
                     .map_or(0, |scroller| scroller.max_offset());
-                let before = self.offset(list);
+                // A stored offset can pass the end (a reveal before its list loaded).
+                let before = self.offset(list).clamp(0, max);
                 let offset = (before - (y - last_y)).clamp(0, max);
                 self.scroll.insert(list, offset);
                 let elapsed = self.now.saturating_sub(at);
@@ -2340,7 +2341,7 @@ impl UiState {
             .rev()
             .find(|s| s.layer == layout.layer)
         {
-            let before = self.offset(scroller.id);
+            let before = self.offset(scroller.id).clamp(0, scroller.max_offset());
             let offset = (before + delta * 40).clamp(0, scroller.max_offset());
             self.scroll.insert(scroller.id, offset);
             if offset == scroller.max_offset() && before < offset {

@@ -508,7 +508,7 @@ pub(crate) enum PasteSlots {
 
 /// Slots of a setlist (manual "Setlists & Folders": up to 256 Presets; `0x848e18` stops at
 /// `0x100`).
-pub(crate) const SETLIST_SLOTS: u64 = 256;
+pub(crate) const SETLIST_SLOTS: u64 = MAX_SETLIST_PRESETS as u64;
 
 impl PasteSlots {
     /// The target slots of `count` copied presets, in paste order.

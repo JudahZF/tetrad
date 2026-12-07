@@ -43,7 +43,9 @@ All notable changes to Tetrad are in this file. The version numbers follow
   change to Custom mode, Mappings, Bluetooth, Remote or Appearance wrote its file under
   `/media/p4/tetrad`. The run log now says each write that it refused.
 - Presets: in the bank view, the preset list scrolls from one bank into the next, as in
-  CorOS. The bank buttons still go to a bank. The lit bank follows the list.
+  CorOS. The bank buttons still go to a bank. The lit bank follows the list. The bank view
+  now shows all 32 banks of a setlist. Before, it showed only the 16 banks around the
+  current bank.
 
 ## [0.1.2](https://github.com/JudahZF/tetrad/releases/tag/v0.1.2) (2026-12-05)
 

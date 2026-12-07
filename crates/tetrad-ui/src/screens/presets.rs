@@ -1453,6 +1453,19 @@ mod tests {
         assert_eq!(open_bank(&ui), 0);
     }
 
+    /// A reveal stores its offset before the setlist loads, so it can pass the end. The first
+    /// drag moves the list from the end at once.
+    #[test]
+    fn drag_from_an_offset_past_the_end_moves_at_once() {
+        let mut ui = bank_view(17);
+        ui.scroll.insert(ListId::BankPresets, 16 * ROW as i32);
+        drag_up(&mut ui, -(ROW as i32));
+        assert_eq!(
+            ui.offset(ListId::BankPresets),
+            max_bank_offset(&ui) - ROW as i32
+        );
+    }
+
     /// At the end of the list a tapped bank stays lit while any part of its first row shows.
     #[test]
     fn tapped_bank_stays_lit_at_the_end_of_the_list() {

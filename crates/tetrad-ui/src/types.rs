@@ -5,6 +5,9 @@ pub const GRID_COLUMNS: usize = 8;
 pub const GRID_ROWS: usize = 4;
 pub const GRID_CELLS: usize = GRID_ROWS * GRID_COLUMNS;
 pub const MAX_PRESETS: usize = 128;
+/// Slots of a stock setlist: the most presets [`crate::UiSnapshot::presets`] lists. The Bank
+/// View scrolls through all of them (issue #100).
+pub const MAX_SETLIST_PRESETS: usize = 256;
 pub const MAX_TEXT_BYTES: usize = 4096;
 /// Bound for catalog-style lists (models, setlists, networks, backups, parameters).
 pub const MAX_LIST_ITEMS: usize = 1024;

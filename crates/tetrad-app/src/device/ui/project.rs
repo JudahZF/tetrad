@@ -28,17 +28,17 @@ use tetrad_settings::general::BypassSaveMode;
 use tetrad_ui::{
     AboutView, AccountView, BankSlot, BankView, BlockInfo, DspCoreView, FOOTSWITCH_COUNT,
     FootswitchMode, GRID_COLUMNS, GridCell, GridPosition, HybridRows, InputPort, LooperState,
-    LooperView, LooperWait, MAX_LIST_ITEMS, MAX_PRESETS, MediaEntry, MediaKind, ModelCategory,
-    ModelEntry, OutputPort, PairView, ParameterKind, ParameterView, PresetItem, RowView,
-    SceneIndex, SetlistItem, SettingId, SettingValue, StompView, TempoView, UiSnapshot,
+    LooperView, LooperWait, MAX_LIST_ITEMS, MAX_SETLIST_PRESETS, MediaEntry, MediaKind,
+    ModelCategory, ModelEntry, OutputPort, PairView, ParameterKind, ParameterView, PresetItem,
+    RowView, SceneIndex, SetlistItem, SettingId, SettingValue, StompView, TempoView, UiSnapshot,
     UpdaterView,
 };
 
 use super::super::actions::stomp_slots;
 use super::super::{State, meters};
 
-/// Stock setlists hold 256 slots; tetrad-ui lists at most [`MAX_PRESETS`] at a time.
-pub(super) const SETLIST_SLOTS: usize = 256;
+/// Stock setlists hold 256 slots; tetrad-ui lists all of them.
+pub(super) const SETLIST_SLOTS: usize = MAX_SETLIST_PRESETS;
 /// Owned: the looper status carries sample counts; the QC engine runs at 48 kHz (inferred).
 const SAMPLE_RATE: f32 = 48_000.0;
 /// `0x523644` rejects parameter indices above 99.
@@ -58,10 +58,10 @@ pub(super) struct LibraryView {
     pub favorites: Vec<String>,
     /// Filled preset slots in every setlist (Device Storage "My Presets").
     pub presets: u32,
-    /// Each slot of the browsed setlist as the presets and bank lists show it, in windows of
-    /// [`MAX_PRESETS`] slots, made from `titles` and `slots` by [`Self::index_titles`].
-    /// Shared: a sync copies the pointer of the shown window, not its titles.
-    pub windows: Vec<Arc<Vec<PresetItem>>>,
+    /// Each slot of the browsed setlist as the presets and bank lists show it, made from
+    /// `titles` and `slots` by [`Self::index_titles`]. Shared: a sync copies the pointer, not
+    /// the titles.
+    pub items: Arc<Vec<PresetItem>>,
 }
 
 impl LibraryView {
@@ -69,7 +69,7 @@ impl LibraryView {
         self.setlists.get(self.browse)
     }
 
-    /// Builds `windows` again; call it after each change of `titles` or `slots`. A slot shows
+    /// Builds `items` again; call it after each change of `titles` or `slots`. A slot shows
     /// its stored name, else its file stem, else "Unsaved".
     pub fn index_titles(&mut self) {
         let item = |slot: usize| PresetItem {
@@ -81,33 +81,13 @@ impl LibraryView {
                 }
             }),
         };
-        let windows = (0..SETLIST_SLOTS)
-            .step_by(MAX_PRESETS)
-            .map(|first| {
-                Arc::new(
-                    (first..(first + MAX_PRESETS).min(SETLIST_SLOTS))
-                        .map(item)
-                        .collect(),
-                )
-            })
-            .collect();
-        self.windows = windows;
-    }
-
-    /// The window of slots from `first`, a multiple of [`MAX_PRESETS`]; empty past the last
-    /// slot.
-    fn window(&self, first: usize) -> Arc<Vec<PresetItem>> {
-        (self.windows.get(first / MAX_PRESETS)).map_or_else(Default::default, Arc::clone)
+        self.items = Arc::new((0..SETLIST_SLOTS).map(item).collect());
     }
 
     /// The items of the slots in `range`; none past the last slot.
-    fn items(&self, range: std::ops::Range<usize>) -> Vec<PresetItem> {
+    fn slots_in(&self, range: std::ops::Range<usize>) -> Vec<PresetItem> {
         range
-            .filter_map(|slot| {
-                self.windows
-                    .get(slot / MAX_PRESETS)?
-                    .get(slot % MAX_PRESETS)
-            })
+            .filter_map(|slot| self.items.get(slot))
             .cloned()
             .collect()
     }
@@ -459,14 +439,12 @@ fn project_library(snapshot: &mut UiSnapshot, library: &LibraryView, bank: u16, 
         })
         .collect();
     let bank_first = size.first(u32::from(bank)) as usize;
-    // The window of MAX_PRESETS slots that holds the shown bank.
-    let first = bank_first / MAX_PRESETS * MAX_PRESETS;
-    snapshot.presets = library.window(first);
+    snapshot.presets = Arc::clone(&library.items);
     // Eight tiles from the bank start: a hybrid preset half shows the first four, pure
     // PRESET with split banks shows two banks of four (`0x660c78`).
     snapshot.bank = BankView {
         index: bank,
-        presets: library.items(bank_first..(bank_first + FOOTSWITCH_COUNT).min(SETLIST_SLOTS)),
+        presets: library.slots_in(bank_first..(bank_first + FOOTSWITCH_COUNT).min(SETLIST_SLOTS)),
         highlighted: None,
     };
 }

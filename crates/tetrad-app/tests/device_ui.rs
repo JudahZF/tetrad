@@ -144,6 +144,8 @@ fn start_up_presents_the_projected_grid() {
         Some("1A".into())
     );
     assert_eq!(snapshot.presets[0].title, "Light");
+    // The whole setlist, so the Bank View scrolls through every bank (issue #100).
+    assert_eq!(snapshot.presets.len(), 256);
     assert_eq!(snapshot.selected_block, None);
     target(&ui, Control::SelectCell(block));
 }
