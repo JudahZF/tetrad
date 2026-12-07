@@ -2182,7 +2182,7 @@ impl Ui {
             slots: Vec::new(),
             favorites,
             presets,
-            windows: Vec::new(),
+            items: Default::default(),
         });
         if let Some(Request::Effect(Effect::Notice(_, detail))) = self.refresh_slots(state).pop() {
             unread.push(detail);

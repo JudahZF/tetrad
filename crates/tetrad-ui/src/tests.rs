@@ -730,7 +730,8 @@ fn preset_banks_use_opaque_ids_clamp_after_shrink_and_search_filters_locally() {
     };
     let mut ui = ui_with(snapshot.clone());
     activate(&mut ui, Control::Navigate(Screen::Presets));
-    assert!(activate(&mut ui, Control::SelectPreset(252)).is_empty());
+    // Slot 9 (id 271) is below the visible rows until bank 2 opens.
+    assert!(activate(&mut ui, Control::SelectPreset(271)).is_empty());
     activate(&mut ui, Control::Library(LibraryControl::Bank(1)));
     assert_eq!(
         activate(&mut ui, Control::SelectPreset(252)),
@@ -1840,7 +1841,7 @@ fn snapshot_limits_preserve_last_valid_state() {
         ),
         (
             UiSnapshot {
-                presets: (0..=MAX_PRESETS as u64)
+                presets: (0..=MAX_SETLIST_PRESETS as u64)
                     .map(|id| PresetItem {
                         id,
                         title: String::new(),

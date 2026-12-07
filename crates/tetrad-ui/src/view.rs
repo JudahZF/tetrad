@@ -2482,7 +2482,7 @@ impl UiSnapshot {
             return Err(UiError::TextTooLong);
         }
         let new_presets = !Arc::ptr_eq(&self.presets, &old.presets);
-        if new_presets && self.presets.len() > MAX_PRESETS {
+        if new_presets && self.presets.len() > MAX_SETLIST_PRESETS {
             return Err(UiError::TooManyPresets);
         }
         if new_presets && has_duplicates(self.presets.iter().map(|preset| preset.id)) {

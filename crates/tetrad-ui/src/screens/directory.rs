@@ -429,7 +429,8 @@ pub(crate) enum DirectoryDelete {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Directory {
     pub category: Category,
-    /// Page of the Bank View (`bank_size` presets each).
+    /// Bank last opened with a bank button or a search result. It lights only at the end of
+    /// the list; elsewhere the scroll position of the preset list picks the lit bank.
     pub bank: usize,
     /// The open cloud folder (DOWNLOADS or CLOUD) of the category; it replaces the local
     /// list until another sidebar row or category opens.
@@ -507,7 +508,7 @@ pub(crate) enum PasteSlots {
 
 /// Slots of a setlist (manual "Setlists & Folders": up to 256 Presets; `0x848e18` stops at
 /// `0x100`).
-pub(crate) const SETLIST_SLOTS: u64 = 256;
+pub(crate) const SETLIST_SLOTS: u64 = MAX_SETLIST_PRESETS as u64;
 
 impl PasteSlots {
     /// The target slots of `count` copied presets, in paste order.
@@ -1104,6 +1105,7 @@ impl UiState {
                 dir.bank = 0;
                 dir.revealed = None;
                 self.reset_scroll(ListId::Banks);
+                self.reset_scroll(ListId::BankPresets);
                 self.reset_scroll(ListId::DirectoryItems);
                 self.open_popup(Popup::Paste(PasteChoice::Manual));
                 return vec![UiCommand::OpenSetlist { id }];
@@ -1113,6 +1115,7 @@ impl UiState {
                 dir.bank = 0;
                 dir.revealed = None;
                 self.reset_scroll(ListId::Banks);
+                self.reset_scroll(ListId::BankPresets);
                 self.reset_scroll(ListId::DirectoryItems);
                 return vec![UiCommand::OpenSetlist { id }];
             }
@@ -1134,7 +1137,14 @@ impl UiState {
             }
             L::NewSetlist => self.open_keyboard(TextTarget::SetlistName, String::new()),
             L::Category => self.open_popup(Popup::Category),
-            L::Bank(page) => self.directory.bank = usize::from(page).min(self.last_bank()),
+            // A bank button scrolls the Bank View preset list to the bank's first row.
+            L::Bank(page) => {
+                let page = usize::from(page).min(self.last_bank());
+                self.directory.bank = page;
+                let offset = super::presets::bank_offset(self, page);
+                self.reset_scroll(ListId::BankPresets);
+                self.scroll.insert(ListId::BankPresets, offset);
+            }
             L::Favorite(index) => {
                 if let Some(item) = directory_favorites(self).get(index as usize) {
                     if item.kind != ItemKind::Preset {
@@ -1347,6 +1357,9 @@ impl UiState {
                 dir.bank = slot as usize / bank_size(&self.snapshot);
                 self.scroll
                     .insert(ListId::DirectoryItems, (slot as u32 * ITEM_ROW) as i32);
+                // The other setlist is not loaded yet: the layout clamps this offset.
+                let top = (dir.bank * bank_size(&self.snapshot)) as u32 * super::presets::ROW;
+                self.scroll.insert(ListId::BankPresets, top as i32);
                 return vec![UiCommand::OpenSetlist { id: setlist }];
             }
             L::MediaMenu(index) => self.open_popup(Popup::Media(index)),

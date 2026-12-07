@@ -1,8 +1,8 @@
 //! The Directory (manual §5, spec `w4-ui-spec-directory`): its own header (category
 //! drop-down, per-category icon buttons, ✓), then the category body. Presets show the
-//! setlists, the Bank View (two columns of 52×52 bank buttons beside the bank's presets)
-//! or, with any other sort, the List View. Multi Select, sort, filter, search and the ⋮
-//! menus open as Directory pop-ups. State and actions: `directory.rs`.
+//! setlists, the Bank View (two columns of 52×52 bank buttons beside one list of all the
+//! setlist's presets) or, with any other sort, the List View. Multi Select, sort, filter,
+//! search and the ⋮ menus open as Directory pop-ups. State and actions: `directory.rs`.
 
 use tetrad_assets::{Icon, IconSize, Rgb};
 
@@ -17,7 +17,7 @@ use crate::layout::{
 use crate::render::{Align, HEIGHT};
 use crate::*;
 
-const ROW: u32 = 51;
+pub(super) const ROW: u32 = 51;
 const BANK: u32 = 52;
 const BANK_PITCH: i32 = 60;
 /// Bank column (x 272 and 332) and the preset list of the Bank View (shot 054).
@@ -637,13 +637,14 @@ fn setlists(ui: &UiState, l: &mut Layout) {
     );
 }
 
-/// Two columns of 52×52 bank number buttons; the open bank has no fill and a green number.
+/// Two columns of 52×52 bank number buttons; the lit bank ([`open_bank`]) has no fill and a
+/// green number.
 fn banks(ui: &UiState, l: &mut Layout) {
     let p = l.palette;
     let s = &ui.snapshot;
     let size = bank_size(s);
     let pages = s.presets.len().div_ceil(size);
-    let open = ui.directory.bank.min(ui.last_bank());
+    let open = open_bank(ui);
     l.scroll(
         ListId::Banks,
         BANKS,
@@ -681,7 +682,9 @@ fn banks(ui: &UiState, l: &mut Layout) {
     );
 }
 
-/// The open bank's presets: flat "1A Name" rows with ⋮; the loaded preset is green.
+/// Every preset of the setlist as flat "1A Name" rows with ⋮, one bank after the next; the
+/// loaded preset is green. (I) Stock scrolls across bank edges (issue #100); a bank button
+/// moves its first row to the top ([`bank_offset`]).
 fn presets(ui: &UiState, l: &mut Layout) {
     let p = l.palette;
     let s = &ui.snapshot;
@@ -697,42 +700,76 @@ fn presets(ui: &UiState, l: &mut Layout) {
         return;
     }
     let size = bank_size(s);
-    let open = ui.directory.bank.min(ui.last_bank());
     let checked = ui.directory.multi.as_ref();
-    for (offset, preset) in s.presets.iter().skip(open * size).take(size).enumerate() {
-        let b = Rect::new(
-            LIST.x,
-            LIST.y + (offset as u32 * ROW) as i32,
-            LIST.width,
-            ROW,
-        );
-        let label = format!("{} {}", slot_label(preset.id, size), preset.title);
-        let selected = s.preset_id == Some(preset.id);
-        match checked {
-            Some(checked) => {
-                crate::widgets::list_row(
-                    l,
-                    b,
-                    Control::Library(LibraryControl::Check(preset.id)),
-                    true,
-                    label,
-                    None,
-                    selected,
-                    None,
-                );
-                check_box(l, b.take_right(48, 0).1, checked.contains(&preset.id));
+    l.scroll(
+        ListId::BankPresets,
+        LIST,
+        s.presets.len() as u32 * ROW,
+        ui.offset(ListId::BankPresets),
+        |l, top| {
+            for index in l.shown_rows(top, ROW, s.presets.len()) {
+                let preset = &s.presets[index];
+                let b = Rect::new(LIST.x, top + (index as u32 * ROW) as i32, LIST.width, ROW);
+                let label = format!("{} {}", slot_label(preset.id, size), preset.title);
+                let selected = s.preset_id == Some(preset.id);
+                match checked {
+                    Some(checked) => {
+                        crate::widgets::list_row(
+                            l,
+                            b,
+                            Control::Library(LibraryControl::Check(preset.id)),
+                            true,
+                            label,
+                            None,
+                            selected,
+                            None,
+                        );
+                        check_box(l, b.take_right(48, 0).1, checked.contains(&preset.id));
+                    }
+                    None => crate::widgets::list_row(
+                        l,
+                        b,
+                        Control::SelectPreset(preset.id),
+                        true,
+                        label,
+                        None,
+                        selected,
+                        Some(Control::PresetMenu(preset.id)),
+                    ),
+                }
             }
-            None => crate::widgets::list_row(
-                l,
-                b,
-                Control::SelectPreset(preset.id),
-                true,
-                label,
-                None,
-                selected,
-                Some(Control::PresetMenu(preset.id)),
-            ),
-        }
+        },
+    );
+}
+
+/// Largest scroll offset of the Bank View preset list.
+fn max_bank_offset(ui: &UiState) -> i32 {
+    (ui.snapshot.presets.len() as u32 * ROW).saturating_sub(LIST.height) as i32
+}
+
+/// Offset that puts the first row of bank `page` at the top of the preset list (clamped).
+pub(super) fn bank_offset(ui: &UiState, page: usize) -> i32 {
+    ((page * bank_size(&ui.snapshot)) as u32 * ROW).min(max_bank_offset(ui) as u32) as i32
+}
+
+/// The highlighted bank: the bank of the row nearest the top of the preset list. At the end
+/// of the list (where a late bank cannot reach the top) it is the tapped bank if any part of
+/// its first row shows, else the last bank.
+pub(crate) fn open_bank(ui: &UiState) -> usize {
+    let size = bank_size(&ui.snapshot);
+    let last = ui.last_bank();
+    let max = max_bank_offset(ui);
+    let offset = ui.offset(ListId::BankPresets).clamp(0, max);
+    if offset < max {
+        let row = (offset + ROW as i32 / 2) as usize / ROW as usize;
+        return (row / size).min(last);
+    }
+    let tapped = ui.directory.bank.min(last);
+    // Unclamped bottom of the tapped bank's first row: a partly shown row still counts.
+    let first_row_end = ((tapped * size) as u32 + 1) * ROW;
+    match first_row_end as i32 > offset {
+        true => tapped,
+        false => last,
     }
 }
 
@@ -1360,5 +1397,89 @@ fn confirm_directory_delete(ui: &UiState, l: &mut Layout, target: DirectoryDelet
             "DELETE",
             ButtonStyle::Danger,
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{activate, rich};
+
+    /// `count` presets, 8 per bank, on the Bank View.
+    fn bank_view(count: u64) -> UiState {
+        let mut snapshot = rich();
+        snapshot.presets = (0..count)
+            .map(|id| PresetItem {
+                id,
+                title: format!("PRESET {id}"),
+            })
+            .collect::<Vec<_>>()
+            .into();
+        let mut ui = UiState::new();
+        ui.set_snapshot(snapshot).unwrap();
+        activate(&mut ui, Control::Navigate(Screen::Presets));
+        ui
+    }
+
+    fn drag_up(ui: &mut UiState, pixels: i32) {
+        ui.handle_input(InputEvent::PointerDown { x: 590, y: 440 });
+        ui.handle_input(InputEvent::PointerMove {
+            x: 590,
+            y: 440 - pixels,
+        });
+        ui.handle_input(InputEvent::PointerUp {
+            x: 590,
+            y: 440 - pixels,
+        });
+    }
+
+    fn shows(ui: &UiState, id: u64) -> bool {
+        ui.hit_regions()
+            .iter()
+            .any(|r| r.control == Control::SelectPreset(id))
+    }
+
+    /// Issue #100: a drag runs on from one bank into the next, the lit bank follows, and a
+    /// bank button jumps back to that bank's first row.
+    #[test]
+    fn bank_view_scrolls_across_banks() {
+        let mut ui = bank_view(24);
+        assert!(shows(&ui, 0) && !shows(&ui, 9));
+        drag_up(&mut ui, 8 * ROW as i32);
+        assert!(shows(&ui, 9), "the list runs on into bank 2");
+        assert_eq!(open_bank(&ui), 1);
+        activate(&mut ui, Control::Library(LibraryControl::Bank(0)));
+        assert!(shows(&ui, 0) && !shows(&ui, 9));
+        assert_eq!(open_bank(&ui), 0);
+    }
+
+    /// A reveal stores its offset before the setlist loads, so it can pass the end. The first
+    /// drag moves the list from the end at once.
+    #[test]
+    fn drag_from_an_offset_past_the_end_moves_at_once() {
+        let mut ui = bank_view(17);
+        ui.scroll.insert(ListId::BankPresets, 16 * ROW as i32);
+        drag_up(&mut ui, -(ROW as i32));
+        assert_eq!(
+            ui.offset(ListId::BankPresets),
+            max_bank_offset(&ui) - ROW as i32
+        );
+    }
+
+    /// At the end of the list a tapped bank stays lit while any part of its first row shows.
+    #[test]
+    fn tapped_bank_stays_lit_at_the_end_of_the_list() {
+        // 17 presets: bank 2 starts at 408, the end offset is 455 (4 px of its first row show).
+        let mut ui = bank_view(17);
+        activate(&mut ui, Control::Library(LibraryControl::Bank(1)));
+        drag_up(&mut ui, 100);
+        assert_eq!(ui.offset(ListId::BankPresets), max_bank_offset(&ui));
+        assert_eq!(open_bank(&ui), 1);
+        // Bank 1's first row is far above: the end of the list lights the last bank.
+        activate(&mut ui, Control::Library(LibraryControl::Bank(0)));
+        drag_up(&mut ui, 300);
+        drag_up(&mut ui, 300);
+        assert_eq!(ui.offset(ListId::BankPresets), max_bank_offset(&ui));
+        assert_eq!(open_bank(&ui), 2);
     }
 }
