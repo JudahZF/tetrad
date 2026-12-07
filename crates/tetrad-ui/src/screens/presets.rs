@@ -752,9 +752,9 @@ pub(super) fn bank_offset(ui: &UiState, page: usize) -> i32 {
 }
 
 /// The highlighted bank: the bank of the row nearest the top of the preset list. At the end
-/// of the list (where a late bank cannot reach the top) it is the tapped bank if its first row
-/// shows, else the last bank.
-fn open_bank(ui: &UiState) -> usize {
+/// of the list (where a late bank cannot reach the top) it is the tapped bank if any part of
+/// its first row shows, else the last bank.
+pub(crate) fn open_bank(ui: &UiState) -> usize {
     let size = bank_size(&ui.snapshot);
     let last = ui.last_bank();
     let max = max_bank_offset(ui);
@@ -764,7 +764,9 @@ fn open_bank(ui: &UiState) -> usize {
         return (row / size).min(last);
     }
     let tapped = ui.directory.bank.min(last);
-    match bank_offset(ui, tapped) >= offset {
+    // Unclamped bottom of the tapped bank's first row: a partly shown row still counts.
+    let first_row_end = ((tapped * size) as u32 + 1) * ROW;
+    match first_row_end as i32 > offset {
         true => tapped,
         false => last,
     }
@@ -1394,5 +1396,76 @@ fn confirm_directory_delete(ui: &UiState, l: &mut Layout, target: DirectoryDelet
             "DELETE",
             ButtonStyle::Danger,
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{activate, rich};
+
+    /// `count` presets, 8 per bank, on the Bank View.
+    fn bank_view(count: u64) -> UiState {
+        let mut snapshot = rich();
+        snapshot.presets = (0..count)
+            .map(|id| PresetItem {
+                id,
+                title: format!("PRESET {id}"),
+            })
+            .collect::<Vec<_>>()
+            .into();
+        let mut ui = UiState::new();
+        ui.set_snapshot(snapshot).unwrap();
+        activate(&mut ui, Control::Navigate(Screen::Presets));
+        ui
+    }
+
+    fn drag_up(ui: &mut UiState, pixels: i32) {
+        ui.handle_input(InputEvent::PointerDown { x: 590, y: 440 });
+        ui.handle_input(InputEvent::PointerMove {
+            x: 590,
+            y: 440 - pixels,
+        });
+        ui.handle_input(InputEvent::PointerUp {
+            x: 590,
+            y: 440 - pixels,
+        });
+    }
+
+    fn shows(ui: &UiState, id: u64) -> bool {
+        ui.hit_regions()
+            .iter()
+            .any(|r| r.control == Control::SelectPreset(id))
+    }
+
+    /// Issue #100: a drag runs on from one bank into the next, the lit bank follows, and a
+    /// bank button jumps back to that bank's first row.
+    #[test]
+    fn bank_view_scrolls_across_banks() {
+        let mut ui = bank_view(24);
+        assert!(shows(&ui, 0) && !shows(&ui, 9));
+        drag_up(&mut ui, 8 * ROW as i32);
+        assert!(shows(&ui, 9), "the list runs on into bank 2");
+        assert_eq!(open_bank(&ui), 1);
+        activate(&mut ui, Control::Library(LibraryControl::Bank(0)));
+        assert!(shows(&ui, 0) && !shows(&ui, 9));
+        assert_eq!(open_bank(&ui), 0);
+    }
+
+    /// At the end of the list a tapped bank stays lit while any part of its first row shows.
+    #[test]
+    fn tapped_bank_stays_lit_at_the_end_of_the_list() {
+        // 17 presets: bank 2 starts at 408, the end offset is 455 (4 px of its first row show).
+        let mut ui = bank_view(17);
+        activate(&mut ui, Control::Library(LibraryControl::Bank(1)));
+        drag_up(&mut ui, 100);
+        assert_eq!(ui.offset(ListId::BankPresets), max_bank_offset(&ui));
+        assert_eq!(open_bank(&ui), 1);
+        // Bank 1's first row is far above: the end of the list lights the last bank.
+        activate(&mut ui, Control::Library(LibraryControl::Bank(0)));
+        drag_up(&mut ui, 300);
+        drag_up(&mut ui, 300);
+        assert_eq!(ui.offset(ListId::BankPresets), max_bank_offset(&ui));
+        assert_eq!(open_bank(&ui), 2);
     }
 }

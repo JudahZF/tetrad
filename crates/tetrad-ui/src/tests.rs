@@ -2301,24 +2301,6 @@ fn directory_banks_follow_the_bank_size_of_the_mode_cycle() {
     assert_eq!(row.label, "2A PRESET 4");
 }
 
-/// The Bank View preset list scrolls across bank edges (issue #100); a bank button jumps
-/// back to that bank's first row.
-#[test]
-fn directory_bank_view_scrolls_across_banks() {
-    let mut ui = ui_with(rich());
-    activate(&mut ui, Control::Navigate(Screen::Presets));
-    let shows = |ui: &UiState, id: u64| {
-        ui.hit_regions()
-            .iter()
-            .any(|r| r.control == Control::SelectPreset(id))
-    };
-    assert!(shows(&ui, 0) && !shows(&ui, 9));
-    drag(&mut ui, (590, 400), (590, 200));
-    assert!(shows(&ui, 9), "the list runs on into bank 2");
-    activate(&mut ui, Control::Library(LibraryControl::Bank(0)));
-    assert!(shows(&ui, 0) && !shows(&ui, 9));
-}
-
 /// Multi Select (manual §5): checked presets copy into a setlist, hold COPY (500 ms) moves
 /// them, and DELETE asks once for all of them.
 #[test]
