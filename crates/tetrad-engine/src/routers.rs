@@ -49,6 +49,11 @@ pub(crate) struct LatencyTables {
     pub split: [u32; 2],
 }
 
+/// A MUTE or BYPASS flag as the DSP value (1.0 when set) of each scene.
+pub(crate) fn flag_values(flag: Scened<bool>) -> Scened<f32> {
+    crate::plan::per_scene(|scene| f32::from(u8::from(flag.at(scene))))
+}
+
 pub(crate) struct Built {
     pub slots: [Vec<Deployed>; 4],
     pub blobs: [Vec<BlobLoad>; 4],
@@ -439,10 +444,9 @@ impl Builder<'_> {
         fn collapse(at: impl Fn(SceneIndex) -> f32) -> Scened<f32> {
             crate::layout::collapse(std::array::from_fn(|scene| at(SceneIndex(scene as u8))))
         }
-        let flag = |value: Scened<bool>| collapse(|scene| f32::from(u8::from(value.at(scene))));
         let values = (instance.params.iter())
             .map(|value| collapse(|scene| value.at(scene)))
-            .chain([flag(instance.mute), flag(instance.bypass)])
+            .chain([flag_values(instance.mute), flag_values(instance.bypass)])
             .collect();
         let xml = instance.params.len() as u32;
         let mut skipped: Vec<u32> = self

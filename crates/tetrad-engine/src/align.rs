@@ -8,9 +8,9 @@
 use tetrad_catalog::ids;
 
 use crate::plan::{
-    HOP_LATENCY, PairDelay, Placement, RouterSet, RouterValue, RouterWrite, fed_rows,
+    Deployed, HOP_LATENCY, PairDelay, Placement, RouterSet, RouterValue, RouterWrite, fed_rows,
 };
-use crate::routers::Built;
+use crate::routers::LatencyTables;
 use crate::{
     COLUMNS, Column, DspCore, Layout, OutputPort, Pair, ROWS, SCENES, SceneIndex, Site, Slot,
 };
@@ -33,7 +33,28 @@ pub(crate) fn delay_index(model: u32) -> Option<u32> {
     }
 }
 
-pub(crate) fn align(layout: &Layout, built: &Built, gate: Option<DspCore>, ddc: bool) -> Alignment {
+/// What the alignment reads from a built or compiled plan: the builder's latency tables, the
+/// router handles and each core's run list (for the delay parameter of a router model).
+pub(crate) struct Inputs<'a> {
+    pub latency: &'a LatencyTables,
+    pub routers: &'a RouterSet,
+    pub slots: [&'a [Deployed]; 4],
+}
+
+impl Inputs<'_> {
+    fn model(&self, at: Placement) -> Option<u32> {
+        self.slots[at.core.index()]
+            .get(at.slot.index())
+            .map(|slot| slot.model.0)
+    }
+}
+
+pub(crate) fn align(
+    layout: &Layout,
+    inputs: &Inputs,
+    gate: Option<DspCore>,
+    ddc: bool,
+) -> Alignment {
     let mut alignment = Alignment {
         pairs: [[PairDelay::default(); SCENES]; 2],
         lanes: [[0; SCENES]; ROWS],
@@ -43,8 +64,8 @@ pub(crate) fn align(layout: &Layout, built: &Built, gate: Option<DspCore>, ddc: 
         let scene_index = SceneIndex::new(scene as u8).expect("scene in range");
         let mut run = Run {
             layout,
-            built,
-            routers: &built.routers,
+            inputs,
+            routers: inputs.routers,
             writes: Vec::new(),
         };
         let cells = run.cells(scene_index, ddc);
@@ -63,7 +84,7 @@ pub(crate) fn align(layout: &Layout, built: &Built, gate: Option<DspCore>, ddc: 
 
 struct Run<'a> {
     layout: &'a Layout,
-    built: &'a Built,
+    inputs: &'a Inputs<'a>,
     routers: &'a RouterSet,
     writes: Vec<RouterWrite>,
 }
@@ -72,7 +93,7 @@ impl Run<'_> {
     /// `0x87a0f0` per cell, with `0x879e08`'s bypass flags (global cab/IR
     /// bypass not modelled).
     fn cells(&self, scene: SceneIndex, ddc: bool) -> [[u32; COLUMNS]; ROWS] {
-        let table = &self.built.latency;
+        let table = self.inputs.latency;
         std::array::from_fn(|row| {
             std::array::from_fn(|column| {
                 let slot = Slot {
@@ -95,7 +116,7 @@ impl Run<'_> {
 
     fn delay(&mut self, at: Option<Placement>, samples: u32) {
         let Some(at) = at else { return };
-        let Some(index) = self.built.model(at).and_then(delay_index) else {
+        let Some(index) = self.inputs.model(at).and_then(delay_index) else {
             return;
         };
         self.writes.push(RouterWrite {
@@ -112,7 +133,7 @@ impl Run<'_> {
         cells: &[[u32; COLUMNS]; ROWS],
         gate: Option<DspCore>,
     ) -> ([PairDelay; 2], [u32; ROWS]) {
-        let table = &self.built.latency;
+        let table = self.inputs.latency;
         let fed = fed_rows(self.layout);
         let mut input = table.input;
         let mut delays = [PairDelay::default(); 2];
