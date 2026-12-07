@@ -637,7 +637,8 @@ fn setlists(ui: &UiState, l: &mut Layout) {
     );
 }
 
-/// Two columns of 52×52 bank number buttons; the open bank has no fill and a green number.
+/// Two columns of 52×52 bank number buttons; the lit bank ([`open_bank`]) has no fill and a
+/// green number.
 fn banks(ui: &UiState, l: &mut Layout) {
     let p = l.palette;
     let s = &ui.snapshot;

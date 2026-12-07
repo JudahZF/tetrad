@@ -429,7 +429,8 @@ pub(crate) enum DirectoryDelete {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Directory {
     pub category: Category,
-    /// Page of the Bank View (`bank_size` presets each).
+    /// Bank last opened with a bank button or a search result. It lights only at the end of
+    /// the list; elsewhere the scroll position of the preset list picks the lit bank.
     pub bank: usize,
     /// The open cloud folder (DOWNLOADS or CLOUD) of the category; it replaces the local
     /// list until another sidebar row or category opens.
