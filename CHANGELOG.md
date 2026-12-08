@@ -5,6 +5,11 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ## Unreleased
 
+## [0.1.3](https://github.com/JudahZF/tetrad/releases/tag/v0.1.3) (2026-12-08)
+
+A unit on 0.1.0, 0.1.1 or 0.1.2 gets this release from its own Tetrad Updates (Settings →
+Tetrad → Tetrad Updates, CHECK TETRAD).
+
 ### Added
 
 - Custom mode: turn a page off for one preset. In THIS PRESET, tap **PAGE ON** to make it
