@@ -115,7 +115,7 @@ end on the stock test unit (one original Quad Cortex).
 
 3. `tetrad-usb` checks the Ed25519 signature, the SHA-256 of each file, the ARMv7 ELF header and
    the unit's CorOS version before it sends anything. It then streams a small gzipped bootstrap
-   package (~6 MiB, about 4 minutes at 24 KiB/s) through the stock USB updater.
+   package (~9 MiB, about 6 minutes at 24 KiB/s) through the stock USB updater.
 4. The stock updater stages Tetrad on partition 4 and places a self-deleting one-shot script at
    `/etc/init.d/S79tetrad-install`, then stops at Step 6 with error code 212 before any partition
    is formatted or flipped. Error code 212 on the stock updater screen is expected.

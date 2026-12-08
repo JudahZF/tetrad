@@ -10,7 +10,8 @@ by `.github/workflows/release.yml` in the same way.
 
 ## Policy
 
-- **Stable** is tested on a unit before the tag. Use it on stage.
+- **Stable** is tested on a unit before the tag. Tetrad is alpha software: test your rig with
+  it before a gig.
 - **Nightly** is the newest `main`, built with no test on a unit. It can stop the sound, fail to
   start or have bugs that a stable does not have. Do not use it on stage. Keep a backup of your
   library ([support.md](support.md)).

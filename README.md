@@ -53,9 +53,9 @@ Your presets sound the same. At every boot you choose Tetrad or stock CorOS.
 - **MIDI.** DIN and USB MIDI in and out, program changes, MIDI clock and Preset MIDI Out. Set
   the pedal on each MIDI channel, and Send MIDI says what a CC does on it
   ([docs/mappings.md](docs/mappings.md#pedals-on-your-midi-channels)).
-- **Mappings.** One page (⋮ → Mappings) for what footswitches, pedals, MIDI messages and
-  extensions do: scenes, presets, tuner, tap tempo, Looper, block bypass and parameters, and
-  Send MIDI. See [docs/mappings.md](docs/mappings.md).
+- **Mappings.** One page (⋮ → Mappings) for what pedals, MIDI messages and extensions do:
+  scenes, presets, tuner, tap tempo, Looper, block bypass and parameters, and Send MIDI. See
+  [docs/mappings.md](docs/mappings.md).
 - **Custom footswitch mode.** Custom takes the place of Stomp mode: four pages of ten switches
   (A–D, Down, E–H, Tap). Each switch runs up to eight actions on a press, and it can also run a
   double press and a combo with a switch next to it. An action is a scene, preset, block, MIDI
@@ -89,7 +89,7 @@ Your presets sound the same. At every boot you choose Tetrad or stock CorOS.
   loaded preset's blocks and recent logs from the Remote page. It holds no passwords, tokens,
   presets or Bluetooth pairing keys. See [docs/support.md](docs/support.md).
 - **Bluetooth MIDI (experimental).** The unit's own Bluetooth radio, which stock CorOS does not use, works as a
-  BLE MIDI device for a Mac, a phone or a tablet (Settings → Tetrad → Bluetooth). See
+  BLE MIDI device (Settings → Tetrad → Bluetooth). Only one Linux computer is tested. See
   [docs/bluetooth.md](docs/bluetooth.md).
 - **Tetrad over USB.** The `tetrad-usb` tool installs Tetrad on a stock unit, sends a Tetrad
   release to a unit that runs Tetrad and takes screenshots, all over the USB cable. See
@@ -108,7 +108,9 @@ with Cortex Control. See [Known gaps](#known-gaps) for what is not tested.
 
 ## Install
 
-You need an original Quad Cortex with CorOS 4.1.0 or 4.1.1. There are two ways to install.
+You need an original Quad Cortex with CorOS 4.1.0 or 4.1.1. Only the unit without the ESS codec
+is tested: the USB install stops on a unit with the ESS codec and on a Quad Cortex mini. Read
+[Before you install](#before-you-install) first. There are two ways to install.
 
 ### Over USB
 
@@ -132,7 +134,7 @@ with Rust 1.95 or later.
    ```
 
    It downloads the latest stable release, checks its signature and sends it to the unit (about
-   4 minutes). The stock updater on the unit then stops with **error code 212**. This is
+   6 minutes). The stock updater on the unit then stops with **error code 212**. This is
    expected.
 3. **Restart and choose.** Restart the unit and touch **Tetrad** on the boot screen.
 
@@ -194,7 +196,8 @@ Details: [docs/launcher.md](docs/launcher.md#recovery).
   The USB install does not need it.
 - **It can void your warranty.** Neural DSP does not support modified units.
 - **It is alpha software.** A bug can stop audio, lose a setting or need a recovery from the SD
-  card. Keep a full backup of the SD card.
+  card. Make a backup of your presets first. A full backup of the SD card is safer, but you must
+  open the unit to make it.
 - **No stock files are included.** Tetrad reads the stock firmware files, data and device keys
   from your unit at run time. This repository contains no Neural DSP code, firmware, assets or
   keys.
