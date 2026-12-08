@@ -18,7 +18,7 @@ Terms in this guide:
 
 | Item | Requirement |
 | --- | --- |
-| Unit | A Neural DSP Quad Cortex. |
+| Unit | An original Neural DSP Quad Cortex. Only the unit without the ESS codec is tested. |
 | CorOS | 4.1.0 or 4.1.1. On other builds Tetrad does not start and the unit starts stock CorOS. |
 | Root SSH | You can log in to the unit as `root` over SSH from the computer. This guide does not tell you how to get this access. That is out of scope. |
 | Init script | `/etc/init.d/S80drvinit` on the unit is the stock CorOS file (md5 `688ddb2805f34c69a8a1d7d173a406b7`), or that file with the Tetrad hook or the zen-rs hook. If it is different, the script stops and changes nothing. |

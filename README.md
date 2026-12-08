@@ -109,8 +109,9 @@ with Cortex Control. See [Known gaps](#known-gaps) for what is not tested.
 ## Install
 
 You need an original Quad Cortex with CorOS 4.1.0 or 4.1.1. Only the unit without the ESS codec
-is tested: the USB install stops on a unit with the ESS codec and on a Quad Cortex mini. Read
-[Before you install](#before-you-install) first. There are two ways to install.
+is tested, so install only on that unit. The USB install stops when the unit reports the ESS
+codec or a Quad Cortex mini. Read [Before you install](#before-you-install) first. There are
+two ways to install.
 
 ### Over USB
 
@@ -174,7 +175,8 @@ Each of these steps puts stock CorOS back. Use the first one that works.
 1. **Pick CorOS on the boot selector.** Touch "CorOS" during the 5 second countdown. Tetrad
    saves the choice, so the next boots also start CorOS.
 2. **Disarm over SSH.** Run `sh /media/p4/tetrad/launcher/tetrad-launcher.sh disarm` on the unit
-   and restart it. The hook stays, but it starts stock ZenUI.
+   and restart it. The hook stays, but it starts stock ZenUI. After a USB install, first turn
+   on SSH in Settings → Tetrad → SSH.
 3. **Let the start counter act.** When Tetrad fails before its start-up ends three times in a
    row, the next boot starts stock and stays stock. A power cut during the start-up also counts.
 4. **Remove the hook.** Run `tetrad-launcher.sh disarm`, then `tetrad-launcher.sh remove-hook`. The

@@ -29,8 +29,8 @@ Control gets the same stall.
 
 ## The tetrad-usb tool
 
-`tetrad-usb` runs on the computer. Build it from the Tetrad repository. The repository has
-submodules, so a clone without them does not build:
+`tetrad-usb` runs on the computer. Build it from the Tetrad repository with Rust 1.95 or later.
+The repository has submodules, so a clone without them does not build:
 
 ```sh
 git clone --recurse-submodules https://github.com/JudahZF/tetrad
@@ -100,7 +100,12 @@ UPDATE TETRAD on the unit. During a Tetrad or CorOS install, the unit refuses a 
 
 `tetrad-usb bootstrap` installs Tetrad on a stock CorOS 4.1.0 or 4.1.1 Quad Cortex over the USB
 cable, without opening the unit or setting up SSH first. This install is tested from start to
-end on the stock test unit (one original Quad Cortex).
+end on the stock test unit (one original Quad Cortex without the ESS codec).
+
+Tetrad is alpha software. Before you start, read
+[Before you install](../README.md#before-you-install): make a backup of your presets, and a
+modified unit can lose its warranty. Install only on an original Quad Cortex without the ESS
+codec.
 
 1. Close Cortex Control on your computer so it does not compete for the USB HID interface.
 2. Run `tetrad-usb bootstrap` (downloads the latest signed **Stable** release from GitHub),

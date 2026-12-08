@@ -205,7 +205,7 @@ jobs:
           flags=()
           case $TAG in *-*) flags+=(--prerelease) ;; esac
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag "${flags[@]}" \
-            --title "Tetrad $TAG" --notes "See the [changelog](https://github.com/JudahZF/tetrad/blob/main/CHANGELOG.md). Install [over USB](https://github.com/JudahZF/tetrad/blob/main/docs/usb.md#install-tetrad-on-a-stock-unit-over-usb) or [over SSH](https://github.com/JudahZF/tetrad/blob/main/docs/install.md)." \
+            --title "Tetrad $TAG" --notes "See the [changelog](https://github.com/JudahZF/tetrad/blob/main/CHANGELOG.md). Install [over USB](https://github.com/JudahZF/tetrad#over-usb) or [over SSH](https://github.com/JudahZF/tetrad/blob/main/docs/install.md)." \
             dist/tetrad dist/tetrad.sha256 dist/tetrad.md5 dist/*.tar.gz dist/*.tar.gz.sha256 dist/*.sh \
             dist/tetrad-update.json dist/tetrad-update.json.sig
 
