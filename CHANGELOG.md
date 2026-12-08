@@ -29,6 +29,9 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Fixed
 
+- The JSON library (`serde_json`) is now 1.0.157. It fixes two advisories of 2026-12-06: JSON
+  text with very deep nesting could overflow the stack (RUSTSEC-2026-0650), and a raw value
+  from a map was not checked as JSON (RUSTSEC-2026-0649).
 - A footswitch or mapping that turns many blocks on or off at once is faster. Each
   block no longer rebuilds the whole preset plan. The DSP gets the same messages as before.
 - Grid: a preset that loads while you drag a block ends the drag. The drop no longer moves or
