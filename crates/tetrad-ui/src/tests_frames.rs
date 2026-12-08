@@ -157,20 +157,20 @@ const STEPS: [Step; 14] = [
 /// block glyphs fitted to the stock images, the stock row pads, the "Tetrad 0.1.1"
 /// version line under the grid and the ⋮ menu's Mappings row.
 const GOLDEN: [u64; 14] = [
-    0x9b3516933bc634b8,
-    0xb6e212c9852cd169,
-    0x9b3516933bc634b8,
+    0x244a269a1ff1c58e,
+    0xacb4daf7d2f4cb2d,
+    0x244a269a1ff1c58e,
     0x5962cb401c8355e5,
     0x2e5a5be15edbadeb,
     0x99c0ffaf2c64adc5,
-    0x9b3516933bc634b8,
+    0x244a269a1ff1c58e,
     0x1377eade186805f0,
     0x520cc05e7c925e2d,
-    0x9b3516933bc634b8,
+    0x244a269a1ff1c58e,
     0x69048b73fb7ea096,
     0x13b2fc624f3b10b2,
-    0x9b3516933bc634b8,
-    0xea1d1aa2cf4db10e,
+    0x244a269a1ff1c58e,
+    0x069d9155fb86d830,
 ];
 
 fn start() -> UiState {
