@@ -24,9 +24,8 @@ bootloader and DSP firmware, and it reads the stock data files from your own uni
 Your presets sound the same. At every boot you choose Tetrad or stock CorOS.
 
 > [!WARNING]
-> Tetrad is alpha software. It is not made, endorsed or supported by Neural DSP Technologies. To
-> install it you need root SSH access to your unit. Read [Before you install](#before-you-install)
-> first.
+> Tetrad is alpha software. It is not made, endorsed or supported by Neural DSP Technologies. Read
+> [Before you install](#before-you-install) first.
 
 ## What it looks like
 
@@ -92,8 +91,9 @@ Your presets sound the same. At every boot you choose Tetrad or stock CorOS.
 - **Bluetooth MIDI (experimental).** The unit's own Bluetooth radio, which stock CorOS does not use, works as a
   BLE MIDI device for a Mac, a phone or a tablet (Settings → Tetrad → Bluetooth). See
   [docs/bluetooth.md](docs/bluetooth.md).
-- **Tetrad over USB.** The `tetrad-usb` tool takes screenshots and sends a Tetrad release
-  over the USB cable. See [docs/usb.md](docs/usb.md).
+- **Tetrad over USB.** The `tetrad-usb` tool installs Tetrad on a stock unit, sends a Tetrad
+  release to a unit that runs Tetrad and takes screenshots, all over the USB cable. See
+  [docs/usb.md](docs/usb.md).
 - **Tetrad updates.** Update Tetrad from the touchscreen (Settings → Tetrad → Tetrad Updates).
   CorOS does not change. See [docs/updates.md](docs/updates.md#tetrad-updates). Stable
   releases have `v` tags; the untested `nightly` build of `main` is for testers
@@ -108,8 +108,40 @@ with Cortex Control. See [Known gaps](#known-gaps) for what is not tested.
 
 ## Install
 
-1. **Check your unit.** You need an original Quad Cortex with CorOS 4.1.0 or 4.1.1, and root
-   SSH access to it. Tetrad does not give you this access.
+You need an original Quad Cortex with CorOS 4.1.0 or 4.1.1. There are two ways to install.
+
+### Over USB
+
+You do not open the unit and you do not need SSH. You build the `tetrad-usb` tool on a computer
+with Rust 1.95 or later.
+
+1. **Build the tool.** Get the repository with its submodules and build `tetrad-usb`:
+
+   ```sh
+   git clone --recurse-submodules https://github.com/JudahZF/tetrad
+   cd tetrad
+   cargo build --locked --release -p tetrad-usb --features host
+   ```
+
+   On Linux the build needs `libudev`, and your user needs access to the `/dev/hidraw*` node of
+   the unit ([docs/usb.md](docs/usb.md#the-tetrad-usb-tool)).
+2. **Install.** Connect the unit with the USB cable, close Cortex Control and run:
+
+   ```sh
+   target/release/tetrad-usb bootstrap
+   ```
+
+   It downloads the latest stable release, checks its signature and sends it to the unit (about
+   4 minutes). The stock updater on the unit then stops with **error code 212**. This is
+   expected.
+3. **Restart and choose.** Restart the unit and touch **Tetrad** on the boot screen.
+
+The full guide is [docs/usb.md](docs/usb.md#install-tetrad-on-a-stock-unit-over-usb). It also
+has the desktop app `tetrad-installer`, which does the same steps in a window.
+
+### Over SSH
+
+1. **Check your unit.** You need root SSH access to it. Tetrad does not give you this access.
 2. **Download and install.** Download `tetrad-<version>-armv7.tar.gz` of a `v` release (not
    `nightly`) from [Releases](https://github.com/JudahZF/tetrad/releases) and unpack it. In its folder, run:
 
@@ -158,7 +190,8 @@ Details: [docs/launcher.md](docs/launcher.md#recovery).
 
 - **It changes the boot.** The installer changes one line in `/etc/init.d/S80drvinit` on the
   unit. Removing the hook puts back the original file byte for byte.
-- **You need root SSH access** to the unit. Tetrad does not give you this access.
+- **The SSH install needs root SSH access** to the unit. Tetrad does not give you this access.
+  The USB install does not need it.
 - **It can void your warranty.** Neural DSP does not support modified units.
 - **It is alpha software.** A bug can stop audio, lose a setting or need a recovery from the SD
   card. Keep a full backup of the SD card.

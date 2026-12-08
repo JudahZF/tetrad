@@ -29,11 +29,16 @@ Control gets the same stall.
 
 ## The tetrad-usb tool
 
-`tetrad-usb` runs on the computer. Build it from the Tetrad repository:
+`tetrad-usb` runs on the computer. Build it from the Tetrad repository. The repository has
+submodules, so a clone without them does not build:
 
 ```sh
-cargo build --release -p tetrad-usb --features host
+git clone --recurse-submodules https://github.com/JudahZF/tetrad
+cd tetrad
+cargo build --locked --release -p tetrad-usb --features host
 ```
+
+The tool is then `target/release/tetrad-usb`.
 
 It uses [hidapi](https://github.com/libusb/hidapi). On Linux it needs `libudev` (on NixOS:
 `nix-shell -p pkg-config udev`), and your user needs read and write access to the
@@ -94,7 +99,8 @@ UPDATE TETRAD on the unit. During a Tetrad or CorOS install, the unit refuses a 
 ### Install Tetrad on a stock unit over USB
 
 `tetrad-usb bootstrap` installs Tetrad on a stock CorOS 4.1.0 or 4.1.1 Quad Cortex over the USB
-cable, without opening the unit or setting up SSH first.
+cable, without opening the unit or setting up SSH first. This install is tested from start to
+end on the stock test unit (one original Quad Cortex).
 
 1. Close Cortex Control on your computer so it does not compete for the USB HID interface.
 2. Run `tetrad-usb bootstrap` (downloads the latest signed **Stable** release from GitHub),
