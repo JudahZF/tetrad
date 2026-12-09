@@ -441,6 +441,15 @@ impl DeploymentPlan {
             .collect()
     }
 
+    /// The plan without the stock builder's latency terms, which only the stock in-place bypass
+    /// reads ([`Self::bypass_block`]); a Free Grid plan has none. For a comparison of a stock
+    /// plan with a Free Grid plan.
+    #[doc(hidden)]
+    pub fn without_stock_latency(mut self) -> Self {
+        self.latency = Default::default();
+        self
+    }
+
     /// A block bypass in place: the bypass and the BYPASS value of the block's placement, then
     /// the alignment again (DDC drops a bypassed block's latency). `dsp_layout` already holds
     /// the new bypass. Owned: equal to a full compile of `dsp_layout` (the fit, routes and

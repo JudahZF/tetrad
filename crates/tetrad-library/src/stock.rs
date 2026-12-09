@@ -1337,10 +1337,9 @@ impl StockLibrary {
             let written =
                 step.and_then(|()| self.write_slot_file(write.setlist, write.kind, write.after));
             if let Err(error) = written {
-                // The failed write goes back too: its rename can be in place when only the
-                // folder sync failed.
                 let new = [(&new_b, file_b.as_path()), (&new_a, file_a.as_path())];
-                return Err(self.undo_swap(&writes[..=index], error, new, [&old_a, &old_b]));
+                let (done, failed) = (&writes[..index], write);
+                return Err(self.undo_swap(done, failed, error, new, [&old_a, &old_b]));
             }
         }
         drop(writes);
@@ -1356,38 +1355,44 @@ impl StockLibrary {
         })
     }
 
-    /// The rollback of a [`Self::swap_between`] write that failed. `done` holds the writes up
-    /// to the failed one, which is in it because its file can be in place (a rename that
-    /// succeeded before a failed folder sync). A new file that no write of `done` names goes
-    /// first (review r30 C3: it frees space for the next write); then the writes go back in
-    /// reverse order, then each other new file that no slot names. When a write-back fails,
+    /// The rollback of a [`Self::swap_between`] write `failed` that failed after the writes
+    /// `done`. The failed write goes back first: its file can be in place, when the rename
+    /// succeeded and only the folder sync failed. When that write-back fails too, its new
+    /// files stay, because its slot file may name them. Then a new file that no write of `done`
+    /// names goes (review r30 C3: it frees space for the next write); then the done writes go
+    /// back in reverse order, then the other new files. When a write-back fails,
     /// [`Error::SwapIncomplete`] names each old or new preset file that is on disk and that no
     /// slot names now.
     fn undo_swap(
         &self,
         done: &[SlotWrite<'_>],
+        failed: &SlotWrite<'_>,
         error: Error,
         new: [(&String, &Path); 2],
         old: [&String; 2],
     ) -> Error {
+        let failed_back = self.write_slot_file(failed.setlist, failed.kind, failed.before);
+        let names = |write: &SlotWrite<'_>, path: &str| {
+            write.after.iter().flatten().any(|named| named == path)
+        };
         let named = |path: &str| {
-            done.iter()
-                .any(|write| write.after.iter().flatten().any(|named| named == path))
+            done.iter().any(|write| names(write, path))
+                || (failed_back.is_err() && names(failed, path))
         };
         for (path, file) in new {
             if !named(path) {
                 let _ = remove_preset_files(file);
             }
         }
-        let back = done.iter().rev().try_for_each(|write| {
-            self.crash_point("swap_between: a back")?;
-            self.write_slot_file(write.setlist, write.kind, write.before)
+        let back = failed_back.and_then(|()| {
+            done.iter().rev().try_for_each(|write| {
+                self.crash_point("swap_between: a back")?;
+                self.write_slot_file(write.setlist, write.kind, write.before)
+            })
         });
         if back.is_ok() {
-            for (path, file) in new {
-                if !self.referenced(path) {
-                    let _ = remove_preset_files(file);
-                }
+            for (_, file) in new {
+                let _ = remove_preset_files(file);
             }
             return error;
         }

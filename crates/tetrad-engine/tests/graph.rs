@@ -246,11 +246,9 @@ fn junction_classes(plan: &mut DeploymentPlan) {
 /// The stock plan as the Free Grid gives it: (O) without the 10003 crossover heads and their
 /// blob loads, without the junction tables, with junction endpoints as classes, and with no
 /// lane latency for a row that has no output in the graph (a mixed path B).
-fn normalized_stock(
-    mut stock: DeploymentPlan,
-    graph: &Graph,
-    free: &DeploymentPlan,
-) -> DeploymentPlan {
+fn normalized_stock(stock: DeploymentPlan, graph: &Graph, free: &DeploymentPlan) -> DeploymentPlan {
+    // The stock in-place bypass terms; a Free Grid bypass compiles again.
+    let mut stock = stock.without_stock_latency();
     let mut kept: Vec<Vec<Option<u8>>> = Vec::new();
     for core in &mut stock.cores {
         let mut next = 0u8;
