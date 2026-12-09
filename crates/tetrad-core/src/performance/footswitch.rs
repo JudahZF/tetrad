@@ -173,7 +173,9 @@ impl ChordReleases {
         self.0 |= 1u16 << switch.logical();
     }
 
-    fn settle(&mut self, switch: Footswitch) -> bool {
+    /// Clears the quiet release of `switch` and returns whether one was owed. A caller that
+    /// drops a release without [`FootswitchContext::release`] settles it here.
+    pub fn settle(&mut self, switch: Footswitch) -> bool {
         let bit = 1u16 << switch.logical();
         let owed = self.0 & bit != 0;
         self.0 &= !bit;
@@ -360,8 +362,9 @@ impl FootswitchContext {
     /// hybrids 6 and 8 in the overlay) the slot is the letter;
     /// with split banks in pure PRESET mode, E–H reach the next bank of four, as the Gig
     /// View fills its tiles with `bank·4 + pos` (`0x660c78`; footswitch path inferred).
+    /// (O) The Custom mode plays all eight letters, also over a stored hybrid.
     fn preset_slot(&self, letter: u8) -> u32 {
-        if self.mode.is_hybrid() && self.mode.includes(FootswitchKind::Preset) {
+        if !self.custom && self.mode.is_hybrid() && self.mode.includes(FootswitchKind::Preset) {
             u32::from(letter % 4)
         } else {
             u32::from(letter)
@@ -530,6 +533,17 @@ mod tests {
             Some(FootswitchAction::PreviewPreset(17))
         );
         assert_eq!(fixed.release(b, 0, false, &mut chord), None);
+        // Over a stored hybrid too, all eight letters choose: F is slot 5, not 1.
+        let f = Footswitch::of_stomp(stomp_of(5));
+        let hybrid_overlay = FootswitchContext {
+            mode: FootswitchMode::PresetStomp,
+            ..overlay
+        };
+        assert_eq!(
+            hybrid_overlay.press(f, 0, &mut chord),
+            Some(FootswitchAction::PreviewPreset(21))
+        );
+        assert_eq!(hybrid_overlay.release(f, 0, false, &mut chord), None);
         assert_eq!(
             fixed.release(b, 0, false, &mut chord),
             Some(FootswitchAction::CustomRelease(1))

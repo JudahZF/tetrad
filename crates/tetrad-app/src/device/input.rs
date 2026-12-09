@@ -492,6 +492,8 @@ impl Input {
         } else if !pressed && self.custom_down & stomp.mask() != 0 {
             self.custom_down &= !stomp.mask();
             if !custom {
+                // A quiet release (an overlay choice) owed by the dropped release goes too.
+                self.chord.settle(switch);
                 state.performance.held &= !stomp.mask();
                 self.long &= !stomp.mask();
                 if self.hold.is_some_and(|hold| hold.switch == switch) {

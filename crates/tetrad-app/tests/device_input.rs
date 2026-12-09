@@ -208,6 +208,22 @@ fn custom_fixed_controls_step_presets_with_up_and_down() {
         [&Action::BankOverlay(Some(overlay))]
     );
     assert!(actions(&stomp(&mut input, &mut state, UP, 0)).is_empty());
+
+    // B chooses from the overlay, and its release stays quiet, also when the mode ended while
+    // B was held: back in Custom, B's next release ends its press.
+    state.performance.footswitch.overlay = Some(overlay);
+    assert!(!actions(&stomp(&mut input, &mut state, B, 1)).is_empty());
+    state.performance.footswitch.overlay = None;
+    state.performance.footswitch.custom = false;
+    stomp(&mut input, &mut state, B, 0);
+    state.performance.footswitch.custom = true;
+    stomp(&mut input, &mut state, B, 1);
+    let release = Action::CustomSlot {
+        slot: 1,
+        pressed: false,
+        origin: Origin::Footswitch,
+    };
+    assert_eq!(actions(&stomp(&mut input, &mut state, B, 0)), [&release]);
 }
 
 /// Stock gtest `testQCTunerAccess` (`0x43c288`): while the Tuner shows, one TEMPO click
