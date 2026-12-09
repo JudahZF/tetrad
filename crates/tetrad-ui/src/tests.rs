@@ -1126,9 +1126,12 @@ fn a_slow_or_held_release_does_not_coast_and_a_press_stops_it() {
         "the touch that caught the list presses nothing"
     );
     assert_eq!(ui.offset(list), at);
-    // The next touch is an ordinary one again: on the last row, which the drags scrolled to.
-    assert!(!ui.hit_regions().is_empty());
-    let page = Control::Setting(SettingControl::Page(SettingsPage::Midi));
+    // The next touch is an ordinary one again: on the lowest row the drags scrolled to.
+    let page = (ui.hit_regions().into_iter())
+        .filter(|region| matches!(region.control, Control::Setting(SettingControl::Page(_))))
+        .max_by_key(|region| region.bounds.center().1)
+        .expect("a page row shows")
+        .control;
     let (px, py) = center(&ui, page);
     ui.handle_input(InputEvent::PointerDown { x: px, y: py });
     assert_eq!(

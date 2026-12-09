@@ -157,8 +157,12 @@ pub enum LedView {
     },
     /// (O) A Custom footswitch mode: slot i (logical A..=H, DOWN, TEMPO) in its colour, at
     /// the LED brightness when engaged and at the dimmed brightness when not; `None` is an
-    /// empty slot (off). UP, the mode switch, is dimmed white.
-    Custom { slots: [Option<CustomLed>; 10] },
+    /// empty slot (off). UP, the mode switch, is dimmed white. With `fixed` controls,
+    /// DOWN, TEMPO and UP are not slots and stay off here.
+    Custom {
+        slots: [Option<CustomLed>; 10],
+        fixed: bool,
+    },
 }
 
 /// (O) One assigned slot of [`LedView::Custom`].
@@ -297,14 +301,18 @@ pub fn frame(inputs: &LedInputs<'_>) -> Option<[Led; 11]> {
             }
         }
         LedView::Custom { .. } if mini => return None,
-        LedView::Custom { slots } => {
-            for (logical, slot) in slots.into_iter().enumerate() {
+        LedView::Custom { slots, fixed } => {
+            let played = if fixed { 8 } else { slots.len() };
+            for (logical, slot) in slots.into_iter().enumerate().take(played) {
                 if let Some(slot) = slot {
                     output[usize::from(LOGICAL_TO_LED[logical])] =
                         resolve(slot.rgb, -1.0, !slot.engaged, &inputs.settings);
                 }
             }
-            output[usize::from(LOGICAL_TO_LED[10])] = resolve(WHITE, -1.0, true, &inputs.settings);
+            if !fixed {
+                output[usize::from(LOGICAL_TO_LED[10])] =
+                    resolve(WHITE, -1.0, true, &inputs.settings);
+            }
         }
         LedView::SwapActions {
             functions,
@@ -780,7 +788,10 @@ mod tests {
             rgb: PALETTE[3],
             engaged: true,
         });
-        inputs.view = LedView::Custom { slots };
+        inputs.view = LedView::Custom {
+            slots,
+            fixed: false,
+        };
         let output = frame(&inputs).unwrap();
         let led = |rgb, brightness| Led { rgb, brightness };
         assert_eq!(output[0], led(PALETTE[1], 0.27));

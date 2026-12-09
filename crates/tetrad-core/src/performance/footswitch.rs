@@ -154,11 +154,17 @@ pub struct FootswitchContext {
     /// A..=H, DOWN and TEMPO are its slots and UP is the page switch. `mode` stays the stored
     /// stock mode.
     pub custom: bool,
+    /// (O) Up and Down step the other way: Up to the previous bank or preset, Down to the
+    /// next.
+    pub invert_up_down: bool,
+    /// (O) In the Custom mode, DOWN, TEMPO and UP keep the controls of the other modes; only
+    /// A..=H are slots.
+    pub custom_fixed: bool,
 }
 
-/// Releases still owed to a mode chord, as a bit mask of logical indices. The
-/// caller keeps one per footswitch session and passes it to every press and
-/// release.
+/// Releases that stay quiet, as a bit mask of logical indices: those of a mode chord, and (O)
+/// of a Custom letter whose press went to the bank overlay. The caller keeps one per
+/// footswitch session and passes it to every press and release.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ChordReleases(u16);
 
@@ -167,7 +173,9 @@ impl ChordReleases {
         self.0 |= 1u16 << switch.logical();
     }
 
-    fn settle(&mut self, switch: Footswitch) -> bool {
+    /// Clears the quiet release of `switch` and returns whether one was owed. A caller that
+    /// drops a release without [`FootswitchContext::release`] settles it here.
+    pub fn settle(&mut self, switch: Footswitch) -> bool {
         let bit = 1u16 << switch.logical();
         let owed = self.0 & bit != 0;
         self.0 &= !bit;
@@ -227,6 +235,22 @@ fn chord_partner(switch: Footswitch) -> Option<Footswitch> {
 }
 
 impl FootswitchContext {
+    /// (O) The Custom mode plays `switch`: A..=H always, DOWN, TEMPO and UP unless
+    /// [`Self::custom_fixed`] is on.
+    pub fn custom_owns(&self, switch: Footswitch) -> bool {
+        self.custom && (switch.letter().is_some() || !self.custom_fixed)
+    }
+
+    /// The bank or preset step of UP (+1) or DOWN (−1), after [`Self::invert_up_down`].
+    fn up_down_step(&self, switch: Footswitch) -> Option<i8> {
+        let step = match switch {
+            Footswitch::UP => 1,
+            Footswitch::DOWN => -1,
+            _ => return None,
+        };
+        Some(if self.invert_up_down { -step } else { step })
+    }
+
     /// A press (value ≥ 0.5). `held` is the HAL pressed mask after the event.
     /// TEMPO presses also feed [`super::tempo::TapTempo`].
     pub fn press(
@@ -235,7 +259,13 @@ impl FootswitchContext {
         held: u16,
         chord: &mut ChordReleases,
     ) -> Option<FootswitchAction> {
-        if self.custom {
+        if self.custom_owns(switch) {
+            // (O) While the bank overlay shows (an Up or Down hold with the fixed controls),
+            // A..=H choose from it, as in the other modes; their releases stay quiet.
+            if let (Some(overlay), Some(letter)) = (self.overlay, switch.letter()) {
+                chord.owe(switch);
+                return Some(self.overlay_select(overlay, letter));
+            }
             return (switch != Footswitch::UP)
                 .then_some(FootswitchAction::CustomPress(switch.logical()));
         }
@@ -279,40 +309,38 @@ impl FootswitchContext {
         long_pressed: bool,
         chord: &mut ChordReleases,
     ) -> Option<FootswitchAction> {
-        if self.custom {
-            // The releases of a chord that cycled into Custom stay quiet.
-            if chord.settle(switch) {
-                return None;
-            }
+        // The releases of a chord (also one that cycled into Custom) and of an overlay choice
+        // in Custom stay quiet.
+        if chord.settle(switch) {
+            return None;
+        }
+        if self.custom_owns(switch) {
             return match switch {
                 Footswitch::UP => (!long_pressed).then_some(FootswitchAction::CustomNextPage),
                 _ => Some(FootswitchAction::CustomRelease(switch.logical())),
             };
         }
-        if let Some(partner) = chord_partner(switch) {
-            if chord.settle(switch) {
-                return None;
-            }
-            if self.gig_view_access && held & partner.physical().mask() != 0 {
-                chord.owe(partner);
-                return Some(FootswitchAction::CycleMode);
-            }
+        if let Some(partner) = chord_partner(switch)
+            && self.gig_view_access
+            && held & partner.physical().mask() != 0
+        {
+            chord.owe(partner);
+            return Some(FootswitchAction::CycleMode);
         }
-        let step = match switch {
-            Footswitch::UP => 1,
-            Footswitch::DOWN => -1,
-            _ => {
-                let letter = switch.letter()?;
-                return (self.overlay.is_none()
-                    && switch.kind_in(self.mode) == Some(FootswitchKind::Stomp))
-                .then(|| FootswitchAction::StompRelease(stomp_of(letter)));
-            }
+        let Some(step) = self.up_down_step(switch) else {
+            let letter = switch.letter()?;
+            return (self.overlay.is_none()
+                && switch.kind_in(self.mode) == Some(FootswitchKind::Stomp))
+            .then(|| FootswitchAction::StompRelease(stomp_of(letter)));
         };
         if long_pressed {
             return None;
         }
         Some(
-            if self.overlay.is_some() || self.mode.includes(FootswitchKind::Preset) {
+            // (O) The Custom mode (fixed controls) steps the preset, also over a stored hybrid.
+            if self.overlay.is_some()
+                || (!self.custom && self.mode.includes(FootswitchKind::Preset))
+            {
                 FootswitchAction::StepBank(step)
             } else {
                 FootswitchAction::StepPreset(step)
@@ -323,14 +351,10 @@ impl FootswitchContext {
     /// Long press of UP/DOWN (`0x20e054`): overlay bank step; release is then
     /// suppressed.
     pub fn long_press(&self, switch: Footswitch) -> Option<FootswitchAction> {
-        if self.custom {
+        if self.custom_owns(switch) {
             return (switch == Footswitch::UP).then_some(FootswitchAction::CycleMode);
         }
-        match switch {
-            Footswitch::UP => Some(FootswitchAction::StepBank(1)),
-            Footswitch::DOWN => Some(FootswitchAction::StepBank(-1)),
-            _ => None,
-        }
+        self.up_down_step(switch).map(FootswitchAction::StepBank)
     }
 
     /// Bank slot of a lettered switch. A hybrid preset half has four switches, so its
@@ -338,8 +362,9 @@ impl FootswitchContext {
     /// hybrids 6 and 8 in the overlay) the slot is the letter;
     /// with split banks in pure PRESET mode, E–H reach the next bank of four, as the Gig
     /// View fills its tiles with `bank·4 + pos` (`0x660c78`; footswitch path inferred).
+    /// (O) The Custom mode plays all eight letters, also over a stored hybrid.
     fn preset_slot(&self, letter: u8) -> u32 {
-        if self.mode.is_hybrid() && self.mode.includes(FootswitchKind::Preset) {
+        if !self.custom && self.mode.is_hybrid() && self.mode.includes(FootswitchKind::Preset) {
             u32::from(letter % 4)
         } else {
             u32::from(letter)
@@ -412,7 +437,117 @@ mod tests {
             gig_view_access: false,
             bank_size: BankSize::QC,
             custom: false,
+            invert_up_down: false,
+            custom_fixed: false,
         }
+    }
+
+    /// Invert Up and Down: UP steps back and DOWN steps on, on the release and on the hold.
+    #[test]
+    fn inverted_up_and_down_step_the_other_way() {
+        let mut chord = ChordReleases::default();
+        for (mode, step) in [
+            (
+                FootswitchMode::Preset,
+                FootswitchAction::StepBank as fn(i8) -> _,
+            ),
+            (FootswitchMode::Scene, FootswitchAction::StepPreset),
+        ] {
+            let inverted = FootswitchContext {
+                invert_up_down: true,
+                ..ctx(mode)
+            };
+            assert_eq!(
+                inverted.release(Footswitch::UP, 0, false, &mut chord),
+                Some(step(-1))
+            );
+            assert_eq!(
+                inverted.release(Footswitch::DOWN, 0, false, &mut chord),
+                Some(step(1))
+            );
+        }
+        let inverted = FootswitchContext {
+            invert_up_down: true,
+            ..ctx(FootswitchMode::Preset)
+        };
+        assert_eq!(
+            inverted.long_press(Footswitch::UP),
+            Some(FootswitchAction::StepBank(-1))
+        );
+    }
+
+    /// Custom mode with fixed controls: A..=H are slots; UP and DOWN step presets, and the
+    /// DOWN+TEMPO chord cycles the mode, as in stock Stomp mode.
+    #[test]
+    fn custom_mode_with_fixed_controls_keeps_up_down_and_tempo() {
+        let fixed = FootswitchContext {
+            custom: true,
+            custom_fixed: true,
+            ..ctx(FootswitchMode::Stomp)
+        };
+        let mut chord = ChordReleases::default();
+        assert_eq!(
+            fixed.press(Footswitch::of_stomp(stomp_of(7)), 0, &mut chord),
+            Some(FootswitchAction::CustomPress(7))
+        );
+        assert_eq!(fixed.press(Footswitch::UP, 0, &mut chord), None);
+        assert_eq!(
+            fixed.release(Footswitch::UP, 0, false, &mut chord),
+            Some(FootswitchAction::StepPreset(1))
+        );
+        assert_eq!(
+            fixed.release(Footswitch::DOWN, 0, false, &mut chord),
+            Some(FootswitchAction::StepPreset(-1))
+        );
+        assert_eq!(
+            fixed.long_press(Footswitch::UP),
+            Some(FootswitchAction::StepBank(1))
+        );
+        assert_eq!(
+            fixed.press(Footswitch::TEMPO, MODE_CHORD_MASK, &mut chord),
+            Some(FootswitchAction::CycleMode)
+        );
+
+        // A stored hybrid with PRESET plays as Custom too: a short press steps the preset.
+        let hybrid = FootswitchContext {
+            mode: FootswitchMode::PresetStomp,
+            ..fixed
+        };
+        assert_eq!(
+            hybrid.release(Footswitch::UP, 0, false, &mut chord),
+            Some(FootswitchAction::StepPreset(1))
+        );
+
+        // While the bank overlay shows, a letter chooses from it. Its release stays quiet,
+        // also when the overlay closed while the letter was held.
+        let overlay = FootswitchContext {
+            overlay: Some(BankOverlay {
+                bank: 2,
+                highlighted: None,
+            }),
+            ..fixed
+        };
+        let b = Footswitch::of_stomp(stomp_of(1));
+        assert_eq!(
+            overlay.press(b, 0, &mut chord),
+            Some(FootswitchAction::PreviewPreset(17))
+        );
+        assert_eq!(fixed.release(b, 0, false, &mut chord), None);
+        // Over a stored hybrid too, all eight letters choose: F is slot 5, not 1.
+        let f = Footswitch::of_stomp(stomp_of(5));
+        let hybrid_overlay = FootswitchContext {
+            mode: FootswitchMode::PresetStomp,
+            ..overlay
+        };
+        assert_eq!(
+            hybrid_overlay.press(f, 0, &mut chord),
+            Some(FootswitchAction::PreviewPreset(21))
+        );
+        assert_eq!(hybrid_overlay.release(f, 0, false, &mut chord), None);
+        assert_eq!(
+            fixed.release(b, 0, false, &mut chord),
+            Some(FootswitchAction::CustomRelease(1))
+        );
     }
 
     /// Custom mode: the ten slots press and release, UP goes to the next page on release or

@@ -903,6 +903,9 @@ impl State {
                 gig_view_access: stored.general.gig_view_stomp_access,
                 bank_size: input::bank_size(platform, &stored.mode),
                 custom: custom::plays_custom(stored.mode.mode()),
+                // From `custom::ACTIVE_FILE` ([`Device::load_custom`]).
+                invert_up_down: false,
+                custom_fixed: false,
             },
             tap: TapTempo::default(),
             held: 0,
@@ -2713,7 +2716,7 @@ impl<P: Platform> Device<P> {
                 Ok(())
             }
             Effect::CustomModeChanged => {
-                let bytes = self.state.custom.active_file();
+                let bytes = custom::active_file(&self.state);
                 self.write_file(custom::ACTIVE_FILE, &bytes, "Footswitch mode not saved");
                 Ok(())
             }
@@ -3422,7 +3425,8 @@ impl<P: Platform> Device<P> {
         }
     }
 
-    /// Reads the Custom mode's stored state at start-up: the times ([`custom::ACTIVE_FILE`]) and
+    /// Reads the Custom mode's stored state at start-up: the times and the Up and Down
+    /// switches ([`custom::ACTIVE_FILE`]) and
     /// the ALL PRESETS layout ([`custom::LAYOUT_FILE`]). Without the layout file, the layout of
     /// the extension that added the mode before (Tetrad 0.1.0-alpha.10 and earlier) moves to it.
     fn load_custom(&mut self) {
@@ -3430,7 +3434,7 @@ impl<P: Platform> Device<P> {
         let files = self.platform.services().files();
         let stored = files.read_bounded(Path::new(custom::ACTIVE_FILE), custom::MAX_FILE);
         let problem = match stored {
-            Ok(bytes) => self.state.custom.load_active(bytes.as_deref()),
+            Ok(bytes) => custom::load_active(&mut self.state, bytes.as_deref()),
             Err(error) => Some(error.to_string()),
         };
         if let Some(problem) = problem {
