@@ -458,7 +458,7 @@ fn put_free_grid(media: &Media, slot: usize, name: &str, preset: &Preset) -> Str
 }
 
 /// Every library file that stock owns names no `.tfg` file (spec section 04): all files of
-/// the media root but the owned `.tfg`, `.tfg.json` and `tetrad-setlist` files.
+/// the media root but the owned `.tfg`, `.tfj` and `tetrad-setlist` files.
 fn assert_stock_files_hide(root: &Path) {
     let mut directories = vec![root.to_path_buf()];
     while let Some(directory) = directories.pop() {
@@ -470,7 +470,7 @@ fn assert_stock_files_hide(root: &Path) {
             }
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
             let owned = name.ends_with(".tfg")
-                || name.ends_with(".tfg.json")
+                || name.ends_with(".tfj")
                 || name == PresetKind::FreeGrid.slot_file();
             let bytes = fs::read(&path).unwrap();
             let names = bytes.windows(4).any(|window| window == b".tfg");

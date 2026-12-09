@@ -240,11 +240,11 @@ const STEPS: [Step; 5] = [
 ];
 
 const GOLDEN: [u64; 5] = [
-    0x167d5c85cb85679f,
-    0x10053915b1c7dc9c,
+    0x2bae98996cbe9406,
+    0x39e3fb2c7c6b8cbd,
     0x900793a99c18ceeb,
-    0x43e8d73fc4686366,
-    0x10ce41753194cfb8,
+    0x7adeac682f82d6e3,
+    0xcdd11596cae6b919,
 ];
 
 /// The canvas at 100 % and in Fit, a selected cable with its panel, a wire drag with its

@@ -1460,6 +1460,7 @@ pub fn reduce(action: Action, state: &mut State) -> Result<Vec<Effect>, ActionEr
         }
         Action::FreeGrid(edit) => {
             use super::free_grid::GridEdit;
+            use tetrad_engine::graph::Node as GridNode;
             let auto_assign = state.settings.settings().general.stomp_mode_auto_assign;
             // A block add and a placement record media recents; only an add auto-assigns a
             // stomp, as on the stock Grid (`0x59dd78`, `0x522d70`).
@@ -1468,6 +1469,12 @@ pub fn reduce(action: Action, state: &mut State) -> Result<Vec<Effect>, ActionEr
                 GridEdit::PlaceBlock { slot, .. } => (Some(*slot), None),
                 _ => (None, None),
             };
+            // A removed block's bypass record goes with it, as on the stock Grid; the commits
+            // follow only an edit that prepares. A Free Grid move keeps the slot.
+            let mut commits = state.perform.bypass.clone();
+            if let GridEdit::RemoveNode(GridNode::Block(slot)) = &edit {
+                commits.follow(&LayoutEdit::Remove(*slot));
+            }
             let (specs, current) = loaded(state)?;
             let mut change = super::free_grid::prepare(current, specs, edit)?;
             if let Some(slot) = added {
@@ -1480,6 +1487,7 @@ pub fn reduce(action: Action, state: &mut State) -> Result<Vec<Effect>, ActionEr
                     super::media::recent_block_media(database, block, change.deployment().scene())
                 })
                 .unwrap_or_default();
+            state.perform.bypass = commits;
             effects.push(Effect::DeployLayout(change));
             effects.extend(recents);
         }

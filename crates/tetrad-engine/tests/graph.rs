@@ -1431,3 +1431,35 @@ fn a_sidechain_source_runs_before_its_sink() {
     assert!(plan.block(source).unwrap().slot < sink_at.slot);
     assert!(plan.block(other).unwrap().slot < sink_at.slot);
 }
+
+/// A unity wire from Input 3 to Output 1 makes one forward router both the lane 3 input and
+/// the Output 1 delay. The lower lane reset must not clear the delay that aligns Output 1 with
+/// a later Output 3.
+#[test]
+fn a_forward_router_keeps_its_output_delay() {
+    let specs = specs();
+    let light = slot(0, 0);
+    let mut layout = lane_layout(&specs, &[light]);
+    layout.lane_mut(row(2)).input = InputPort::Input2;
+    layout.lane_mut(row(2)).output = OutputPort::Output3And4;
+    let mut graph = Graph::default();
+    io(&mut graph, 0);
+    io(&mut graph, 2);
+    block(&mut graph, light, 3, 0);
+    let (in1, in3) = (GraphNode::Input(row(0)), GraphNode::Input(row(2)));
+    let (out1, out3) = (GraphNode::Output(row(0)), GraphNode::Output(row(2)));
+    wire(&mut graph, in3, out1, WIRE_UNITY);
+    wire(&mut graph, in1, GraphNode::Block(light), WIRE_UNITY);
+    wire(&mut graph, GraphNode::Block(light), out3, WIRE_UNITY);
+    let plan = compile_graph(&layout, &graph, &specs, options(false, false)).unwrap();
+    let shared = plan.routers.output_delay[0];
+    assert!(shared.is_some());
+    assert_eq!(plan.routers.lane_input[2], shared);
+    let last = (plan.delay_writes[0].iter().rev())
+        .find(|write| Some(write.at) == shared)
+        .expect("a delay write on the shared router");
+    assert!(
+        !matches!(last.value, tetrad_engine::RouterValue::Int(0)),
+        "{last:?}"
+    );
+}

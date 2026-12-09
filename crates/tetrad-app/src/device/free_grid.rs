@@ -136,8 +136,8 @@ pub fn graph_message(error: &GraphError) -> String {
         ),
         GraphError::Junctions(_) => "A Free Grid preset cannot have a split or mix point.".into(),
         GraphError::Port { row, .. } => format!(
-            "Lane {} uses a Prev. Row or Next Row port. A Free Grid preset cannot use these \
-             ports on a connected lane.",
+            "Lane {} uses a Prev. Row or Next Row port. A Free Grid preset cannot use a Next \
+             Row port, or a Prev. Row port on a connected lane.",
             row.index() + 1
         ),
         GraphError::EmptySlot(_) | GraphError::NoCell(_) | GraphError::Record(_) => {
@@ -174,6 +174,12 @@ pub fn convert_message(error: &ConvertError) -> String {
         ConvertError::Route(_) => {
             "The routing of this preset is not valid. Free Grid cannot convert it.".into()
         }
+        ConvertError::LevelRange(_) => "A split and a mix of this preset add up to more than \
+                                        +12 dB. Free Grid cannot convert it."
+            .into(),
+        ConvertError::SidechainSource { .. } => "A sidechain source of this preset would come \
+                                                 after its block. Free Grid cannot convert it."
+            .into(),
     }
 }
 

@@ -396,12 +396,13 @@ pub(crate) fn all_slots() -> impl Iterator<Item = Slot> {
 
 /// Re-encodes each sidechain selector of `layout` so that it names the same source after its
 /// source list changes. `lists` holds per sink its list before and after; a selector whose
-/// source is not in the new list becomes Off.
+/// source is not in the new list becomes Off. Returns each `(sink, source)` that became Off.
 pub(crate) fn remap_sidechain_sources(
     layout: &mut Layout,
     specs: &Specs,
     lists: &[(Slot, Vec<Slot>, Vec<Slot>)],
-) {
+) -> Vec<(Slot, Slot)> {
+    let mut lost = Vec::new();
     for (slot, before, after) in lists {
         let slot = *slot;
         let Some(instance) = layout.instance(Site::Slot(slot)) else {
@@ -419,12 +420,19 @@ pub(crate) fn remap_sidechain_sources(
         let (mut old, mut new) = (param.scale.clone(), param.scale.clone());
         old.set_steps(14 + before.len() as i32);
         new.set_steps(14 + after.len() as i32);
-        let keep = |value: f32| {
+        let mut keep = |value: f32| {
             let step = old.step_index(value).unwrap_or(0);
             let step = match usize::try_from(step - 14) {
-                Ok(index) => (before.get(index))
-                    .and_then(|source| after.iter().position(|kept| kept == source))
-                    .map_or(0, |index| 14 + index as i64),
+                Ok(index) => match before.get(index) {
+                    Some(source) => match after.iter().position(|kept| kept == source) {
+                        Some(index) => 14 + index as i64,
+                        None => {
+                            lost.push((slot, *source));
+                            0
+                        }
+                    },
+                    None => 0,
+                },
                 Err(_) => i64::from(step),
             };
             new.step_value(step).unwrap_or(0.0)
@@ -438,6 +446,9 @@ pub(crate) fn remap_sidechain_sources(
             Scened::PerScene(values) => Scened::PerScene(values.map(keep)),
         };
     }
+    lost.sort();
+    lost.dedup();
+    lost
 }
 
 impl Layout {

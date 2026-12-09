@@ -44,6 +44,12 @@ Convert puts the blocks on the canvas again:
 Convert refuses some presets. The message tells you why, for example "This preset has a
 Crossover split. Free Grid cannot convert it." Convert also refuses a preset with a path of
 more than 10 blocks, because the canvas has 10 columns between the Input and Output blocks.
+It refuses a split and a mix with no block between them whose levels add up to more than
++12 dB, the top level of one connection. It refuses a sidechain source that the new columns
+put after its block, because the block could no longer select it.
+
+A Mixer bypass in a pair with a split and no mix mutes the B output in those scenes, as in
+the stock preset. Convert keeps this as a level of Off on the connection to that output.
 
 A Free Grid preset shows a **FREE GRID** mark in the preset lists. You load, rename, copy,
 move and delete it as a stock preset.
@@ -192,7 +198,7 @@ blocks.
 | File | What it holds |
 | --- | --- |
 | `Presets/<setlist>/<name>.tfg` | The preset, in the stock preset format, with the canvas and the connections in field 7004 |
-| `Presets/<setlist>/<name>.tfg.json` | Its sidecar (name, author, date), in the stock format |
+| `Presets/<setlist>/<name>.tfj` | Its sidecar (name, author, date), in the stock sidecar format |
 | `Presets/<setlist>/tetrad-setlist` | The slot of each Free Grid preset of the setlist, in the format of the stock `setlist` file |
 | `/media/p4/tetrad/free-grid.ini` | The last Free Grid preset |
 

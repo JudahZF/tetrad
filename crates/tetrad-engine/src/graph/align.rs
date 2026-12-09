@@ -132,9 +132,12 @@ fn scene_writes(
             delay(routers.output_delay[lane], latest - total);
         }
     }
+    // A lower lane input router that no output delay shares is reset. One that holds an output
+    // delay (a forward router of a unity wire to any output) keeps the delay written above.
     for lane in [2, 3] {
-        if routers.lane_input[lane] != routers.output_delay[lane] {
-            delay(routers.lane_input[lane], 0);
+        let input = routers.lane_input[lane];
+        if input.is_some() && !routers.output_delay.contains(&input) {
+            delay(input, 0);
         }
     }
     (writes, totals)

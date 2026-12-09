@@ -229,7 +229,7 @@ fn free_grid_changes_never_reach_the_stock_files() {
         .unwrap();
     assert_eq!(grid, format!("{MINE}/Lead.tfg"));
     assert!(media.exists(&format!("{MINE}/Lead.json")));
-    assert!(media.exists(&format!("{MINE}/Lead.tfg.json")));
+    assert!(media.exists(&format!("{MINE}/Lead.tfj")));
     let second = library
         .store_free_grid(
             DEFAULT_SETLIST,
@@ -240,6 +240,21 @@ fn free_grid_changes_never_reach_the_stock_files() {
         )
         .unwrap();
     assert_eq!(second, format!("{MINE}/Lead_1.tfg"));
+    // A stock preset named "Lead.tfg" has its own sidecar: stock never writes a `.tfj` file.
+    let sidecar_bytes = media.bytes("Presets/My Presets/Lead.tfj");
+    let dotted = library
+        .store(
+            DEFAULT_SETLIST,
+            3,
+            "Lead.tfg",
+            &document("Lead.tfg"),
+            &sidecar("Lead.tfg"),
+        )
+        .unwrap()
+        .value;
+    assert_eq!(dotted, format!("{MINE}/Lead.tfg.pb"));
+    assert!(media.exists(&format!("{MINE}/Lead.tfg.json")));
+    assert_eq!(media.bytes("Presets/My Presets/Lead.tfj"), sidecar_bytes);
     assert!(matches!(
         library.store_free_grid(DEFAULT_SETLIST, 0, "X", &document("X"), &sidecar("X")),
         Err(Error::SlotOccupied(0))
@@ -338,6 +353,15 @@ fn a_slot_conflict_moves_the_free_grid_preset_and_loses_no_file() {
     stock_save(&media, DEFAULT_SETLIST, 1, "Rhythm");
     let merged = library.merged_slots(DEFAULT_SETLIST).unwrap();
     assert_eq!(merged[0], Some(SlotPreset::Stock(stock)));
+    // A move onto or from the conflict slot deletes nothing before the repair.
+    for (from, to) in [(1, 0), (0, 1)] {
+        assert!(matches!(
+            library.move_slot(DEFAULT_SETLIST, from, to, MoveMode::Overwrite),
+            Err(Error::SlotConflict(0))
+        ));
+    }
+    assert!(media.exists(&format!("{MINE}/Rhythm.pb")));
+    assert_eq!(library.merged_slots(DEFAULT_SETLIST).unwrap(), merged);
     assert_eq!(
         library.repair_free_grid(DEFAULT_SETLIST).unwrap(),
         [Displaced::Moved {
