@@ -1403,11 +1403,17 @@ pub(super) fn press(
         SceneIndex::new((current as i32 + step).rem_euclid(8) as u8).ok()
     };
     let preset = |step: i32| {
-        let last = &state.settings.settings().last_preset;
-        let index = u32::try_from(last.preset_index + step).ok()?;
+        let last = state.selected_slot();
+        // The stock rule: the stored index plus the step, so −1 steps to slot 0 (and a Free
+        // Grid preset steps from its own slot).
+        let held = match &state.free_grid.selected {
+            Some(slot) => i64::from(slot.index),
+            None => i64::from(state.settings.settings().last_preset.preset_index),
+        };
+        let index = u32::try_from(held + i64::from(step)).ok()?;
         Some(Action::LoadPreset {
             target: PresetRef {
-                setlist: last.setlist.clone(),
+                setlist: last.setlist,
                 index,
             },
             reload: false,

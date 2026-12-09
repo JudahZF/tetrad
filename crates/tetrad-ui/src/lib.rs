@@ -12,6 +12,7 @@ mod custom_mode;
 mod damage;
 mod draw;
 mod extensions;
+mod free_grid;
 mod layout;
 mod mappings;
 mod png;
@@ -31,6 +32,11 @@ pub use control::*;
 pub use custom_mode::*;
 pub use damage::Renderer;
 pub use extensions::*;
+pub use free_grid::{
+    CANVAS_COLUMNS, CANVAS_ROWS, CanvasBlock, CanvasCell, FreeGridCommand, FreeGridView, IoBlock,
+    MAX_CANVAS_BLOCKS, MAX_IO_BLOCKS, MAX_WIRES, SAMPLE_RATE, WIRE_UNITY, WireEnd, WireId,
+    WireView,
+};
 pub use mappings::*;
 pub use png::{PngColour, png};
 pub use remote::{RemoteRestore, RemoteView, ToastView};
@@ -49,5 +55,7 @@ pub use view::*;
 mod tests;
 #[cfg(test)]
 mod tests_frames;
+#[cfg(test)]
+mod tests_free_grid;
 #[cfg(test)]
 mod tests_polish;

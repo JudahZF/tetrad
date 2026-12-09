@@ -2232,6 +2232,12 @@ pub struct UiSnapshot {
     pub quarantine: Vec<QuarantineRow>,
     /// The active palette and the themes of Settings → Appearance (owned).
     pub appearance: AppearanceView,
+    /// (O) The canvas of a Free Grid preset ([`crate::FreeGridView`]); `None` for a stock
+    /// preset, which the Grid shows as the stock 4 × 8 grid.
+    pub free_grid: Option<crate::FreeGridView>,
+    /// (O) The ⋮ menu shows "New Free Grid preset" and "Convert to Free Grid"
+    /// ([`crate::FreeGridCommand::NewPreset`], [`crate::FreeGridCommand::Convert`]).
+    pub free_grid_menu: bool,
 }
 
 /// Settings → Appearance (owned): the active palette and the themes to pick from.
@@ -2393,6 +2399,8 @@ impl Default for UiSnapshot {
             voice_notes: [None; 2],
             quarantine: Vec::new(),
             appearance: AppearanceView::default(),
+            free_grid: None,
+            free_grid_menu: false,
         }
     }
 }
@@ -2531,6 +2539,9 @@ impl UiSnapshot {
             return Err(UiError::DuplicateId);
         }
         self.live().validate()?;
+        if let Some(view) = &self.free_grid {
+            view.validate()?;
+        }
         let numbers_ok = self.capture.progress.is_none_or(unit)
             && self.updater.progress.is_none_or(unit)
             && self
@@ -2627,6 +2638,8 @@ fn has_duplicates(ids: impl Iterator<Item = u64>) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DirectoryView {
     pub slots: Vec<DirectorySlot>,
+    /// (O) The ids of `slots` that hold a Free Grid preset: its list rows carry a mark.
+    pub free_grid_slots: Vec<u64>,
     /// Every filled slot of every setlist: Directory search spans all setlists (manual
     /// "SEARCHING ITEMS").
     pub presets: Vec<DirectoryPreset>,

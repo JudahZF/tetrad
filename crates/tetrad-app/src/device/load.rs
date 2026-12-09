@@ -5,6 +5,7 @@ use tetrad_control::codecs::RecallPresetReason;
 use tetrad_engine::{Deployment, Update};
 use tetrad_library::sidecar::{Creator, Instrument};
 use tetrad_preset::Preset;
+use tetrad_storage::media::PresetKind;
 
 use super::platform::{DspFile, Marker, Platform};
 use super::services::PresetFile;
@@ -311,7 +312,7 @@ impl<P: Platform> Device<P> {
             .wall_clock()
             .ok_or(DeviceError::Unavailable("a wall clock for the save date"))?;
         let slot = PresetRef {
-            setlist: self.state.settings.settings().last_preset.setlist.clone(),
+            setlist: self.state.selected_slot().setlist,
             index: self.state.performance.footswitch.current_preset,
         };
         // Review r41 L2 (O): a preset with no file whose own slot holds another preset by now
@@ -412,8 +413,11 @@ impl<P: Platform> Device<P> {
             state.preset_instrument = instrument;
         }
         if let Some(slot) = &copy {
-            state.select_slot(slot);
+            let record = state.select_slot(slot);
             self.schedule_settings_flush();
+            if let Some(effect) = record {
+                self.execute(effect);
+            }
         }
         let stale = match followed {
             Ok(None) => saved.search_index,
@@ -498,21 +502,21 @@ impl<P: Platform> Device<P> {
     /// then of any setlist, that names the file; `None` when no setlist slot names it.
     fn load_state(&self) -> Option<preset::LoadState> {
         let current = self.state.current.as_ref()?;
-        let last = &self.state.settings.settings().last_preset;
-        let last = PresetRef {
-            setlist: last.setlist.clone(),
-            index: u32::try_from(last.preset_index).unwrap_or(u32::MAX),
-        };
+        let selected = self.state.selected_slot();
         let library = (self.state.library.as_ref()).map(|library| &library.presets);
         let file = current.path.as_deref().zip(library);
-        let slot = if self.slot_path(&last).ok() == Some(current.path.clone()) {
+        // A selection without a slot names no file, so it matches only a preset without one,
+        // which has no slot either.
+        let last = selected.slot();
+        let named = last.as_ref().map(|last| self.slot_path(last).ok());
+        let slot = if let Some(last) = last.filter(|_| named == Some(Some(current.path.clone()))) {
             Some(last)
         } else {
             file.and_then(|(path, library)| {
-                match preset::slot_of(library, last.setlist.as_deref(), path) {
+                match preset::slot_of(library, selected.setlist.as_deref(), path) {
                     Ok(Some(index)) => Some(PresetRef {
                         index: index as u32,
-                        ..last
+                        setlist: selected.setlist.clone(),
                     }),
                     _ => preset::locate(library, path).ok().flatten(),
                 }
@@ -652,12 +656,11 @@ impl<P: Platform> Device<P> {
         working: Option<preset::Snapshot>,
         owner: preset::LoadId,
     ) -> Result<(), DeviceError> {
-        let last = &self.state.settings.settings().last_preset;
-        let slot = PresetRef {
-            setlist: last.setlist.clone(),
-            index: u32::try_from(last.preset_index).unwrap_or(u32::MAX),
+        // A selection without a slot names no file: the template plays.
+        let path = match self.state.selected_slot().slot() {
+            Some(slot) => self.slot_path(&slot)?,
+            None => None,
         };
-        let path = self.slot_path(&slot)?;
         let history = self.state.history.clone();
         let loaded = self.load_preset_path(path, None, false);
         // The load's new identity goes: the frame's preset plays.
@@ -693,7 +696,13 @@ impl<P: Platform> Device<P> {
             .general
             .dynamic_delay_compensation;
         let dormant = preset::dormant_models(specs, &self.state.licences);
-        let prepared = preset::prepare(preset, specs, ddc, Some(&current.deployment), dormant)?;
+        // (O) The working preset in place keeps its kind.
+        let kind = match current.deployment.graph() {
+            Some(_) => PresetKind::FreeGrid,
+            None => PresetKind::Stock,
+        };
+        let prepared =
+            preset::prepare(preset, kind, specs, ddc, Some(&current.deployment), dormant)?;
         self.recall_prepared(prepared, None)
     }
 
@@ -830,9 +839,14 @@ impl<P: Platform> Device<P> {
             .general
             .dynamic_delay_compensation;
         let dormant = preset::dormant_models(specs, &self.state.licences);
-        let pushed = preset::prepare_stored(read, source.as_ref(), specs, ddc, previous, dormant)
-            .map_err(DeviceError::from)
-            .and_then(|prepared| Ok((self.push_prepared(&prepared)?, prepared)));
+        // (O) The file kind decides the compiler; a download and a new preset are stock.
+        let kind = (path.as_deref())
+            .and_then(PresetKind::of)
+            .unwrap_or(PresetKind::Stock);
+        let pushed =
+            preset::prepare_stored(read, kind, source.as_ref(), specs, ddc, previous, dormant)
+                .map_err(DeviceError::from)
+                .and_then(|prepared| Ok((self.push_prepared(&prepared)?, prepared)));
         let ((expression, capturing), prepared) = match pushed {
             Ok(pushed) => pushed,
             Err(error) => {
@@ -842,10 +856,6 @@ impl<P: Platform> Device<P> {
             }
         };
         let before = self.load_state().filter(|_| undo);
-        if let Some(target) = slot {
-            self.state.select_slot(target);
-            self.schedule_settings_flush();
-        }
         self.state.performance.footswitch.overlay = None;
         self.state.preset_instrument = instrument;
         *self.state.current.get_mut() = Some(Current {
@@ -854,6 +864,15 @@ impl<P: Platform> Device<P> {
             migration: prepared.migration,
             deployment: prepared.deployment,
         });
+        // After the new preset is current: its file kind picks `LastPreset` or the owned
+        // Free Grid record.
+        if let Some(target) = slot {
+            let record = self.state.select_slot(target);
+            self.schedule_settings_flush();
+            if let Some(effect) = record {
+                self.execute(effect);
+            }
+        }
         self.state.perform.bypass.clear();
         self.state.perform.preset_loaded = true;
         // `0x5b2f40` → `0x5898f4(0)` (`0x5b31e8`): a load ends Copy/Swap Scene mode.
@@ -874,7 +893,12 @@ impl<P: Platform> Device<P> {
     /// that reason. The pushes go after the load's Scene and before its SetlistPosition (S7
     /// `[1756]`, `[1757]`; [`Self::execute_load_pushes`]).
     fn record_recent(&mut self, path: Option<&str>) -> Vec<Effect> {
-        let path = path.filter(|path| self.options.persist && !media::auditioned_path(path));
+        // (O) Free Grid presets are not in the recents in the first version.
+        let path = path.filter(|path| {
+            self.options.persist
+                && !media::auditioned_path(path)
+                && PresetKind::of(path) != Some(PresetKind::FreeGrid)
+        });
         let (Some(path), Some(library)) = (path, self.state.library.as_mut()) else {
             return Vec::new();
         };
@@ -1076,4 +1100,65 @@ pub(super) fn resolve_media<'m>(
     let read = |file: DspFile<'_>| platform.dsp_file(file).map_err(|error| error.to_string());
     let (media, failures) = library.resolve(values, read, database);
     (Some(media), failures)
+}
+
+#[cfg(feature = "dev")]
+impl<P: Platform> Device<P> {
+    /// (O) [`Effect::CreateFreeGrid`]: the new preset compiles first (a refused graph writes no
+    /// file), then a Save As stores it as a new `.tfg` preset in the first free slot of
+    /// `setlist`, and that slot loads. A conversion leaves the stock preset as it is.
+    pub(super) fn create_free_grid(
+        &mut self,
+        setlist: Option<String>,
+        name: &str,
+        convert: bool,
+    ) -> Result<(), DeviceError> {
+        let now = self
+            .platform
+            .wall_clock()
+            .ok_or(DeviceError::Unavailable("a wall clock for the save date"))?;
+        let setlist = setlist.or_else(|| self.state.selected_slot().setlist);
+        let state = &mut self.state;
+        let (Some(specs), Some(library)) = (&state.specs, &mut state.library) else {
+            return Err(DeviceError::Unavailable("the catalog and the library"));
+        };
+        let preset = match (convert, state.current.as_ref()) {
+            (true, Some(current)) => super::free_grid::converted_preset(current, specs)?,
+            (true, None) => return Err(DeviceError::Unavailable("a loaded preset to convert")),
+            (false, _) => super::free_grid::new_preset(specs)?,
+        };
+        let ddc = state.settings.settings().general.dynamic_delay_compensation;
+        let dormant = preset::dormant_models(specs, &state.licences);
+        let prepared = preset::prepare(preset, PresetKind::FreeGrid, specs, ddc, None, dormant)?;
+        let mut created = Current {
+            path: None,
+            preset: prepared.preset,
+            migration: prepared.migration,
+            deployment: prepared.deployment,
+        };
+        let account = preset::SaveAccount::of(state.settings.settings());
+        let request = preset::SaveRequest {
+            slot: &PresetRef {
+                setlist: setlist.clone(),
+                index: 0,
+            },
+            name,
+            now,
+            account_name: &account.name,
+            account_id: &account.id,
+            creator: match state.platform.is_atma() {
+                true => Creator::QuadCortexMini,
+                false => Creator::Quad,
+            },
+        };
+        let (_, target) = preset::save_as(
+            &mut library.presets,
+            &mut created,
+            specs,
+            &request,
+            setlist.as_deref(),
+            None,
+        )?;
+        self.load_preset(&target, true)
+    }
 }

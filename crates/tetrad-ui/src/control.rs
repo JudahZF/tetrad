@@ -99,6 +99,29 @@ pub enum MenuAction {
     SaveDevicePreset,
     /// Block ⋮ "Set Parameters as Defaults" (`0xa32b44`).
     SetDefaults,
+    /// Owned (Tetrad): ⋮ "New Free Grid preset" ([`crate::UiSnapshot::free_grid_menu`]).
+    NewFreeGrid,
+    /// Owned (Tetrad): ⋮ "Convert to Free Grid" ([`crate::UiSnapshot::free_grid_menu`]).
+    ConvertToFreeGrid,
+}
+
+/// Owned (Tetrad): the controls of the Free Grid canvas (`screens::free_grid`). A block on
+/// the canvas is a [`Control::SelectCell`] of its slot, an Input or Output block a
+/// [`Control::Port`] of its lane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FreeGridControl {
+    /// An empty cell: a tap adds a block or an I/O block there, a drag pans the canvas. A tap
+    /// near a cable selects the cable.
+    Cell(crate::CanvasCell),
+    /// The port handle of the selected block or Input block: a drag draws a new wire.
+    Handle,
+    /// The header button that switches between the 100 % view and Fit.
+    Zoom,
+    /// The wire panel: the Level knob, the scene mode switch, REMOVE and ✓.
+    Level,
+    SceneMode,
+    RemoveWire,
+    CloseWire,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1111,6 +1134,8 @@ pub enum Control {
     /// Add to Grid: a cell (`blockSelected(row, col)`), or `None` for the space above row 0
     /// and beside columns 0 and 7 (`tappedOutside`; press handler `0x7c65e0`).
     AddToGrid(Option<GridPosition>),
+    /// Owned (Tetrad): the Free Grid canvas.
+    FreeGrid(FreeGridControl),
 }
 
 /// Controls of the full-screen model editors. Knobs name the stock parameter index, as the
@@ -1329,6 +1354,8 @@ pub enum UiCommand {
     Mapping(crate::MappingCommand),
     /// A Custom footswitch mode request (`crate::custom_mode`).
     Custom(crate::CustomCommand),
+    /// (O) A Free Grid request (`crate::free_grid`).
+    FreeGrid(crate::FreeGridCommand),
     /// Apply and store a theme (Settings → Appearance, owned).
     SetTheme(tetrad_theme::ThemeId),
     /// The Remote page switches (`crate::remote`).
@@ -1957,6 +1984,7 @@ impl fmt::Debug for UiCommand {
             C::Extension(command) => f.debug_tuple("Extension").field(command).finish(),
             C::Mapping(command) => f.debug_tuple("Mapping").field(command).finish(),
             C::Custom(command) => f.debug_tuple("Custom").field(command).finish(),
+            C::FreeGrid(command) => f.debug_tuple("FreeGrid").field(command).finish(),
             C::SetTheme(id) => f.debug_tuple("SetTheme").field(id).finish(),
             C::WifiConnect { ssid, password } => f
                 .debug_struct("WifiConnect")

@@ -5,6 +5,17 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ## Unreleased
 
+### Added
+
+- **Free Grid** presets, in dev builds only (not tested on a unit yet): blocks on a 12 × 6
+  canvas, with connections from any block to any block to its right, splits and mixes of any
+  size, and a level on each connection that can change with the scene. The input and the
+  output of each lane are Input and Output blocks that you add, move and remove on the canvas.
+  Make one with
+  **⋮ → New Free Grid preset** or **⋮ → Convert to Free Grid**. Stock CorOS does not see these
+  presets; Cortex Control shows their blocks without the connections
+  ([docs/free-grid.md](docs/free-grid.md)).
+
 ### Fixed
 
 - A fast run of preset changes no longer hangs the unit. Before, each footswitch press loaded

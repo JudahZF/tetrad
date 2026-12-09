@@ -16,7 +16,7 @@ use tetrad_storage::stock::{
 
 use super::conversion::{MAX_RECORD, capture_record};
 use super::media::{store_in, user_root};
-use super::{Committed, StockLibrary, remove_preset_files, stored_name};
+use super::{Committed, PresetKind, StockLibrary, remove_preset_files, stored_name};
 use crate::sidecar::{Sidecar, utc_date};
 use crate::{Error, Result};
 
@@ -533,9 +533,12 @@ impl StockLibrary {
         row: &Download,
         replace: Option<&str>,
     ) -> Result<Committed<String>> {
-        let mut slots = self.slots(setlist)?;
+        let files = self.slot_files(setlist)?;
+        let mut slots = files.stock.clone();
         match (slots.get(slot), replace) {
             (None, _) => return Err(Error::SlotRange(slot)),
+            // (O) A slot that holds a Free Grid preset is occupied.
+            (Some(None), None) if !files.is_free(slot) => return Err(Error::SlotOccupied(slot)),
             (Some(None), None) => {}
             (Some(Some(_)), None) => return Err(Error::SlotOccupied(slot)),
             (Some(held), Some(replace)) if held.as_deref() != Some(replace) => {
@@ -554,10 +557,16 @@ impl StockLibrary {
             return self.replace_committed(setlist, slot, &name, &document, &sidecar, true);
         }
         let (path, file) = self
-            .stage_named(&self.setlist_path(setlist)?, &name, &document, &sidecar)?
+            .stage_named(
+                &self.setlist_path(setlist)?,
+                &name,
+                &document,
+                &sidecar,
+                PresetKind::Stock,
+            )?
             .commit()?;
         slots[slot] = Some(path.clone());
-        if let Err(error) = self.write_slots(setlist, &slots) {
+        if let Err(error) = self.write_slot_file(setlist, PresetKind::Stock, &slots) {
             let _ = remove_preset_files(&file);
             return Err(error);
         }

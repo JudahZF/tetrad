@@ -8,6 +8,7 @@ use tetrad_preset::{Preset, PresetDocument};
 use tetrad_ui::{PngColour, UiSnapshot, png};
 
 use super::super::State;
+use super::super::free_grid::SlotPaths as _;
 use super::super::preset::{self, DeviceCatalog};
 use super::super::ui::project::project_grid;
 
@@ -72,7 +73,7 @@ pub(super) fn screenshot(
     let slots = if factory {
         library.presets.factory_slots()
     } else {
-        library.presets.slots(folder)
+        library.presets.slot_paths(folder)
     }
     .map_err(|error| refused(error.to_string()))?;
     let path = (slots.get(slot).cloned().flatten())

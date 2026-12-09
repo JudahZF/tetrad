@@ -5,6 +5,9 @@
 //! FitChecker core assignment, per-core run lists with routers and links, latency
 //! alignment and the stock incremental update rules.
 //!
+//! The Free Grid path ([`graph`]) is owned: a preset as a graph of blocks and wires, lowered to
+//! the same [`DeploymentPlan`] with the stock router emitters.
+//!
 //! The older owned path ([`Grid`], [`Program`], [`import_summary`]) keeps a
 //! deterministic schedule and an offline reference renderer. Its lane gains,
 //! junction placement and renderer are owned policy, not stock SHARC behaviour.
@@ -15,6 +18,7 @@ mod deploy;
 mod edit;
 mod fit;
 mod gate;
+pub mod graph;
 mod grid;
 mod import;
 mod junction;
@@ -47,10 +51,11 @@ pub use plan::{
     BlobLoad, CAB_LATENCY, Channel, CompileError, CompileOptions, CorePlan, Deployed,
     DeploymentPlan, Endpoint, HOP_LATENCY, Link, LinkKind, Node, PairDelay, Placement,
     ROUTERLESS_SIDECHAIN, RouterSet, RouterValue, RouterWrite, SLOTS_PER_CORE, SidechainPath,
-    SidechainPlan, SidechainScene, SlotIndex, compile, compile_keeping, compile_stored, fed_rows,
+    SidechainPlan, SidechainScene, SlotIndex, WireGain, compile, compile_keeping, compile_stored,
+    fed_rows,
 };
 pub use ports::{InputPort, OutputPort};
-pub use preset::{ImportedLayout, import_layout};
+pub use preset::{ImportedLayout, import_graph, import_layout};
 pub use program::{Change, OpaquePolicy, Program, Step, StepValue};
 pub use routing::{
     LaneSink, LaneSource, RouteError, RoutingGraph, SIDECHAIN_EXTERNAL, SidechainRoute,

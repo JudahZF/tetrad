@@ -181,11 +181,18 @@ pub(super) fn deploy_fields(preset: &mut Preset, state: &State) {
         preset.hash = Some(tetrad_core::PresetId::from_identifier(path).0);
     }
     let layout = current.deployment.layout();
-    let Ok(routing) = tetrad_engine::route(layout, specs) else {
+    // (O) A Free Grid preset decodes its selectors over the graph's source lists.
+    let sidechains = match current.deployment.graph() {
+        Some(graph) => tetrad_engine::graph::sidechain_routes(layout, graph, specs).ok(),
+        None => tetrad_engine::route(layout, specs)
+            .ok()
+            .map(|routing| routing.sidechains),
+    };
+    let Some(sidechains) = sidechains else {
         return;
     };
     let scene = current.deployment.scene();
-    let named: Vec<Slot> = (routing.sidechains.iter())
+    let named: Vec<Slot> = (sidechains.iter())
         .filter_map(|route| match route.scenes[scene.index()] {
             SidechainSource::Block(source) => Some(source),
             _ => None,
@@ -205,11 +212,12 @@ pub(super) fn deploy_fields(preset: &mut Preset, state: &State) {
         let Some(sidechain) = specs.model(block.model.0).and_then(|spec| spec.sidechain) else {
             continue;
         };
-        let route = routing.sidechains.iter().find(|route| route.sink == slot);
+        let route = sidechains.iter().find(|route| route.sink == slot);
         let source = route.map_or(SidechainSource::Off, |route| route.scenes[scene.index()]);
         model.sidechain_sink_flag = Some(source != SidechainSource::Off);
         if let Some(param) = model.params.get_mut(sidechain.source_param as usize) {
-            source_lists(param, &layout.sidechain_sources(slot), layout, specs);
+            let sources = crate::device::free_grid::sidechain_sources(&current.deployment, slot);
+            source_lists(param, &sources, layout, specs);
         }
     }
 }
