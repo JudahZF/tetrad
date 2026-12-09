@@ -810,9 +810,9 @@ pub fn compile_graph_with(
         delay_writes: alignment.writes,
         lane_routes,
         gate,
-        // (O) Kept for equality with the stock plan of a converted layout; a Free Grid bypass
-        // compiles the graph again and does not read them.
-        latency: built.latency,
+        // (O) A Free Grid bypass compiles the graph again, so the plan keeps no stock latency
+        // terms ([`DeploymentPlan::without_stock_latency`]).
+        latency: Default::default(),
         wire_gains: lowered.gains,
     })
 }

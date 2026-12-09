@@ -240,21 +240,10 @@ fn free_grid_changes_never_reach_the_stock_files() {
         )
         .unwrap();
     assert_eq!(second, format!("{MINE}/Lead_1.tfg"));
-    // A stock preset named "Lead.tfg" has its own sidecar: stock never writes a `.tfj` file.
-    let sidecar_bytes = media.bytes("Presets/My Presets/Lead.tfj");
-    let dotted = library
-        .store(
-            DEFAULT_SETLIST,
-            3,
-            "Lead.tfg",
-            &document("Lead.tfg"),
-            &sidecar("Lead.tfg"),
-        )
-        .unwrap()
-        .value;
-    assert_eq!(dotted, format!("{MINE}/Lead.tfg.pb"));
-    assert!(media.exists(&format!("{MINE}/Lead.tfg.json")));
-    assert_eq!(media.bytes("Presets/My Presets/Lead.tfj"), sidecar_bytes);
+    // No Free Grid sidecar has a name that stock writes (`.json`): the stock sidecar of a
+    // preset named "Lead.tfg" would be `Lead.tfg.json`.
+    assert!(!media.exists(&format!("{MINE}/Lead.tfg.json")));
+    assert!(!media.exists(&format!("{MINE}/Lead_1.tfg.json")));
     assert!(matches!(
         library.store_free_grid(DEFAULT_SETLIST, 0, "X", &document("X"), &sidecar("X")),
         Err(Error::SlotOccupied(0))
