@@ -42,9 +42,13 @@ pub(super) fn keeps_held_load(effect: &Effect) -> bool {
 impl<P: Platform> Device<P> {
     /// Whether a held load can wait while `event` reduces. Outside Custom mode a footswitch
     /// edge only reads the slot index and returns actions; those run the held load first.
+    /// In the bank overlay the edge also reads the overlay, which a load closes, so the held
+    /// load runs first.
     pub(super) fn holds_load_over(&self, event: &Event) -> bool {
+        let footswitch = &self.state.performance.footswitch;
         matches!(event, Event::Hal(HalEvent::Stomp { .. }))
-            && !self.state.performance.footswitch.custom
+            && !footswitch.custom
+            && footswitch.overlay.is_none()
     }
 
     /// [`Effect::LoadPreset`] (`undo`) and [`Effect::ProgramChange`]: while [`Self::step`]

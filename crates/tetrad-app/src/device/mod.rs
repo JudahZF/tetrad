@@ -1446,7 +1446,17 @@ impl<P: Platform> Device<P> {
         }
         let mut held = VecDeque::new();
         self.draining = true;
-        while let Some(event) = self.queue.pop_front() {
+        loop {
+            // The last held load runs in the loop, so the events it queues reduce in this pass.
+            let Some(event) = self.queue.pop_front() else {
+                if self.held_load.is_none() {
+                    break;
+                }
+                self.probe.set_phase(Phase::Apply);
+                self.run_held_load();
+                lap.add(&mut self.last_phases.apply);
+                continue;
+            };
             if !self.holds_load_over(&event) {
                 self.run_held_load();
             }
@@ -1479,9 +1489,6 @@ impl<P: Platform> Device<P> {
             lap.add(&mut self.last_phases.apply);
         }
         self.draining = false;
-        self.probe.set_phase(Phase::Apply);
-        self.run_held_load();
-        lap.add(&mut self.last_phases.apply);
         self.queue = held;
         self.probe.set_phase(Phase::Control);
         let capturing = self.bridges.capture.capture_running();
