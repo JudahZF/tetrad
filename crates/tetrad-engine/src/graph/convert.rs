@@ -3,8 +3,10 @@
 //! Rows run in series; a pair splits at its split column and mixes at its mix column; a row
 //! that feeds the next row (`NEXT_ROW_*`) wires its last block to the first block of the fed
 //! row. Splitter (Balance, A/B) and Mixer levels become wire levels per scene, and a bypassed
-//! Mixer mutes path B (`0x514378`). A wire that passes a split and a mix with no block between
-//! them takes both levels (the dB values add). A Crossover splitter is refused.
+//! Mixer mutes path B (`0x514378`; in a pair with no mix, the B output, `0x5147cc`). A wire that
+//! passes a split and a mix with no block between them takes both levels (the dB values add);
+//! a sum above the top wire level is refused. A Crossover splitter is refused, and so is a
+//! sidechain selector whose source the canvas columns would put after its sink.
 //!
 //! Each wired lane gets its Input block in canvas column 0 and its Output block in the last
 //! column, both in the lane's canvas row. A block's canvas column is its depth on the longest
@@ -44,6 +46,10 @@ pub enum ConvertError {
     TooWide,
     #[error("two paths go from {from:?} to {to:?}")]
     Parallel { from: Node, to: Node },
+    #[error("the Splitter and Mixer levels of the {0:?} pair add up to more than a wire can hold")]
+    LevelRange(Pair),
+    #[error("the sidechain source {from:?} of {sink:?} would no longer be selectable")]
+    SidechainSource { sink: Slot, from: Slot },
 }
 
 /// The stock Mixer level law of the sender (tetrad-dsp-host `preblock`, `0x582450`): 0 is
@@ -92,16 +98,18 @@ fn level_of(gain: f32) -> f32 {
     best
 }
 
-/// Two levels in series: their dB values add.
-fn combine(a: f32, b: f32) -> f32 {
+/// Two levels in series: their dB values add. `None` when the sum is above the top of a wire
+/// level; a sum below its bottom (−40 dB) is silence, as [`level_of`] gives.
+fn combine(a: f32, b: f32) -> Option<f32> {
     if a == WIRE_UNITY {
-        b
+        Some(b)
     } else if b == WIRE_UNITY {
-        a
+        Some(a)
     } else if a == 0.0 || b == 0.0 {
-        0.0
+        Some(0.0)
     } else {
-        (a + b - WIRE_UNITY).clamp(0.0, 1.0)
+        let sum = a + b - WIRE_UNITY;
+        (sum <= 1.0).then_some(sum.max(0.0))
     }
 }
 
@@ -131,12 +139,26 @@ struct Sides {
     scene_mode: bool,
 }
 
-fn apply(sources: &[Source], level: &[f32; SCENES], scene_mode: bool) -> Vec<Source> {
+/// `sources` through a junction side of `pair` with `level`; refused when two levels in
+/// series cannot be one wire level.
+fn apply(
+    pair: Pair,
+    sources: &[Source],
+    level: &[f32; SCENES],
+    scene_mode: bool,
+) -> Result<Vec<Source>, ConvertError> {
     (sources.iter())
-        .map(|source| Source {
-            level: std::array::from_fn(|scene| combine(source.level[scene], level[scene])),
-            scene_mode: source.scene_mode || scene_mode,
-            ..*source
+        .map(|source| {
+            let mut combined = [WIRE_UNITY; SCENES];
+            for (scene, out) in combined.iter_mut().enumerate() {
+                *out = combine(source.level[scene], level[scene])
+                    .ok_or(ConvertError::LevelRange(pair))?;
+            }
+            Ok(Source {
+                level: combined,
+                scene_mode: source.scene_mode || scene_mode,
+                ..*source
+            })
         })
         .collect()
 }
@@ -341,8 +363,8 @@ pub fn convert_layout(layout: &Layout, specs: &Specs) -> Result<Converted, Conve
             if let Some((at, sides)) = split
                 && at == column
             {
-                slave_sources = apply(&sources, &sides.b, sides.scene_mode);
-                sources = apply(&sources, &sides.a, sides.scene_mode);
+                slave_sources = apply(pair, &sources, &sides.b, sides.scene_mode)?;
+                sources = apply(pair, &sources, &sides.a, sides.scene_mode)?;
             }
             let slot = Slot {
                 row: master,
@@ -357,14 +379,30 @@ pub fn convert_layout(layout: &Layout, specs: &Specs) -> Result<Converted, Conve
                 && at == column
             {
                 let end = builder.row(slave, std::mem::take(&mut slave_sources))?;
-                sources = apply(&sources, &sides.a, sides.scene_mode);
-                sources.extend(apply(&end, &sides.b, sides.scene_mode));
+                sources = apply(pair, &sources, &sides.a, sides.scene_mode)?;
+                sources.extend(apply(pair, &end, &sides.b, sides.scene_mode)?);
                 slave_end = Some(Vec::new());
             }
         }
         let slave_end = match slave_end {
             Some(merged) => merged,
-            None => builder.row(slave, slave_sources)?,
+            None => {
+                let end = builder.row(slave, slave_sources)?;
+                // A split-only pair: its stored Mixer's bypass mutes the B output
+                // (`0x5147cc`), so the B blocks still run.
+                match (split, &junctions.mixer) {
+                    (Some(_), Some(mixer)) => {
+                        let mut mute = [WIRE_UNITY; SCENES];
+                        for scene in scenes() {
+                            if mixer.bypass.at(scene) {
+                                mute[scene.index()] = 0.0;
+                            }
+                        }
+                        apply(pair, &end, &mute, mixer.bypass_scene_mode)?
+                    }
+                    _ => end,
+                }
+            }
         };
         for (row, end) in [(master, sources), (slave, slave_end)] {
             match routing.sinks[row.index()] {
@@ -401,7 +439,10 @@ pub fn convert_layout(layout: &Layout, specs: &Specs) -> Result<Converted, Conve
             (slot, before, graph.sidechain_sources(slot))
         })
         .collect();
-    remap_sidechain_sources(&mut converted, specs, &lists);
+    // A source that the canvas columns put after its sink is refused, not turned Off.
+    if let Some(&(sink, from)) = remap_sidechain_sources(&mut converted, specs, &lists).first() {
+        return Err(ConvertError::SidechainSource { sink, from });
+    }
     Ok(Converted {
         layout: converted,
         graph,

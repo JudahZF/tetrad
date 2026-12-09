@@ -845,8 +845,8 @@ impl<P: Platform> Device<P> {
             .unwrap_or(PresetKind::Stock);
         let pushed =
             preset::prepare_stored(read, kind, source.as_ref(), specs, ddc, previous, dormant)
-            .map_err(DeviceError::from)
-            .and_then(|prepared| Ok((self.push_prepared(&prepared)?, prepared)));
+                .map_err(DeviceError::from)
+                .and_then(|prepared| Ok((self.push_prepared(&prepared)?, prepared)));
         let ((expression, capturing), prepared) = match pushed {
             Ok(pushed) => pushed,
             Err(error) => {

@@ -135,11 +135,14 @@ impl StockLibrary {
         memo: &mut SidecarMemo,
     ) -> Result<Vec<SlotSummary>> {
         let slots = self.slots(setlist)?;
-        self.summaries(slots.into_iter().map(|path| path.map(SlotPreset::Stock)), memo)
+        self.summaries(
+            slots.into_iter().map(|path| path.map(SlotPreset::Stock)),
+            memo,
+        )
     }
 
     /// [`Self::directory_slots`] over [`Self::merged_slots`] (O): Free Grid presets take
-    /// their roles from their `.tfg.json` sidecar.
+    /// their roles from their `.tfj` sidecar.
     pub fn merged_directory_slots(
         &self,
         setlist: &str,
@@ -297,8 +300,14 @@ impl StockLibrary {
             }
         }
         let ours = |p: &String| stock.iter().chain(&grid).flatten().any(|s| s == p);
+        let has_grid = grid.iter().any(Option::is_some);
         for other in self.setlists()?.iter().filter(|s| s.name != name) {
             let theirs = self.slot_files(&other.name)?;
+            // (O) A `tetrad-setlist` that does not read can name our Free Grid presets: stop
+            // before any slot is cleared, as the file removal would keep them.
+            if has_grid && theirs.grid_invalid {
+                return Err(Error::FreeGridSlotsInvalid(other.name.clone()));
+            }
             if theirs.stock.iter().chain(&theirs.grid).flatten().any(ours) {
                 return Err(Error::Unsupported("presets shared with another setlist"));
             }
@@ -331,7 +340,10 @@ impl StockLibrary {
     /// Row Move inside one setlist. An empty destination is a plain move
     /// (`0x1e68d0`); an occupied one follows `mode` (`0x1e8290`). Overwrite
     /// deletes the destination preset as [`Self::delete`] does. Files are
-    /// never renamed. Both preset kinds move ([`Self::merged_slots`], O).
+    /// never renamed. Both preset kinds move ([`Self::merged_slots`], O). A source or an
+    /// occupied destination that both slot files name is [`Error::SlotConflict`] (O): the
+    /// overwrite would delete only the stock preset, and the Free Grid preset would move in
+    /// its place. [`Self::repair_free_grid`] resolves it first.
     pub fn move_slot(
         &mut self,
         setlist: &str,
@@ -345,13 +357,15 @@ impl StockLibrary {
         if to >= SETLIST_SLOTS {
             return Err(Error::SlotRange(to));
         }
-        let slots = self.merged_slots(setlist)?;
-        if slots[from].is_none() {
-            return Err(Error::SlotEmpty(from));
+        let files = self.slot_files(setlist)?;
+        files.held(from)?;
+        let conflict = |slot: usize| files.stock[slot].is_some() && files.grid[slot].is_some();
+        if let Some(slot) = [from, to].into_iter().find(|&slot| conflict(slot)) {
+            return Err(Error::SlotConflict(slot));
         }
         let mut search_index = None;
         if from != to {
-            if mode == MoveMode::Overwrite && slots[to].is_some() {
+            if mode == MoveMode::Overwrite && files.get(to).is_some() {
                 search_index = self.delete(setlist, to)?.search_index;
             }
             self.swap_slots(setlist, from, to)?;

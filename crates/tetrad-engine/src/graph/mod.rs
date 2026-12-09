@@ -307,7 +307,10 @@ impl Graph {
                 let port = format!("{:?}", lane.input);
                 return Err(GraphError::Port { row, port });
             }
-            if wired(Node::Output(row)) && lane.output.is_next_row() {
+            // A stock row feed is refused even when its Output block is not wired: the
+            // compiler still counts it and would point the fed lane's input at a channel that
+            // no lane sends.
+            if lane.output.is_next_row() {
                 let port = format!("{:?}", lane.output);
                 return Err(GraphError::Port { row, port });
             }

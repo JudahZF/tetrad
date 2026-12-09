@@ -680,9 +680,13 @@ impl Gesture {
             | Self::Swipe { .. }
             | Self::DragSetting { .. }
             | Self::DragTempo { .. }
-            | Self::DragMode { .. } => Scope::Shown,
-            // A drop moves or removes the block of the preset the drag began in.
-            Self::DragBlock { .. } => Scope::Preset,
+            | Self::DragMode { .. }
+            | Self::PanCanvas { .. } => Scope::Shown,
+            // A drop moves or removes the block of the preset the drag began in. A Free Grid
+            // drop moves an Input or Output block, or wires two ends, of that preset.
+            Self::DragBlock { .. } | Self::DragIo { .. } | Self::DragWire { .. } => Scope::Preset,
+            // A wire level is a value of one scene.
+            Self::DragWireLevel { .. } => Scope::Block,
             // A knob drag carries its start value, a value of one scene and one block.
             Self::DragKnob { .. }
             | Self::DragParam { .. }
@@ -1328,6 +1332,14 @@ impl UiState {
         }
         if self.ended(Scope::Screen(Screen::Looper), before) {
             self.looper_swap = None;
+        }
+        // (O) A Free Grid move confirmation names a block and wires of one preset.
+        if matches!(
+            self.overlay,
+            Some(Overlay::Confirm(Confirm::MoveCanvasBlock { .. }))
+        ) && self.ended(Scope::Preset, before)
+        {
+            self.overlay = None;
         }
     }
 

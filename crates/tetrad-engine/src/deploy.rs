@@ -338,7 +338,8 @@ impl Deployment {
     /// re-routes its sink (`0x585b2c` → `0x5843a4`). Junction and lane output
     /// edits are normalized ops ([`PlanOp::Junction`], [`PlanOp::Lane`]).
     /// Input gates take [`Deployment::set_input_gate`]: their gate messages
-    /// are not ops.
+    /// are not ops. (O) In a Free Grid a selector can change the run list (a sidechain source
+    /// runs before its sink): then the edit redeploys with the running cores.
     pub fn set_parameter(
         &mut self,
         specs: &Specs,
@@ -361,6 +362,11 @@ impl Deployment {
             return Err(DeployError::Parameter { site, index });
         }
         let compiled = self.recompile(&layout, specs)?;
+        if self.free.is_some() && !same_run_lists(&self.plan, &compiled.plan) {
+            let (graph, dormant) = (self.graph().cloned(), self.dormant.clone());
+            let keep = Keep::Cores(plan_cores(&self.plan));
+            return self.redeploy(specs, layout, graph, dormant, keep);
+        }
         let ops = match site {
             Site::Splitter(_) | Site::Mixer(_) => vec![PlanOp::Junction { site, index }],
             Site::OutputControl(row) => vec![PlanOp::Lane { row, index }],
@@ -543,7 +549,8 @@ impl Deployment {
     /// [`Self::set_bypass`] of a grid block. The plan takes the bypass in place
     /// ([`DeploymentPlan::bypass_block`]): a footswitch that toggles many blocks does not
     /// compile the whole preset once per block (issue #99). Debug builds check the result
-    /// against a full compile.
+    /// against a full compile. (O) A Free Grid block compiles the graph again: its delays
+    /// come from the graph alignment, not the stock one that `bypass_block` runs.
     fn set_block_bypass(
         &mut self,
         specs: &Specs,
@@ -551,6 +558,9 @@ impl Deployment {
         bypassed: bool,
     ) -> Result<Update, DeployError> {
         let site = Site::Slot(slot);
+        if self.free.is_some() {
+            return self.set_block_bypass_compiled(specs, site, bypassed);
+        }
         // A bypass changes no placement: the current plan's is the new one.
         let at = self.placement(&self.plan, &self.layout, site)?;
         let instance = self
@@ -588,6 +598,38 @@ impl Deployment {
             bypassed,
         ));
         ops.extend(delay_ops(plan, self.scene));
+        Ok(Update::Ops(ops))
+    }
+
+    /// [`Self::set_block_bypass`] by a full compile: the path of a Free Grid block.
+    fn set_block_bypass_compiled(
+        &mut self,
+        specs: &Specs,
+        site: Site,
+        bypassed: bool,
+    ) -> Result<Update, DeployError> {
+        let mut layout = self.layout.clone();
+        let instance = layout
+            .instance_mut(site)
+            .ok_or(DeployError::NotDeployed(site))?;
+        instance.set_bypass(self.scene, bypassed);
+        let model = instance.model;
+        let compiled = self.recompile(&layout, specs)?;
+        let Some(at) = self.placement(&compiled.plan, &layout, site)? else {
+            self.commit(layout, compiled);
+            return Ok(Update::Ops(Vec::new()));
+        };
+        let plan = &compiled.plan;
+        let mut ops = vec![PlanOp::SetBypass { at, bypassed }];
+        ops.extend(sidechain_active(
+            plan,
+            specs.model(model.0),
+            site,
+            at,
+            bypassed,
+        ));
+        ops.extend(delay_ops(plan, self.scene));
+        self.commit(layout, compiled);
         Ok(Update::Ops(ops))
     }
 
@@ -852,6 +894,18 @@ impl Deployment {
             ops,
         })
     }
+}
+
+/// (O) The DSP runs the same lists: the same models in the same slots of each core, with the
+/// same links. Values, router writes and sidechain routes can differ; ops carry those.
+fn same_run_lists(a: &DeploymentPlan, b: &DeploymentPlan) -> bool {
+    let run = |plan: &DeploymentPlan| {
+        (plan.cores.iter())
+            .flat_map(|core| core.slots.iter())
+            .map(|slot| (slot.placement, slot.node, slot.model, slot.layout))
+            .collect::<Vec<_>>()
+    };
+    a.links == b.links && run(a) == run(b)
 }
 
 /// A recompiled DSP layout and its plan.

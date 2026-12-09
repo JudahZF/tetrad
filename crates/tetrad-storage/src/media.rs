@@ -21,7 +21,7 @@ pub const EMPTY_SLOT: &str = "empty";
 
 /// The two preset file types of a setlist directory, each with its own slot file.
 ///
-/// (O) Free Grid presets are Tetrad's own: `<name>.tfg` with a `<name>.tfg.json` sidecar,
+/// (O) Free Grid presets are Tetrad's own: `<name>.tfg` with a `<name>.tfj` sidecar,
 /// listed by `tetrad-setlist`. Stock CorOS lists a preset only when a line of `setlist`
 /// names it, so it never sees a Free Grid preset. [`encode_slots`] keeps each kind in its
 /// own file.

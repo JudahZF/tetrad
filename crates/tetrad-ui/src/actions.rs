@@ -1128,10 +1128,16 @@ impl UiState {
             } else {
                 DevicePresetRequest::Overwrite(preset)
             }),
-            Confirm::MoveCanvasBlock { end, cell, .. } => {
-                vec![UiCommand::FreeGrid(
-                    crate::screens::free_grid::move_command(end, cell),
-                )]
+            // (O) The move goes only while it removes the wires the dialog counted.
+            Confirm::MoveCanvasBlock { end, cell, wires } => {
+                let counted = (self.snapshot.free_grid.as_ref())
+                    .map(|view| u8::try_from(view.moved_wires(end, cell)).unwrap_or(u8::MAX));
+                match counted == Some(wires) {
+                    true => vec![UiCommand::FreeGrid(
+                        crate::screens::free_grid::move_command(end, cell),
+                    )],
+                    false => Vec::new(),
+                }
             }
             Confirm::SettingsPreset {
                 page,

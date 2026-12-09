@@ -20,7 +20,7 @@
 //! last, and a failure there never fails a saved change (see [`Saved`]).
 //!
 //! Free Grid presets (O) live in the same setlist directories, hidden from stock:
-//! `<name>.tfg` + `<name>.tfg.json`, listed by the owned slot file `tetrad-setlist` (same
+//! `<name>.tfg` + `<name>.tfj`, listed by the owned slot file `tetrad-setlist` (same
 //! line format, created with the first Free Grid preset of the setlist). Stock lists only
 //! `setlist`, where their slots stay `empty`. [`StockLibrary::merged_slots`] joins both
 //! files; the slot operations (`rename_preset`, `delete`, `swap_slots`, `move_slot`,
@@ -730,7 +730,7 @@ impl StockLibrary {
     }
 
     /// Loads a `.pb` preset and its optional `.json` sidecar, or a Free Grid `.tfg` preset and
-    /// its `.tfg.json` sidecar (O: the same formats).
+    /// its `.tfj` sidecar (O: the same formats).
     pub fn load(&self, path: &str) -> Result<StockPreset> {
         let file = self.preset_file_in(path, true)?;
         let raw = read_file(&file, self.limits.max_file_bytes)?
@@ -863,9 +863,8 @@ impl StockLibrary {
     /// recovered exactly and is not applied.
     ///
     /// (O) A Free Grid preset takes a free `<name>.tfg` by the same rule: names are unique
-    /// per kind, so `Lead.pb` and `Lead.tfg` can exist together. Its sidecar must be free
-    /// too, and a stock name that ends in `.tfg` needs a free sidecar, because the sidecar of
-    /// `Lead.tfg.pb` is `Lead.tfg.json`, the sidecar name of `Lead.tfg`.
+    /// per kind, so `Lead.pb` and `Lead.tfg` can exist together. Its `.tfj` sidecar must be
+    /// free too (a file that an interrupted change left).
     fn free_preset_path(&self, directory: &str, name: &str, kind: PresetKind) -> Result<String> {
         let extension = kind.extension();
         let mut base = name.to_owned();
@@ -873,9 +872,9 @@ impl StockLibrary {
             check_name(&format!("{base}.{extension}"))?;
             let path = format!("{directory}/{base}.{extension}");
             let file = self.media.resolve(&path)?;
-            let shares_sidecar = kind == PresetKind::FreeGrid || base.ends_with(".tfg");
             let free = fs::symlink_metadata(&file).is_err()
-                && !(shares_sidecar && fs::symlink_metadata(sidecar_of(&file)).is_ok());
+                && !(kind == PresetKind::FreeGrid
+                    && fs::symlink_metadata(sidecar_of(&file)).is_ok());
             if free {
                 return Ok(path);
             }
@@ -910,7 +909,7 @@ impl StockLibrary {
         })
     }
 
-    /// [`Self::store`] for a Free Grid preset (O): a free `<name>.tfg` and its `.tfg.json`
+    /// [`Self::store`] for a Free Grid preset (O): a free `<name>.tfg` and its `.tfj`
     /// sidecar, then the `tetrad-setlist` line (the file is made when it does not exist). The
     /// slot must be empty in both slot files. Favorites, recents and search do not change.
     pub fn store_free_grid(
@@ -1338,8 +1337,10 @@ impl StockLibrary {
             let written =
                 step.and_then(|()| self.write_slot_file(write.setlist, write.kind, write.after));
             if let Err(error) = written {
+                // The failed write goes back too: its rename can be in place when only the
+                // folder sync failed.
                 let new = [(&new_b, file_b.as_path()), (&new_a, file_a.as_path())];
-                return Err(self.undo_swap(&writes[..index], error, new, [&old_a, &old_b]));
+                return Err(self.undo_swap(&writes[..=index], error, new, [&old_a, &old_b]));
             }
         }
         drop(writes);
@@ -1355,11 +1356,13 @@ impl StockLibrary {
         })
     }
 
-    /// The rollback of a [`Self::swap_between`] write that failed after the writes `done`. A
-    /// new file that no done write names goes first (review r30 C3: it frees space for the
-    /// next write); then the done writes go back in reverse order, then the other new files.
-    /// When a write-back fails, [`Error::SwapIncomplete`] names each old or new preset file
-    /// that is on disk and that no slot names now.
+    /// The rollback of a [`Self::swap_between`] write that failed. `done` holds the writes up
+    /// to the failed one, which is in it because its file can be in place (a rename that
+    /// succeeded before a failed folder sync). A new file that no write of `done` names goes
+    /// first (review r30 C3: it frees space for the next write); then the writes go back in
+    /// reverse order, then each other new file that no slot names. When a write-back fails,
+    /// [`Error::SwapIncomplete`] names each old or new preset file that is on disk and that no
+    /// slot names now.
     fn undo_swap(
         &self,
         done: &[SlotWrite<'_>],
@@ -1381,8 +1384,10 @@ impl StockLibrary {
             self.write_slot_file(write.setlist, write.kind, write.before)
         });
         if back.is_ok() {
-            for (_, file) in new {
-                let _ = remove_preset_files(file);
+            for (path, file) in new {
+                if !self.referenced(path) {
+                    let _ = remove_preset_files(file);
+                }
             }
             return error;
         }
@@ -1619,16 +1624,14 @@ fn remove_preset_files(file: &Path) -> Result<()> {
     remove_if_present(file)
 }
 
-/// The sidecar of a preset file: `<name>.json` beside `<name>.pb` (stock), and
-/// `<name>.tfg.json` beside `<name>.tfg` (O), so that `Lead.pb` and `Lead.tfg` never share
-/// one.
+/// The sidecar of a preset file: `<name>.json` beside `<name>.pb` (stock), and `<name>.tfj`
+/// beside `<name>.tfg` (O). Stock writes only `.pb` and `.json` files, so no stock preset of
+/// any name can share the sidecar of a Free Grid preset, and `Lead.pb` and `Lead.tfg` keep one
+/// each.
 fn sidecar_of(file: &Path) -> PathBuf {
-    if file.extension().is_some_and(|extension| extension == "tfg") {
-        let mut sidecar = file.as_os_str().to_owned();
-        sidecar.push(".json");
-        PathBuf::from(sidecar)
-    } else {
-        file.with_extension("json")
+    match file.extension().is_some_and(|extension| extension == "tfg") {
+        true => file.with_extension("tfj"),
+        false => file.with_extension("json"),
     }
 }
 
