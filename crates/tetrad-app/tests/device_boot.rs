@@ -14,6 +14,7 @@ use tetrad_app::device::preset::UndoFrame;
 use tetrad_app::device::ui::UiInput;
 use tetrad_app::device::{Action, Device, Event, PowerAction, PresetRef, SPLASH_POLL};
 use tetrad_capture::entry::{EntryAction, Hardware};
+use tetrad_core::performance::footswitch::BankOverlay;
 use tetrad_dsp_host::session::Clock;
 use tetrad_dsp_protocol::{CoreId, DspCore};
 use tetrad_engine::{Column, Node, Row, Site, Slot as EngineSlot};
@@ -21,9 +22,10 @@ use tetrad_hal::hal::{Command as HalCommand, Event as HalEvent};
 use tetrad_hal::node::Element;
 use tetrad_hal::zenjack::{Control as JackControl, HeadphoneVolume, Setting, Value};
 use tetrad_loader::PhysAddr;
+use tetrad_preset::model::TETRAD_MAPPINGS_FIELD;
 use tetrad_settings::SettingsFileId;
 use tetrad_settings::controls::FootswitchMode;
-use tetrad_ui::{Control, GridPosition};
+use tetrad_ui::{Control, GridPosition, Screen};
 use tetrad_watchdog::power::PowerStep;
 use tetrad_watchdog::splash::SplashCommand;
 
@@ -1209,4 +1211,126 @@ fn startup_preset_file_keeps_the_last_preset_slot() {
     let last = &state.settings.settings().last_preset;
     assert_eq!((last.setlist.as_deref(), last.preset_index), (None, 0));
     assert_eq!(state.performance.footswitch.current_preset, 0);
+}
+
+/// Issue #98: footswitch presses that arrive in one pass (a run of fast presses during a slow
+/// load) load only the newest preset. Each load mutes and redeploys the DSP on the device
+/// loop, so a load per press kept the loop busy for every preset of the run.
+#[test]
+fn fast_footswitch_presses_load_only_the_newest_preset() {
+    let specs = STOCK.specs();
+    let media = Media::new([
+        ("Light", light_preset(&specs, 2)),
+        ("Second", light_preset(&specs, 3)),
+        ("Third", light_preset(&specs, 4)),
+    ]);
+    let (mut device, log, _media) = common::boot(media);
+    while !device.state().splash_dismissed {
+        assert!(device.step().is_none());
+    }
+    drive(
+        &mut device,
+        Event::Action(Action::SetMode(FootswitchMode::Preset)),
+    );
+    let mark = log.borrow().requests.len();
+    for letter in [1, 2] {
+        let element = Element::all().nth(letter).unwrap();
+        for value in [1, 0] {
+            device.push(Event::Hal(HalEvent::Stomp { element, value }));
+        }
+    }
+    assert!(device.step().is_none());
+    assert!(device.step().is_none());
+
+    let state = device.state();
+    assert_eq!(
+        state.current.as_ref().unwrap().path.as_deref(),
+        Some("/media/p4/Presets/My Presets/Third.pb")
+    );
+    assert_eq!(state.performance.footswitch.current_preset, 2);
+    assert_eq!(state.settings.settings().last_preset.preset_index, 2);
+    // Each redeploy sends one `0x19` LimiterBypass after its mute.
+    let kinds = log.borrow().kinds(mark);
+    let redeploys = kinds.iter().filter(|&&kind| kind == 0x19).count();
+    assert_eq!(redeploys, 1, "one deploy for the run: {kinds:x?}");
+}
+
+/// Boots on three presets in Preset mode, with `edit` applied to the third, and returns the
+/// device with the splash gone and the media that holds the presets.
+fn three_preset_device(edit: impl FnOnce(&mut tetrad_preset::Preset)) -> (Device<Sim>, Media) {
+    let specs = STOCK.specs();
+    let mut third = light_preset(&specs, 4);
+    edit(&mut third);
+    let media = Media::new([
+        ("Light", light_preset(&specs, 2)),
+        ("Second", light_preset(&specs, 3)),
+        ("Third", third),
+    ]);
+    let (mut device, _log, media) = common::boot(media);
+    while !device.state().splash_dismissed {
+        assert!(device.step().is_none());
+    }
+    drive(
+        &mut device,
+        Event::Action(Action::SetMode(FootswitchMode::Preset)),
+    );
+    (device, media)
+}
+
+fn press(device: &mut Device<Sim>, letter: usize) {
+    let element = Element::all().nth(letter).unwrap();
+    for value in [1, 0] {
+        device.push(Event::Hal(HalEvent::Stomp { element, value }));
+    }
+}
+
+/// Issue #98: in the bank overlay a held load runs before the next switch, as it closes the
+/// overlay. B (highlighted) loads Second, then C loads Third, not a preview of it.
+#[test]
+fn a_held_load_closes_the_bank_overlay_before_the_next_switch() {
+    let (mut device, _media) = three_preset_device(|_| {});
+    drive(
+        &mut device,
+        Event::Action(Action::BankOverlay(Some(BankOverlay {
+            bank: 0,
+            highlighted: Some(1),
+        }))),
+    );
+    press(&mut device, 1);
+    press(&mut device, 2);
+    assert!(device.step().is_none());
+    assert!(device.step().is_none());
+
+    let state = device.state();
+    assert_eq!(state.performance.footswitch.overlay, None);
+    assert_eq!(
+        state.current.as_ref().unwrap().path.as_deref(),
+        Some("/media/p4/Presets/My Presets/Third.pb")
+    );
+}
+
+/// Issue #98: the events of the last held load of a pass are kept. The Preset loaded mapping
+/// of Third opens the Tuner.
+#[test]
+fn the_last_held_load_keeps_its_mapping_events() {
+    let mappings = br#"{"format":1,"mappings":[
+        {"trigger":{"kind":"presetLoaded"},"action":{"kind":"system","action":"tuner"}}
+    ]}"#;
+    let (mut device, _media) = three_preset_device(|preset| {
+        (preset.unknown)
+            .set_bytes_field(TETRAD_MAPPINGS_FIELD, Some(mappings.to_vec()))
+            .unwrap();
+    });
+    press(&mut device, 1);
+    press(&mut device, 2);
+    for _ in 0..4 {
+        assert!(device.step().is_none());
+    }
+
+    let state = device.state();
+    assert_eq!(
+        state.current.as_ref().unwrap().path.as_deref(),
+        Some("/media/p4/Presets/My Presets/Third.pb")
+    );
+    assert_eq!(state.screen, Screen::Tuner);
 }

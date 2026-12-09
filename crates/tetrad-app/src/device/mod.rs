@@ -1051,6 +1051,10 @@ pub struct Device<P: Platform> {
     bridges: Bridges,
     timers: BTreeMap<Timer, Duration>,
     queue: VecDeque<Event>,
+    /// [`Self::step`] drains [`Self::queue`]: a preset load waits as [`Self::held_load`].
+    draining: bool,
+    /// (O) The newest preset load of this pass that has not run yet ([`load::HeldLoad`]).
+    held_load: Option<load::HeldLoad>,
     /// A frame was requested in this pass.
     present: bool,
     /// When [`Platform::disk_space`] was last read ([`DISK_SPACE_HOLD`]).
@@ -1143,6 +1147,8 @@ impl<P: Platform> Device<P> {
             media: None,
             timers: BTreeMap::new(),
             queue: VecDeque::new(),
+            draining: false,
+            held_load: None,
             present: false,
             disk_space_at: None,
             splash_polls: 0,
@@ -1439,8 +1445,23 @@ impl<P: Platform> Device<P> {
             control_done = true;
         }
         let mut held = VecDeque::new();
-        while let Some(event) = self.queue.pop_front() {
+        self.draining = true;
+        loop {
+            // The last held load runs in the loop, so the events it queues reduce in this pass.
+            let Some(event) = self.queue.pop_front() else {
+                if self.held_load.is_none() {
+                    break;
+                }
+                self.probe.set_phase(Phase::Apply);
+                self.run_held_load();
+                lap.add(&mut self.last_phases.apply);
+                continue;
+            };
+            if !self.holds_load_over(&event) {
+                self.run_held_load();
+            }
             if let Event::Shutdown(action) = event {
+                self.draining = false;
                 return Some(action);
             }
             let control = matches!(event, Event::Control(_));
@@ -1467,6 +1488,7 @@ impl<P: Platform> Device<P> {
             self.apply(effects);
             lap.add(&mut self.last_phases.apply);
         }
+        self.draining = false;
         self.queue = held;
         self.probe.set_phase(Phase::Control);
         let capturing = self.bridges.capture.capture_running();
@@ -2506,6 +2528,9 @@ impl<P: Platform> Device<P> {
 
     /// [`Self::run_effect`] as one probe unit, named by its variant ([`probe::Label::of`]).
     fn execute(&mut self, effect: Effect) {
+        if !load::keeps_held_load(&effect) {
+            self.run_held_load();
+        }
         let label = probe::Label::of(&effect);
         self.probe.enter();
         self.run_effect(effect);
@@ -2600,8 +2625,8 @@ impl<P: Platform> Device<P> {
                 self.apply(effects);
                 Ok(())
             }
-            Effect::LoadPreset(preset) => self.load_preset(&preset, true),
-            Effect::ProgramChange(preset) => self.load_preset(&preset, false),
+            Effect::LoadPreset(preset) => self.request_load(preset, true),
+            Effect::ProgramChange(preset) => self.request_load(preset, false),
             Effect::StepPresetLoad { redo } => self.step_preset_load(redo),
             Effect::LoadTemplate => self.load_template(),
             Effect::RestoreSelected {

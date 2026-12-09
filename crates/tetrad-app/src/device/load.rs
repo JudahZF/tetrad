@@ -9,11 +9,86 @@ use tetrad_preset::Preset;
 use super::platform::{DspFile, Marker, Platform};
 use super::services::PresetFile;
 use super::{
-    Action, Current, Device, DeviceError, DspCommand, Effect, FACTORY_SETLIST, PresetRef, State,
-    Subsystem, actions, bringup, control, dsp, features, media, preset, services,
+    Action, Current, Device, DeviceError, DspCommand, Effect, Event, FACTORY_SETLIST, HalEvent,
+    PresetRef, State, Subsystem, actions, bringup, control, dsp, features, media, preset, services,
 };
 
+/// (O) A preset load that waits for the end of the event run of one [`Device::step`]. A load
+/// mutes, redeploys and unmutes the DSP on the device loop. A run of fast footswitch presses
+/// arrives in one pass after a slow load, and each press used to load its preset in turn, so
+/// the loop stayed busy for all of them (issue #98). Now the newest request replaces a held
+/// one, and the held load runs before any other effect or event, so their order stays.
+pub(super) struct HeldLoad {
+    target: PresetRef,
+    undo: bool,
+    /// The footswitch index of the loaded slot. While a load is held, the index is the held
+    /// target's, so that a preset step and the "same preset" test count from the newest
+    /// request.
+    loaded_index: u32,
+}
+
+/// Effects that do not run a held load: a load request, the action that makes one, and a
+/// frame request (the frame draws at the end of the pass, after the held load).
+pub(super) fn keeps_held_load(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::LoadPreset(_)
+            | Effect::ProgramChange(_)
+            | Effect::Present
+            | Effect::Action(Action::LoadPreset { .. } | Action::ProgramChange { .. })
+    )
+}
+
 impl<P: Platform> Device<P> {
+    /// Whether a held load can wait while `event` reduces. Outside Custom mode a footswitch
+    /// edge only reads the slot index and returns actions; those run the held load first.
+    /// In the bank overlay the edge also reads the overlay, which a load closes, so the held
+    /// load runs first.
+    pub(super) fn holds_load_over(&self, event: &Event) -> bool {
+        let footswitch = &self.state.performance.footswitch;
+        matches!(event, Event::Hal(HalEvent::Stomp { .. }))
+            && !footswitch.custom
+            && footswitch.overlay.is_none()
+    }
+
+    /// [`Effect::LoadPreset`] (`undo`) and [`Effect::ProgramChange`]: while [`Self::step`]
+    /// drains its events, a load in the loaded setlist is held ([`HeldLoad`]); other loads
+    /// run now.
+    pub(super) fn request_load(
+        &mut self,
+        target: PresetRef,
+        undo: bool,
+    ) -> Result<(), DeviceError> {
+        let setlist = &self.state.settings.settings().last_preset.setlist;
+        if !self.draining || target.setlist != *setlist {
+            self.run_held_load();
+            return self.load_preset(&target, undo);
+        }
+        let footswitch = &mut self.state.performance.footswitch;
+        let loaded_index =
+            (self.held_load.take()).map_or(footswitch.current_preset, |held| held.loaded_index);
+        footswitch.current_preset = target.index;
+        self.held_load = Some(HeldLoad {
+            target,
+            undo,
+            loaded_index,
+        });
+        Ok(())
+    }
+
+    /// Runs the held load, if there is one, from the real selection: a failed load keeps it.
+    pub(super) fn run_held_load(&mut self) {
+        let Some(held) = self.held_load.take() else {
+            return;
+        };
+        self.state.performance.footswitch.current_preset = held.loaded_index;
+        self.probe.enter();
+        let loaded = self.load_preset(&held.target, held.undo);
+        self.report(loaded);
+        self.store_linked_edits();
+        self.probe.leave(super::probe::Label::text("held load"));
+    }
+
     /// Driver preset writes after an effect (`Dsp::take_linked_edits`): a controller write is
     /// stored with the `0x51e4d8` scene rule, a scene-hook write in the recalled scene's slot
     /// only (`0x2e8160`, review r15 R19); engine ops are dropped (the driver sent its DSP
