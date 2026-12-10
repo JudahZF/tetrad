@@ -429,7 +429,7 @@ impl Render for InstallerApp {
         let steps = [
             (1u8, "Verify and load signed release"),
             (2u8, "Prepare USB package"),
-            (3u8, "Transfer to Quad Cortex (~24 KiB/s)"),
+            (3u8, "Transfer to Quad Cortex (~21 KiB/s)"),
             (4u8, "Stage and finish on unit"),
         ];
 

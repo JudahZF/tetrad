@@ -20,6 +20,7 @@ use thiserror::Error;
 
 use crate::host::{INTERFACE, PRODUCT_ID, VENDOR_ID};
 use crate::is_tetrad;
+use crate::pace::Pacer;
 
 const IN_REPORT: u8 = 1;
 const OUT_REPORT: u8 = 2;
@@ -29,7 +30,8 @@ const KEEP_ALIVE_PERIOD: Duration = Duration::from_secs(4);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Timeout waiting for `UpdaterForward` requests or install completion.
 const UPDATER_TIMEOUT: Duration = Duration::from_secs(120);
-/// Chunk size per `UpdaterForwardResponse` message (~0.7 s at 24 KiB/s, keeping keep-alive fresh).
+/// Chunk size per `UpdaterForwardResponse` message (~0.8 s at the paced ~21 KiB/s, keeping
+/// keep-alive fresh).
 const DOWNLOAD_CHUNK_BYTES: usize = 16 * 1024;
 /// Upper bound on inflated inbound Cortex Control payloads (ModelRepo can be a few MiB).
 const MAX_INFLATED_BYTES: usize = 16 * 1024 * 1024;
@@ -71,6 +73,7 @@ pub trait HidTransport {
 /// Real `hidapi` transport for the Quad Cortex HID interface.
 pub struct HidApiTransport {
     device: HidDevice,
+    pacer: Pacer,
 }
 
 impl HidApiTransport {
@@ -86,6 +89,7 @@ impl HidApiTransport {
             .ok_or(StockError::NotFound)?;
         Ok(Self {
             device: info.open_device(&api)?,
+            pacer: Pacer::default(),
         })
     }
 }
@@ -96,7 +100,9 @@ impl HidTransport for HidApiTransport {
         out[0] = OUT_REPORT;
         out[1..].copy_from_slice(report);
         // Stock SOC2 firmware stalls the status stage of every SET_REPORT while still delivering
-        // the report (C, USB probe 2026-10-22; Cortex Control gets the same stall).
+        // the report (C, USB probe 2026-10-22; Cortex Control gets the same stall). The stall
+        // does not slow every host down, so the pacer keeps the reports within the unit's rate.
+        self.pacer.wait();
         let _ = self.device.write(&out);
         Ok(())
     }

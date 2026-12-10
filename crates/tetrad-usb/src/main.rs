@@ -29,7 +29,8 @@ use tetrad_usb::{Answer, MAX_CHUNK_BYTES, Op};
 use zeroize::Zeroizing;
 
 const SHORT: Duration = Duration::from_secs(10);
-/// A full chunk at the measured ~24 KiB/s host-to-unit rate takes about 3 s.
+/// A full chunk at the paced ~21 KiB/s host-to-unit rate (`pace::REPORT_INTERVAL`) takes about
+/// 3.5 s.
 const CHUNK: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, Default, ValueEnum)]
@@ -370,7 +371,7 @@ fn bootstrap(
     );
 
     println!(
-        "Sending Tetrad {} over USB (~24 KiB/s, takes a few minutes)...",
+        "Sending Tetrad {} over USB (~21 KiB/s, takes a few minutes)...",
         release.version
     );
     let outcome = client.bootstrap(

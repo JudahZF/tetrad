@@ -32,6 +32,11 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Fixed
 
+- `tetrad-usb bootstrap` and the desktop installer work from Windows. Before, Windows sent the
+  package about four times faster than the unit takes it, and the unit's updater refused it
+  ("unit reported update failure before staging completed"). Now `tetrad-usb` sends at most
+  one report every 6 ms on every system, so a bootstrap takes about 8 minutes
+  ([docs/usb.md](docs/usb.md)).
 - A fast run of preset changes no longer hangs the unit. Before, each footswitch press loaded
   its preset in turn, and the unit stopped until it had loaded all of them. Now, when presses
   come in faster than a preset loads, only the last preset loads.
