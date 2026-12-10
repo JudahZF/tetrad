@@ -5,7 +5,7 @@ Neural DSP Quad Cortex over SSH (`scripts/install.sh`). To install on a stock un
 cable without SSH first, see [Install Tetrad on a stock unit over USB](usb.md#install-tetrad-on-a-stock-unit-over-usb).
 
 Tetrad is not made by Neural DSP and Neural DSP does not support it. You use it at your own
-risk. Make a backup of your presets before you start.
+risk. Make a backup before you start ([backup.md](backup.md)).
 
 Terms in this guide:
 
