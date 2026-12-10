@@ -30,10 +30,11 @@ To restore, use the same tool. A Remote restore asks you to touch **RESTORE** on
 Turn on SSH (**Settings → Tetrad → SSH**), then run on your computer (use your unit's address):
 
 ```sh
-ssh root@192.168.1.20 'tar -C /media/p4 -cf - tetrad' > tetrad-settings.tar
+(umask 077; ssh root@192.168.1.20 'tar -C /media/p4 -cf - tetrad' > "tetrad-settings-$(date +%Y%m%d-%H%M).tar")
 ```
 
-The file holds your Bluetooth pairing keys and Remote keys. Keep it private.
+The file holds your Bluetooth pairing keys and Remote keys. Only you can read it. Keep it
+private. Each run makes a new file, so an earlier backup stays.
 
 ## Full backup of the SD card
 
