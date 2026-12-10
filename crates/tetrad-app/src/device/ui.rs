@@ -332,8 +332,8 @@ pub struct Ui {
 }
 
 impl Ui {
-    /// Rebuilds the picker's model list and the Custom view at the next frame (the catalog
-    /// changed).
+    /// Rebuilds the picker's model list and the Custom view at the next frame (the catalog or
+    /// the model display names changed).
     pub(super) fn invalidate_models(&mut self) {
         self.models = None;
         self.custom.clear();
@@ -1902,7 +1902,8 @@ impl Ui {
                 .as_ref()
                 .is_none_or(|(count, _)| *count != specs.models.len())
         {
-            self.models = Some((specs.models.len(), project::models(specs).into()));
+            let models = project::models(specs, &state.model_names).into();
+            self.models = Some((specs.models.len(), models));
         }
         let picker_open = self.view.screen() == Screen::ModelPicker;
         let settings_page = match self.view.screen() {

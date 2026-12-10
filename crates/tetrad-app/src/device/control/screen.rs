@@ -1,5 +1,7 @@
 //! Screenshot (25) over the owned render path.
 
+use std::collections::BTreeMap;
+
 use tetrad_catalog::Specs;
 use tetrad_control::codecs::{CortexMessageType, MessageAction, ScreenshotMessage};
 use tetrad_control::device::{DeviceError as ModelError, DeviceResult};
@@ -29,12 +31,14 @@ pub(in crate::device) fn grid_png(specs: &Specs, mut stored: Preset) -> Result<V
         .unwrap_or(SceneIndex::new(0).expect("scene 0"));
     // The device grid projection (`device/ui/project.rs`), without the live preset.
     let mut snapshot = UiSnapshot::default();
+    // Cortex Control gets the catalog names.
     project_grid(
         &mut snapshot,
         &imported.layout,
         &stored.chains,
         scene,
         Some(specs),
+        &BTreeMap::new(),
     );
     let rgba = tetrad_ui::UiState::preset_grid(snapshot).map_err(|error| error.to_string())?;
     png(

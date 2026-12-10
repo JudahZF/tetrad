@@ -255,7 +255,8 @@ fn rail(ui: &UiState, l: &mut Layout) {
     );
 }
 
-/// Models listed for the open group and tab, or the search hits, by name. Extensions
+/// Models listed for the open group and tab, or the search hits, by name (the shown name or
+/// the catalog name of a renamed model). Extensions
 /// lists the extension blocks of every category. Unlicensed plugin models are left out.
 fn shown_models(ui: &UiState) -> Vec<&ModelEntry> {
     let picker = &ui.picker;
@@ -281,7 +282,9 @@ fn shown_models(ui: &UiState) -> Vec<&ModelEntry> {
                             && (!group.has_bass() || instrument == picker.instrument)
                     })
                 } else {
-                    place.is_some() && model.name.to_lowercase().contains(&query)
+                    let hit = |name: &str| name.to_lowercase().contains(&query);
+                    place.is_some()
+                        && (hit(&model.name) || model.catalog_name.as_deref().is_some_and(hit))
                 }
             })
             .collect();

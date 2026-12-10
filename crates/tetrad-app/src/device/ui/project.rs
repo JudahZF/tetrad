@@ -289,6 +289,7 @@ pub(super) fn snapshot(state: &State, local: &Local) -> UiSnapshot {
                 &preset.chains,
                 scene,
                 state.specs.as_ref(),
+                &state.model_names,
             );
             project_sidechains(&mut snapshot, current.deployment.plan(), scene);
             project_captures(
@@ -467,10 +468,10 @@ pub(super) fn instance(layout: &Layout, position: GridPosition) -> Option<&Insta
     layout.lane(slot.row).slots[slot.column.index()].as_ref()
 }
 
-fn model_name(specs: Option<&Specs>, model: u32) -> String {
-    specs
-        .and_then(|specs| specs.model(model))
-        .map_or_else(|| format!("MODEL {model}"), |spec| spec.name.clone())
+/// The name a model shows: its display name from `names` ([`super::super::State::model_names`]),
+/// else the catalog name. `None` for a model in neither.
+fn model_name(specs: Option<&Specs>, names: &BTreeMap<u32, String>, model: u32) -> Option<String> {
+    (names.get(&model).cloned()).or_else(|| Some(specs?.model(model)?.name.clone()))
 }
 
 /// The grid cells, block metadata and rows of a layout (also the Control screenshot,
@@ -482,13 +483,15 @@ pub(in crate::device) fn project_grid(
     chains: &[tetrad_preset::Chain],
     scene: EngineScene,
     specs: Option<&Specs>,
+    names: &BTreeMap<u32, String>,
 ) {
     for (row, lane) in layout.lanes.iter().enumerate() {
         for (column, block) in lane.slots.iter().enumerate() {
             let Some(block) = block else { continue };
             let cell = row * GRID_COLUMNS + column;
             snapshot.grid[cell] = GridCell {
-                label: model_name(specs, block.model.0),
+                label: model_name(specs, names, block.model.0)
+                    .unwrap_or_else(|| format!("MODEL {}", block.model.0)),
                 bypassed: block.bypass.at(scene),
             };
             snapshot.blocks[cell] = BlockInfo {
@@ -594,18 +597,20 @@ fn project_captures(
 }
 
 /// The name a block shows outside the Grid (Mappings, Custom mode, extensions), the same as
-/// its Grid label: the capture name of a capture block, else the catalog name. `library` is
-/// the "My Captures" names by key (`State::capture_names`). `None` for a model the catalog
-/// does not hold.
+/// its Grid label: the capture name of a capture block, else the display name of the model
+/// (`names`, else the catalog name). `library` is
+/// the "My Captures" names by key (`State::capture_names`). `None` for a model in neither
+/// `names` nor the catalog.
 pub(in crate::device) fn block_name(
     block: &Instance,
     scene: EngineScene,
     specs: Option<&Specs>,
+    names: &BTreeMap<u32, String>,
     library: &BTreeMap<String, String>,
 ) -> Option<String> {
     (capture_file_name(block, scene))
         .and_then(|value| capture_name(value, |key| library.get(key).cloned()))
-        .or_else(|| Some(specs?.model(block.model.0)?.name.clone()))
+        .or_else(|| model_name(specs, names, block.model.0))
 }
 
 /// The stored `file_name` of a capture block in `scene` ("" when it stores none); `None` for
@@ -1071,8 +1076,9 @@ fn media_value(
     }
 }
 
-/// Picker list: visible catalog models of the picker categories.
-pub(super) fn models(specs: &Specs) -> Vec<ModelEntry> {
+/// Picker list: visible catalog models of the picker categories, by display name (`names`,
+/// else the catalog name). A renamed model keeps its catalog name in `catalog_name` for search.
+pub(super) fn models(specs: &Specs, names: &BTreeMap<u32, String>) -> Vec<ModelEntry> {
     specs
         .models
         .values()
@@ -1083,7 +1089,8 @@ pub(super) fn models(specs: &Specs) -> Vec<ModelEntry> {
                 .contains(&category)
                 .then(|| ModelEntry {
                     id: model.id,
-                    name: model.name.clone(),
+                    name: names.get(&model.id).unwrap_or(&model.name).clone(),
+                    catalog_name: names.contains_key(&model.id).then(|| model.name.clone()),
                     category,
                     extension: model.community.is_some(),
                     plugin: model.plugin_id,
@@ -1573,6 +1580,21 @@ pub(super) fn saving_destinations(
 mod tests {
     use super::*;
 
+    /// An extension's display name (`modelNames`) replaces the Grid label; a model without one
+    /// keeps the catalog fallback.
+    #[test]
+    fn grid_labels_take_model_display_names() {
+        let mut layout = Layout::default();
+        layout.lanes[0].slots[0] = Some(Instance::new(tetrad_engine::ModelId(7), Vec::new()));
+        layout.lanes[0].slots[1] = Some(Instance::new(tetrad_engine::ModelId(8), Vec::new()));
+        let names = BTreeMap::from([(7, "Real Plexi".to_owned())]);
+        let mut snapshot = UiSnapshot::default();
+        let scene = EngineScene::new(0).unwrap();
+        project_grid(&mut snapshot, &layout, &[], scene, None, &names);
+        assert_eq!(snapshot.grid[0].label, "Real Plexi");
+        assert_eq!(snapshot.grid[1].label, "MODEL 8");
+    }
+
     /// A Neural Capture block shows the type of the capture its string value names in the
     /// shown scene (stock model word `[0x38]`); other blocks and unknown captures show none.
     #[test]
@@ -1798,6 +1820,7 @@ blob='light'>{params}</Model></Category></Models>"
             &chains,
             EngineScene::new(0).unwrap(),
             None,
+            &BTreeMap::new(),
         );
         let row = |row: usize| snapshot.rows[row];
         assert_eq!(row(3).output, OutputPort::Empty, "the mix routes row 4");

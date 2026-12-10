@@ -7,6 +7,12 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Added
 
+- Extension API 9: `modelNames` in the manifest. An extension can give catalog models other
+  names, such as the names of the real amps and pedals. The Grid, the block list, Mappings and
+  the Custom mode show them, and search finds a model by either name. Presets, Cortex Control
+  and the support file keep the stock names. A package with only names is data only: it runs
+  no code. Hosts before API 9 skip these packages
+  ([docs/extensions.md](docs/extensions.md#ship-model-names)).
 - Settings → Device → **Up and Down Switches** has two settings
   ([docs/footswitch-modes.md](docs/footswitch-modes.md#up-and-down-switches)):
   - **Invert Up and Down**: Up goes to the previous bank or preset, and Down goes to the next.

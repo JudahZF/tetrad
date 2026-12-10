@@ -136,6 +136,7 @@ fn fixture() -> Result<UiSnapshot, UiError> {
             (0..6).map(move |n| ModelEntry {
                 id: u32::from(category as u8) * 1000 + n,
                 name: format!("{} Model {}", category.label(), n + 1),
+                catalog_name: None,
                 category,
                 extension: false,
                 plugin: None,
@@ -716,6 +717,7 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
                     .map(|((name, category), id)| ModelEntry {
                         id,
                         name: name.into(),
+                        catalog_name: None,
                         category,
                         extension: true,
                         plugin: None,

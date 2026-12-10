@@ -1,5 +1,5 @@
 //! The extension manifest: identity, API level, capabilities, settings, command labels, DSP
-//! blocks, themes and a footswitch mode.
+//! blocks, themes, model names and a footswitch mode.
 //!
 //! A manifest is authored as `tetrad-extension.json` and travels inside every package. The
 //! host trusts nothing in it until [`Manifest::validate`] passes. API 2 adds `blocks`; an API 1
@@ -9,7 +9,10 @@
 //! activation; a host before API 5 refuses it, so it skips API 5 packages. API 6 adds the `remote`
 //! capability: a tab on the Remote page. API 7 adds `app`: a native program that the package
 //! brings and that takes the screen and the footswitches while it runs. API 8 adds the `ble`
-//! capability: messages from the Tetrad app over Bluetooth, and events pushed to it.
+//! capability: messages from the Tetrad app over Bluetooth, and events pushed to it. API 9 adds
+//! `modelNames`: display names for catalog models.
+
+use std::collections::BTreeMap;
 
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -17,7 +20,7 @@ use serde_json::{Map, Value};
 use tetrad_theme::ThemeSpec;
 
 /// The newest extension API level this host runs.
-pub const API_VERSION: u32 = 8;
+pub const API_VERSION: u32 = 9;
 /// The oldest extension API level this host still runs.
 pub const MIN_API_VERSION: u32 = 1;
 
@@ -34,6 +37,11 @@ pub const MAX_ASSET_EXTENSIONS: usize = 8;
 pub const MAX_ASSET_EXTENSION: usize = 16;
 /// Most themes one package may add.
 pub const MAX_THEMES: usize = 8;
+/// Most models one package may rename.
+pub const MAX_MODEL_NAMES: usize = 1024;
+/// Most UTF-8 bytes of all model names of one package, so an installation record with the
+/// current and the previous manifest stays under the store's record limit.
+pub const MAX_MODEL_NAME_BYTES: usize = 16 * 1024;
 /// Longest setting key, setting label, option label, command ID and command label.
 pub const MAX_LABEL: usize = 32;
 /// Longest footswitch mode name: the Grid and Gig View headers show it.
@@ -74,6 +82,11 @@ pub struct Manifest {
     /// manifest and runs no code for them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub themes: Vec<ThemeSpec>,
+    /// Display names for catalog models, by model ID (API 9). Data only: the UI shows them in
+    /// place of the stock names; presets, Cortex Control and support files keep the stock
+    /// names. Each name is 1..=[`MAX_LABEL`] characters.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_names: BTreeMap<u32, String>,
     /// A footswitch mode (API 4). Data only: Tetrad runs its switches; the extension declares
     /// its name and page count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -256,6 +269,12 @@ pub enum ManifestError {
     #[error("theme {0:?}: {1}")]
     Theme(String, String),
     #[error(
+        "at most {MAX_MODEL_NAMES} model names, of at most {MAX_MODEL_NAME_BYTES} bytes in all"
+    )]
+    TooManyModelNames,
+    #[error("model {0}: the name must be 1..={MAX_LABEL} characters")]
+    ModelName(u32),
+    #[error(
         "footswitch mode: the name must be 1..={MAX_MODE_NAME} characters and pages 1..={MAX_MODE_PAGES}"
     )]
     FootswitchMode,
@@ -303,6 +322,19 @@ impl Manifest {
         }
         if self.api < 8 && self.has(Capability::Ble) {
             return Err(ManifestError::NeedsApi(8, "ble"));
+        }
+        if self.api < 9 && !self.model_names.is_empty() {
+            return Err(ManifestError::NeedsApi(9, "modelNames"));
+        }
+        if self.model_names.len() > MAX_MODEL_NAMES
+            || self.model_names.values().map(String::len).sum::<usize>() > MAX_MODEL_NAME_BYTES
+        {
+            return Err(ManifestError::TooManyModelNames);
+        }
+        if let Some((&model, _)) =
+            (self.model_names.iter()).find(|(_, name)| !label_ok(name, MAX_LABEL))
+        {
+            return Err(ManifestError::ModelName(model));
         }
         match &self.remote {
             Some(tab) if self.has(Capability::Remote) && label_ok(&tab.title, MAX_TAB_TITLE) => {}
@@ -367,12 +399,15 @@ impl Manifest {
         self.blocks.iter().find(|b| b.id == id)
     }
 
-    /// A data-only manifest adds themes, static DSP blocks or a footswitch mode and nothing
+    /// A data-only manifest adds themes, model names, static DSP blocks or a footswitch mode and nothing
     /// else: no capabilities, settings, commands, generated blocks or program. Its package may
     /// leave out the module; the host runs nothing for a package without one (a package with a
     /// module still runs it).
     pub fn data_only(&self) -> bool {
-        !(self.themes.is_empty() && self.blocks.is_empty() && self.footswitch_mode.is_none())
+        !(self.themes.is_empty()
+            && self.model_names.is_empty()
+            && self.blocks.is_empty()
+            && self.footswitch_mode.is_none())
             && self.app.is_none()
             && !self.needs_module()
     }
@@ -672,6 +707,38 @@ mod tests {
     }
 
     #[test]
+    fn model_names_need_api_9_short_names_and_are_data_only() {
+        let pack: Manifest = serde_json::from_value(json!({
+            "id": "tetrad.model-names", "name": "Model Names", "version": "0.1.0",
+            "api": 9, "modelNames": {"1": "Plexi", "4096": "Clean Twin"}
+        }))
+        .unwrap();
+        assert_eq!(pack.validate(), Ok(()));
+        assert!(pack.data_only());
+        assert_eq!(pack.model_names[&4096], "Clean Twin");
+        let mut old = pack.clone();
+        old.api = 8;
+        assert_eq!(
+            old.validate(),
+            Err(ManifestError::NeedsApi(9, "modelNames"))
+        );
+        for bad in ["", "Thirty-three characters is long!!", "a\nb"] {
+            let mut m = pack.clone();
+            m.model_names.insert(7, bad.into());
+            assert_eq!(m.validate(), Err(ManifestError::ModelName(7)), "{bad:?}");
+        }
+        let mut many = pack.clone();
+        many.model_names = (0..=MAX_MODEL_NAMES as u32)
+            .map(|id| (id, "Amp".into()))
+            .collect();
+        assert_eq!(many.validate(), Err(ManifestError::TooManyModelNames));
+        // 1024 names of 20 bytes are over the byte budget.
+        let mut heavy = pack.clone();
+        heavy.model_names = (0..1024).map(|id| (id, "アンプアンプx1".into())).collect();
+        assert_eq!(heavy.validate(), Err(ManifestError::TooManyModelNames));
+    }
+
+    #[test]
     fn a_footswitch_mode_needs_api_4_and_is_data_only() {
         let mode: Manifest = serde_json::from_value(json!({
             "id": "tetrad.custom-footswitch", "name": "Custom Footswitch", "version": "0.1.0",
@@ -852,7 +919,7 @@ mod tests {
     #[test]
     fn api_version_pins_manifest_fields_and_capabilities() {
         assert_eq!(
-            API_VERSION, 8,
+            API_VERSION, 9,
             "update the pinned manifest fields and capability list when bumping API_VERSION"
         );
         // Exhaustive match fails to compile if a new Capability variant is added without
@@ -898,6 +965,7 @@ mod tests {
             commands: Vec::new(),
             blocks: Vec::new(),
             themes: Vec::new(),
+            model_names: BTreeMap::new(),
             footswitch_mode: None,
             remote: None,
             app: None,
@@ -913,6 +981,7 @@ mod tests {
             commands: _,
             blocks: _,
             themes: _,
+            model_names: _,
             footswitch_mode: _,
             remote: _,
             app: _,

@@ -11,8 +11,8 @@
 //!   next to the package ([`Package::app_asset_name`]), so a large program does not make the
 //!   package large; the signed catalog pins the package, and the package pins the files.
 //!
-//! A data-only package ([`Manifest::data_only`]: themes or static blocks, no code) has no
-//! module. Every IR is checked with qcdsp when a package is decoded or encoded.
+//! A data-only package ([`Manifest::data_only`]: themes, model names or static blocks, no code)
+//! has no module. Every IR is checked with qcdsp when a package is decoded or encoded.
 
 use std::collections::BTreeMap;
 
@@ -442,22 +442,25 @@ mod tests {
         assert!(decoded > 0, "no packages in {}", dir.display());
     }
 
-    /// The theme pack fixture, the example in docs/extensions.md, packs without a module.
+    /// The theme pack and model names fixtures, the examples in docs/extensions.md, pack
+    /// without a module.
     #[test]
-    fn theme_pack_fixture_packs() {
-        let manifest: Manifest = serde_json::from_str(include_str!(
-            "../../../extensions/fixtures/theme-pack/tetrad-extension.json"
-        ))
-        .unwrap();
-        assert!(manifest.data_only());
-        let pack = Package {
-            manifest,
-            module: None,
-            blocks: BTreeMap::new(),
-            remote_page: None,
-            app_files: Vec::new(),
-        };
-        assert_eq!(Package::decode(&pack.encode().unwrap()).unwrap(), pack);
+    fn data_only_fixtures_pack() {
+        for json in [
+            include_str!("../../../extensions/fixtures/theme-pack/tetrad-extension.json"),
+            include_str!("../../../extensions/fixtures/model-names/tetrad-extension.json"),
+        ] {
+            let manifest: Manifest = serde_json::from_str(json).unwrap();
+            assert!(manifest.data_only(), "{}", manifest.id);
+            let pack = Package {
+                manifest,
+                module: None,
+                blocks: BTreeMap::new(),
+                remote_page: None,
+                app_files: Vec::new(),
+            };
+            assert_eq!(Package::decode(&pack.encode().unwrap()).unwrap(), pack);
+        }
     }
 
     /// A theme pack can never run code or ask for access: without a module it must add

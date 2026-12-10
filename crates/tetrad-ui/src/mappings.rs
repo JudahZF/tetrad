@@ -256,7 +256,8 @@ pub struct ResponseView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MappingBlock {
     pub position: GridPosition,
-    /// Catalog name, such as "Parametric-3".
+    /// The block's name as the Grid shows it: the model's display name, else its catalog
+    /// name, such as "Parametric-3".
     pub name: String,
     /// "Row 1 slot 2".
     pub location: String,

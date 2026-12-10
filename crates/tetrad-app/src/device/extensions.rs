@@ -264,7 +264,7 @@ pub struct Installation {
     pub version: String,
     pub description: String,
     pub source: String,
-    /// `None`: a data-only package (themes or DSP blocks), which has no runner.
+    /// `None`: a data-only package (themes, model names or DSP blocks), which has no runner.
     pub module: Option<PathBuf>,
     pub capabilities: Capabilities,
     /// The DSP blocks of the manifest.
@@ -2126,8 +2126,14 @@ fn controls_list(state: &State) -> Json {
             let mut block = serde_json::to_value(protocol_site(site)).ok()?;
             let fields = block.as_object_mut()?;
             fields.insert("model".into(), json!(instance.model.0));
-            let name =
-                super::ui::project::block_name(instance, scene, Some(specs), &state.capture_names);
+            // The extension API keeps the catalog name, not another extension's display name.
+            let name = super::ui::project::block_name(
+                instance,
+                scene,
+                Some(specs),
+                &BTreeMap::new(),
+                &state.capture_names,
+            );
             fields.insert("name".into(), json!(name.unwrap_or_default()));
             fields.insert("bypassed".into(), json!(instance.bypass.at(scene)));
             fields.insert("parameters".into(), json!(parameters));
@@ -2630,6 +2636,23 @@ impl Extensions {
                     themes: manifest.themes.clone(),
                 })
                 .collect()
+        })
+    }
+
+    /// Model display names of the enabled installations, for [`super::State::model_names`];
+    /// `None` until the store is read. When two installations name the same model, the first by
+    /// installation key wins.
+    pub fn model_names(&self) -> Option<BTreeMap<u32, String>> {
+        let repositories = &self.repositories;
+        repositories.loaded.then(|| {
+            let mut names = BTreeMap::new();
+            let manifests = (repositories.records.values())
+                .filter(|record| record.installed.enabled)
+                .map(|record| &record.installed.current.manifest);
+            for (model, name) in manifests.flat_map(|manifest| &manifest.model_names) {
+                names.entry(*model).or_insert_with(|| name.clone());
+            }
+            names
         })
     }
 
