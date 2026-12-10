@@ -548,7 +548,8 @@ real amp or pedal. List them in `modelNames` (API 9): the model ID, then the nam
 }
 ```
 
-- A name has 1 to 32 characters. A package can name up to 1024 models.
+- A name has 1 to 32 characters. A package can name up to 1024 models, and all its names
+  together can use up to 16 KiB (UTF-8).
 - A manifest with only model names (and themes) is data only, as a theme pack is: Tetrad runs
   no code for it and it asks for no access.
 - While the extension is installed and enabled, the Grid, the block list, Mappings and the

@@ -280,8 +280,9 @@ fn install(device: &mut Device<Sim>) {
     });
 }
 
-/// (O) A data-only `modelNames` pack (API 9) renames a block on the Grid while it is enabled.
-/// The preset keeps the catalog model, and the catalog name comes back when the pack is off.
+/// (O) A data-only `modelNames` pack (API 9) renames a block on the Grid and on a Custom mode
+/// switch while it is enabled. The preset keeps the catalog model, and the catalog name comes
+/// back when the pack is off.
 #[test]
 fn a_model_names_pack_renames_grid_blocks_while_enabled() {
     let media = Media::new([("Light", light_preset(&STOCK.specs(), 2))]);
@@ -290,8 +291,32 @@ fn a_model_names_pack_renames_grid_blocks_while_enabled() {
         "description": "Maps CC to gain.", "api": 9, "modelNames": { "1": "Real Light" }
     });
     let (mut device, _media) = boot(media, repository_of(manifest, None));
-    let label = |d: &Device<Sim>| d.bridges().ui.view().snapshot().grid[2].label.clone();
-    assert_eq!(label(&device), "Light");
+    // Switch B of ALL PRESETS bypasses the block; its tile shows the block's name.
+    device.push(Event::Custom(tetrad_ui::CustomCommand::Slot {
+        scope: tetrad_ui::LayoutScope::Global,
+        page: 0,
+        slot: 1,
+        gesture: tetrad_ui::Gesture::Press,
+        edit: tetrad_ui::SlotEdit::Action {
+            index: 0,
+            edit: tetrad_ui::ActionEdit::Set(tetrad_ui::SlotAction::Block {
+                position: GridPosition::new(0, 2).unwrap(),
+                target: tetrad_ui::BlockTarget::Bypass,
+            }),
+        },
+    }));
+    let label = |d: &Device<Sim>| {
+        let snapshot = d.bridges().ui.view().snapshot();
+        let custom = snapshot
+            .custom
+            .as_ref()
+            .map(|view| view.slots[0].slots[1].label.clone());
+        (snapshot.grid[2].label.clone(), custom.unwrap_or_default())
+    };
+    let named = |name: &str| (name.to_owned(), name.to_owned());
+    pump(&mut device, "the Custom tile", |d| {
+        label(d) == named("Light")
+    });
 
     pump(&mut device, "the store load", |d| {
         !view(d).sources.is_empty()
@@ -311,7 +336,9 @@ fn a_model_names_pack_renames_grid_blocks_while_enabled() {
         source: SOURCE.into(),
         id: "test.mapper".into(),
     }));
-    pump(&mut device, "the new name", |d| label(d) == "Real Light");
+    pump(&mut device, "the new name", |d| {
+        label(d) == named("Real Light")
+    });
     let current = device.state().current.as_ref().unwrap();
     let block = (current.deployment.layout())
         .instance(Site::Slot(Slot {
@@ -325,7 +352,9 @@ fn a_model_names_pack_renames_grid_blocks_while_enabled() {
         key: KEY.into(),
         enabled: false,
     }));
-    pump(&mut device, "the catalog name", |d| label(d) == "Light");
+    pump(&mut device, "the catalog name", |d| {
+        label(d) == named("Light")
+    });
 }
 
 #[test]

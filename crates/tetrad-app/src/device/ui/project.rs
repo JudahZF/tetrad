@@ -599,8 +599,8 @@ fn project_captures(
 /// The name a block shows outside the Grid (Mappings, Custom mode, extensions), the same as
 /// its Grid label: the capture name of a capture block, else the display name of the model
 /// (`names`, else the catalog name). `library` is
-/// the "My Captures" names by key (`State::capture_names`). `None` for a model the catalog
-/// does not hold.
+/// the "My Captures" names by key (`State::capture_names`). `None` for a model in neither
+/// `names` nor the catalog.
 pub(in crate::device) fn block_name(
     block: &Instance,
     scene: EngineScene,

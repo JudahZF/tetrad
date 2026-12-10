@@ -1940,8 +1940,9 @@ fn ui_message(message: &StoredMessage) -> MidiOutMessage {
 /// the view is built again only when something that [`view`] reads changes. Debug builds check
 /// each kept view against a fresh one.
 ///
-/// The catalog and the capture names are not in the key: the UI bridge calls [`Self::clear`]
-/// when they change (a community block install, a new media listing).
+/// The catalog, the capture names and the model display names are not in the key: the UI
+/// bridge calls [`Self::clear`] when they change (a community block install, a new media
+/// listing, an extension with `modelNames` on or off).
 #[derive(Debug, Default)]
 pub struct ViewCache {
     kept: Option<(ViewInputs, Arc<CustomModeView>)>,
@@ -1970,7 +1971,8 @@ impl ViewCache {
     }
 }
 
-/// What [`view`] reads, apart from the catalog and the capture names ([`ViewCache`]). The
+/// What [`view`] reads, apart from the catalog, the capture names and the model display names
+/// ([`ViewCache`]). The
 /// loaded preset counts by its change count, so an edit, a scene change or a load is a change.
 #[derive(Debug)]
 struct ViewInputs {

@@ -39,6 +39,9 @@ pub const MAX_ASSET_EXTENSION: usize = 16;
 pub const MAX_THEMES: usize = 8;
 /// Most models one package may rename.
 pub const MAX_MODEL_NAMES: usize = 1024;
+/// Most UTF-8 bytes of all model names of one package, so an installation record with the
+/// current and the previous manifest stays under the store's record limit.
+pub const MAX_MODEL_NAME_BYTES: usize = 16 * 1024;
 /// Longest setting key, setting label, option label, command ID and command label.
 pub const MAX_LABEL: usize = 32;
 /// Longest footswitch mode name: the Grid and Gig View headers show it.
@@ -265,7 +268,9 @@ pub enum ManifestError {
     TooManyThemes,
     #[error("theme {0:?}: {1}")]
     Theme(String, String),
-    #[error("at most {MAX_MODEL_NAMES} model names")]
+    #[error(
+        "at most {MAX_MODEL_NAMES} model names, of at most {MAX_MODEL_NAME_BYTES} bytes in all"
+    )]
     TooManyModelNames,
     #[error("model {0}: the name must be 1..={MAX_LABEL} characters")]
     ModelName(u32),
@@ -321,7 +326,9 @@ impl Manifest {
         if self.api < 9 && !self.model_names.is_empty() {
             return Err(ManifestError::NeedsApi(9, "modelNames"));
         }
-        if self.model_names.len() > MAX_MODEL_NAMES {
+        if self.model_names.len() > MAX_MODEL_NAMES
+            || self.model_names.values().map(String::len).sum::<usize>() > MAX_MODEL_NAME_BYTES
+        {
             return Err(ManifestError::TooManyModelNames);
         }
         if let Some((&model, _)) =
@@ -725,6 +732,10 @@ mod tests {
             .map(|id| (id, "Amp".into()))
             .collect();
         assert_eq!(many.validate(), Err(ManifestError::TooManyModelNames));
+        // 1024 names of 20 bytes are over the byte budget.
+        let mut heavy = pack.clone();
+        heavy.model_names = (0..1024).map(|id| (id, "アンプアンプx1".into())).collect();
+        assert_eq!(heavy.validate(), Err(ManifestError::TooManyModelNames));
     }
 
     #[test]

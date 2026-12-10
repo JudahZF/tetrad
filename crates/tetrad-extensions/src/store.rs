@@ -43,7 +43,9 @@ pub const MAX_KV_BYTES: usize = 256 * 1024;
 pub const MAX_KV_KEY: usize = 128;
 /// Largest config file; a config is at most 16 small settings.
 const MAX_CONFIG_BYTES: usize = 16 * 1024;
-const MAX_RECORD_BYTES: usize = 64 * 1024;
+/// Largest installation record. It holds the current and the previous manifest: two
+/// manifests with the most model names fit ([`crate::manifest::MAX_MODEL_NAME_BYTES`]).
+const MAX_RECORD_BYTES: usize = 128 * 1024;
 /// Largest generated IR file. The IR arrives in one protocol frame.
 const MAX_IR_BYTES: usize = crate::protocol::MAX_FRAME;
 /// Longest variant name of generated IR.
@@ -496,8 +498,12 @@ impl Store {
             .ok_or_else(|| StoreError::NotInstalled(key.clone()))
     }
 
+    /// Refuses a record that [`Self::load`] could not read back.
     fn save_record(&self, installed: &Installed) -> Result<()> {
         let json = serde_json::to_vec_pretty(installed).expect("record serializes");
+        if json.len() > MAX_RECORD_BYTES {
+            return Err(StoreError::Limit("the installation record is over 128 KiB"));
+        }
         write_atomic(&self.record_path(&installed.key), &json)
     }
 
@@ -1024,6 +1030,40 @@ mod tests {
         let state = Store::open(&dir.0).unwrap().load();
         assert_eq!(state.sources, [Source::default_source()]);
         assert!(state.installed.is_empty() && state.problems.is_empty());
+    }
+
+    /// A names pack at the manifest limits installs, updates and still loads: the record keeps
+    /// two such manifests.
+    #[test]
+    fn the_largest_model_names_pack_loads_after_an_update() {
+        let pack = |version: &str| {
+            // 1024 names of 16 bytes: the whole MAX_MODEL_NAME_BYTES.
+            let names: BTreeMap<u32, String> = (0..1024)
+                .map(|id| (id + 100_000, "アンプアン1".into()))
+                .collect();
+            entry_for(&Package {
+                manifest: serde_json::from_value(json!({
+                    "id": "tetrad.names", "name": "Names", "version": version, "api": 9,
+                    "modelNames": names
+                }))
+                .unwrap(),
+                module: None,
+                blocks: BTreeMap::new(),
+                remote_page: None,
+                app_files: Vec::new(),
+            })
+        };
+        let dir = TempDir::new();
+        let store = Store::open(&dir.0).unwrap();
+        for version in ["1.0.0", "1.1.0"] {
+            let (entry, bytes) = pack(version);
+            store
+                .install(&source(), &key(), &entry, &bytes, &AppFiles::new())
+                .unwrap();
+        }
+        let state = store.load();
+        assert!(state.problems.is_empty(), "{:?}", state.problems);
+        assert_eq!(state.installed.len(), 1);
     }
 
     #[test]

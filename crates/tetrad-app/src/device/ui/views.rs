@@ -335,6 +335,8 @@ impl<P: Platform> Device<P> {
             && *self.state.model_names != names
         {
             self.state.model_names = Arc::new(names);
+            // The picker list and the Custom tiles show model names.
+            self.bridges.ui.invalidate_models();
         }
         let appearance =
             take(&mut self.bridges.appearance.view_stale).then(|| self.bridges.appearance.view());
