@@ -22,6 +22,8 @@ pub mod bootstrap;
 #[cfg(feature = "host")]
 pub mod host;
 #[cfg(feature = "host")]
+pub mod pace;
+#[cfg(feature = "host")]
 pub mod release;
 #[cfg(feature = "stock-bootstrap")]
 pub mod stock;

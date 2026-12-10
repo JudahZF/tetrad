@@ -20,12 +20,17 @@ before they reach its Cortex Control link.
 | Direction | Measured speed |
 | --- | --- |
 | Unit to computer | about 186 KiB/s |
-| Computer to unit | about 24 KiB/s |
+| Computer to unit | about 24 KiB/s (tetrad-usb sends at about 21 KiB/s) |
 | One request and its reply | about 8 ms |
 
 The computer-to-unit direction is slow because the unit stalls the status stage of every HID
 SET_REPORT request, so each report is one control transfer. The data still arrives. Cortex
 Control gets the same stall.
+
+The stall does not slow every computer down. On Windows each write returns at once, and a
+bootstrap sent at about 103 KiB/s failed: the unit's updater refused the package. So
+`tetrad-usb` and the desktop installer send at most one report every 6 ms (about 21 KiB/s) on
+every system.
 
 ## The tetrad-usb tool
 
@@ -92,7 +97,7 @@ The desktop app:
    `tetrad-update.json`, `tetrad-update.json.sig`) and run `tetrad-usb install release`.
 2. The unit checks the signature of `tetrad-update.json` with the Tetrad release key first, so
    only a real Tetrad release is accepted. Then the files go to the unit. The binary takes some
-   minutes at about 24 KiB/s.
+   minutes at about 21 KiB/s.
 3. On the unit, open Settings → Tetrad → Tetrad Updates (Settings → System on 0.1.0-alpha.8 and earlier) and touch UPDATE TETRAD. The unit
    checks the size and the SHA-256 value of each file, checks that the scripts parse and that
    the new binary supports the CorOS build, arms it and restarts. These are the same steps as
@@ -127,7 +132,7 @@ codec.
 
 3. `tetrad-usb` checks the Ed25519 signature, the SHA-256 of each file, the ARMv7 ELF header and
    the unit's CorOS version before it sends anything. It then streams a small gzipped bootstrap
-   package (~9 MiB, about 6 minutes at 24 KiB/s) through the stock USB updater.
+   package (~9 MiB, about 8 minutes at 21 KiB/s) through the stock USB updater.
 4. The stock updater stages Tetrad on partition 4 and places a self-deleting one-shot script at
    `/etc/init.d/S79tetrad-install`, then stops at Step 6 with error code 212 before any partition
    is formatted or flipped. Error code 212 on the stock updater screen is expected.
