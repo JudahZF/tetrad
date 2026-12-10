@@ -280,6 +280,54 @@ fn install(device: &mut Device<Sim>) {
     });
 }
 
+/// (O) A data-only `modelNames` pack (API 9) renames a block on the Grid while it is enabled.
+/// The preset keeps the catalog model, and the catalog name comes back when the pack is off.
+#[test]
+fn a_model_names_pack_renames_grid_blocks_while_enabled() {
+    let media = Media::new([("Light", light_preset(&STOCK.specs(), 2))]);
+    let manifest = json!({
+        "id": "test.mapper", "name": "Test Mapper", "version": "1.0.0",
+        "description": "Maps CC to gain.", "api": 9, "modelNames": { "1": "Real Light" }
+    });
+    let (mut device, _media) = boot(media, repository_of(manifest, None));
+    let label = |d: &Device<Sim>| d.bridges().ui.view().snapshot().grid[2].label.clone();
+    assert_eq!(label(&device), "Light");
+
+    pump(&mut device, "the store load", |d| {
+        !view(d).sources.is_empty()
+    });
+    device.push(Event::Extensions(ExtensionCommand::AddSource {
+        repository: format!("https://github.com/{SOURCE}"),
+    }));
+    pump(&mut device, "the key", |d| view(d).pending_trust.is_some());
+    device.push(Event::Extensions(ExtensionCommand::TrustSource {
+        repository: SOURCE.into(),
+        trust: true,
+    }));
+    pump(&mut device, "the catalog", |d| {
+        !view(d).available.is_empty()
+    });
+    device.push(Event::Extensions(ExtensionCommand::Install {
+        source: SOURCE.into(),
+        id: "test.mapper".into(),
+    }));
+    pump(&mut device, "the new name", |d| label(d) == "Real Light");
+    let current = device.state().current.as_ref().unwrap();
+    let block = (current.deployment.layout())
+        .instance(Site::Slot(Slot {
+            row: Row::new(0).unwrap(),
+            column: Column::new(2).unwrap(),
+        }))
+        .unwrap();
+    assert_eq!(block.model.0, 1, "the preset keeps the catalog model");
+
+    device.push(Event::Extensions(ExtensionCommand::SetEnabled {
+        key: KEY.into(),
+        enabled: false,
+    }));
+    pump(&mut device, "the catalog name", |d| label(d) == "Light");
+}
+
 #[test]
 fn install_from_a_trusted_repository_then_map_midi_to_a_block() {
     let media = Media::new([("Light", light_preset(&STOCK.specs(), 2))]);

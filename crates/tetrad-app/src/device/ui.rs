@@ -238,6 +238,15 @@ impl UserJob {
 /// UTF-16 units of a capture key in a block value (as `media::capture_key`).
 const CAPTURE_KEY_UNITS: usize = 64;
 
+/// The picker list, with the catalog size and the display names it was built from: a change
+/// of either builds it again.
+#[derive(Debug)]
+struct PickerModels {
+    count: usize,
+    names: Arc<BTreeMap<u32, String>>,
+    list: Arc<Vec<ModelEntry>>,
+}
+
 /// Add to Grid mode (Grid `+0x160` capture / `+0x164` IR key): the block a cell tap places
 /// and the fit of each cell at the mode start.
 #[derive(Debug)]
@@ -280,7 +289,7 @@ pub struct Ui {
     clipboard: Option<Box<tetrad_engine::Instance>>,
     library: Option<LibraryView>,
     library_stale: bool,
-    models: Option<(usize, Arc<Vec<ModelEntry>>)>,
+    models: Option<PickerModels>,
     /// The Custom mode view, kept until its inputs change.
     custom: super::custom::ViewCache,
     /// IR and capture names for the media picker ([`Ui::set_media`]).
@@ -1897,12 +1906,15 @@ impl Ui {
             result = self.refresh_library(state);
         }
         if let Some(specs) = &state.specs
-            && self
-                .models
-                .as_ref()
-                .is_none_or(|(count, _)| *count != specs.models.len())
+            && (self.models.as_ref()).is_none_or(|built| {
+                built.count != specs.models.len() || !Arc::ptr_eq(&built.names, &state.model_names)
+            })
         {
-            self.models = Some((specs.models.len(), project::models(specs).into()));
+            self.models = Some(PickerModels {
+                count: specs.models.len(),
+                names: Arc::clone(&state.model_names),
+                list: project::models(specs, &state.model_names).into(),
+            });
         }
         let picker_open = self.view.screen() == Screen::ModelPicker;
         let settings_page = match self.view.screen() {
@@ -1940,7 +1952,7 @@ impl Ui {
             models: self
                 .models
                 .as_ref()
-                .map_or_else(Default::default, |(_, models)| Arc::clone(models)),
+                .map_or_else(Default::default, |built| Arc::clone(&built.list)),
             media: Arc::clone(&self.media),
             capture_library: self.picker.captures.library(),
             capture_devices: Arc::clone(&self.capture_devices),

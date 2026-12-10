@@ -83,6 +83,7 @@ pub(crate) fn rich() -> UiSnapshot {
             ModelEntry {
                 id: 1001,
                 name: "AMP ONE".into(),
+                catalog_name: None,
                 category: ModelCategory::GuitarAmp,
                 extension: false,
                 plugin: None,
@@ -90,6 +91,7 @@ pub(crate) fn rich() -> UiSnapshot {
             ModelEntry {
                 id: 6002,
                 name: "ECHO TWO".into(),
+                catalog_name: None,
                 category: ModelCategory::Delay,
                 extension: false,
                 plugin: None,
@@ -2886,6 +2888,7 @@ fn device_list_groups_models_by_category_and_instrument_tab() {
         models.push(ModelEntry {
             id: 2001,
             name: "BASS ONE".into(),
+            catalog_name: None,
             category: ModelCategory::BassAmp,
             extension: false,
             plugin: None,
@@ -2938,6 +2941,7 @@ fn unlicensed_plugins_are_hidden_from_the_picker_and_directory() {
             models.push(ModelEntry {
                 id,
                 name: name.into(),
+                catalog_name: None,
                 category: ModelCategory::GuitarAmp,
                 extension: false,
                 plugin: Some(plugin),
@@ -2989,6 +2993,39 @@ fn unlicensed_plugins_are_hidden_from_the_picker_and_directory() {
     assert_eq!(folders, [1, 2]);
 }
 
+/// (O) Search finds a model renamed by an extension (`modelNames`) by its shown name and by
+/// its catalog name.
+#[test]
+fn picker_search_matches_display_and_catalog_names() {
+    let mut snapshot = rich();
+    {
+        let mut models = snapshot.models.to_vec();
+        models.push(ModelEntry {
+            id: 1002,
+            name: "Real Plexi".into(),
+            catalog_name: Some("Brit Super".into()),
+            category: ModelCategory::GuitarAmp,
+            extension: false,
+            plugin: None,
+        });
+        snapshot.models = models.into();
+    }
+    snapshot.rows[1].input = InputPort::Input1;
+    let mut ui = ui_with(snapshot);
+    activate(&mut ui, Control::SelectCell(cell(1, 3)));
+    activate(
+        &mut ui,
+        Control::Picker(PickerControl::Group(DeviceGroup::Amp)),
+    );
+    let listed = |ui: &UiState| shows(ui, Control::Picker(PickerControl::Model(1002)));
+    for query in ["plexi", "brit"] {
+        ui.picker.query = query.into();
+        assert!(listed(&ui), "{query}");
+    }
+    ui.picker.query = "echo".into();
+    assert!(!listed(&ui));
+}
+
 /// (O) The Extensions row shows only with an extension block installed, and lists the
 /// extension blocks of every category (they stay in their stock category too).
 #[test]
@@ -3014,6 +3051,7 @@ fn extensions_row_lists_extension_blocks_of_every_category() {
             models.push(ModelEntry {
                 id,
                 name: format!("EXT {id}"),
+                catalog_name: None,
                 category,
                 extension: true,
                 plugin: None,
@@ -4734,6 +4772,7 @@ fn holding_a_device_row_pins_it_to_the_top() {
         models.push(ModelEntry {
             id: 1003,
             name: "AAA AMP".into(),
+            catalog_name: None,
             category: ModelCategory::GuitarAmp,
             extension: false,
             plugin: None,

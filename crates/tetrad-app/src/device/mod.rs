@@ -859,6 +859,11 @@ pub struct State {
     /// User capture names by capture key ("My Captures"), from the media listing; the library
     /// pass `0x7c2da4` names capture blocks of every preset taken (`control::capture_names`).
     pub capture_names: BTreeMap<String, String>,
+    /// Display names of catalog models by model ID, from the `modelNames` of enabled extensions
+    /// (docs/extensions.md, "Ship model names"). The Grid, the block list, Mappings and Custom
+    /// mode show them in place of the catalog names; presets, Cortex Control, support files and
+    /// the extension API keep the catalog names.
+    pub model_names: std::sync::Arc<BTreeMap<u32, String>>,
     /// The Directory capture order BANK UP capture cycling walks ([`Action::CaptureCycle`]);
     /// view state from the UI bridge. `None`: capture cycling is refused.
     pub capture_cycle: Option<actions::CaptureCycle>,
@@ -980,6 +985,7 @@ impl State {
             licences,
             grid_clips: meters::GridClips::default(),
             capture_names: BTreeMap::new(),
+            model_names: std::sync::Arc::default(),
             capture_cycle: None,
             editor_block: None,
             voice_notes: BTreeMap::new(),

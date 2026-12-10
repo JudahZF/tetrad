@@ -248,11 +248,13 @@ Custom mode is part of Tetrad now, so the field has no effect); API 5 adds
 the `leakyRelu` network activation ([Write a DSP block](#write-a-dsp-block)); API 6 adds `remote`
 ([a tab on the Remote page](#add-a-tab-to-the-remote-page)); API 8 adds `ble`
 ([answer the Tetrad app](#answer-the-tetrad-app)); API 7 adds `app`
-([a program](#ship-a-program)). A manifest of an
+([a program](#ship-a-program)); API 9 adds `modelNames` ([model names](#ship-model-names)). A
+manifest of an
 older API still works. Use API 3 only to send releases: Tetrad before API 3 does not install
 API 3 packages, because it would take a release for a press. Use API 5 for a block that uses
 `leakyRelu`: Tetrad before API 5 refuses it. A package with a Remote page is format 3, which older
-hosts do not read. Tetrad 0.1.x stays on API 8: each 0.1.x release runs an API 8 extension.
+hosts do not read. Each 0.1.x release runs an API 8 extension. Tetrad before API 9 does not
+install an API 9 package.
 Setting kinds: `choice` (a dropdown; `default` is an option index), `toggle` and `number`
 (`min`, `max`, `default`). The settings show on the extension's page and, while the extension
 is on, in Settings → Tetrad under the extension's `name`.
@@ -530,6 +532,34 @@ block on your computer.
 `tetrad-ext stage --repo-dir <repository> --source <owner/repo> --store <dir>/extensions`
 builds an on-device store through the same verified install path the unit uses. Copy
 `<dir>/extensions` to `/media/p4/tetrad/extensions` on the unit and restart Tetrad.
+
+### Ship model names
+
+An extension can give catalog models the names that you want to see, such as the name of the
+real amp or pedal. List them in `modelNames` (API 9): the model ID, then the name.
+
+```json
+{
+  "id": "my.model-names",
+  "name": "My Model Names",
+  "version": "0.1.0",
+  "api": 9,
+  "modelNames": { "1001": "My Amp", "6001": "My Delay" }
+}
+```
+
+- A name has 1 to 32 characters. A package can name up to 1024 models.
+- A manifest with only model names (and themes) is data only, as a theme pack is: Tetrad runs
+  no code for it and it asks for no access.
+- While the extension is installed and enabled, the Grid, the block list, Mappings and the
+  Custom mode show these names. Search in the block list finds a model by either name.
+- Presets, Cortex Control, the support file and the extension API keep the stock names. So a
+  preset that you save shows the stock names on stock CorOS, and nothing breaks when you turn
+  the extension off.
+- When two enabled extensions name the same model, the name from one of them shows. Keep one
+  names extension on at a time.
+
+See `extensions/fixtures/model-names` for a complete example.
 
 ## Publish a repository
 

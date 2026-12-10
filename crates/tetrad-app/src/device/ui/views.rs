@@ -329,6 +329,13 @@ impl<P: Platform> Device<P> {
         {
             self.notice(super::super::Subsystem::Ui, notice);
         }
+        // Model display names follow them too.
+        if extensions.is_some()
+            && let Some(names) = self.bridges.extensions.model_names()
+            && *self.state.model_names != names
+        {
+            self.state.model_names = Arc::new(names);
+        }
         let appearance =
             take(&mut self.bridges.appearance.view_stale).then(|| self.bridges.appearance.view());
         let declared = &self.bridges.extensions;

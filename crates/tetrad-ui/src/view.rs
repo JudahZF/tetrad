@@ -849,7 +849,11 @@ pub struct NumericRange {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelEntry {
     pub id: u32,
+    /// The name the picker shows: an extension's display name, else the catalog name.
     pub name: String,
+    /// (O) The catalog name of a model that an extension renames (`modelNames`); search
+    /// matches it too.
+    pub catalog_name: Option<String>,
     pub category: ModelCategory,
     /// (O) A community block from an extension package.
     pub extension: bool,
@@ -2472,10 +2476,12 @@ impl UiSnapshot {
                 return Err(UiError::TextTooLong);
             }
         }
-        let model_names = new_models.then(|| self.models.iter().map(|model| &model.name));
+        let model_names = new_models.then(|| {
+            (self.models.iter()).flat_map(|model| [Some(&model.name), model.catalog_name.as_ref()])
+        });
         let media_texts =
             new_media.then(|| (self.media.iter()).flat_map(|entry| [&entry.name, &entry.value]));
-        if (model_names.into_iter().flatten())
+        if (model_names.into_iter().flatten().flatten())
             .chain(media_texts.into_iter().flatten())
             .any(|text| text.len() > MAX_TEXT_BYTES)
         {

@@ -1853,6 +1853,7 @@ pub(super) fn block_name(state: &State, position: GridPosition) -> Option<String
         instance,
         deployment.scene(),
         state.specs.as_ref(),
+        &state.model_names,
         &state.capture_names,
     )
 }
@@ -2419,6 +2420,7 @@ fn blocks(state: &State) -> Vec<MappingBlock> {
                     instance,
                     scene,
                     Some(specs),
+                    &state.model_names,
                     &state.capture_names,
                 )
                 .unwrap_or_else(|| format!("Model {}", instance.model.0)),
