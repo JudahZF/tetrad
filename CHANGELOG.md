@@ -16,6 +16,14 @@ All notable changes to Tetrad are in this file. The version numbers follow
   - Both are off by default, so Up, Down and Tap work as before. Turn a setting on to change
     them.
 
+### Changed
+
+- Device blocks now use original Tetrad vector icons on a 24 px grid instead of stock-matched
+  redraws.
+- `tetrad-usb bootstrap` (first-time stock CorOS USB install) is now behind the optional
+  `stock-bootstrap` Cargo feature. `--features host` builds only the Tetrad USB link (`hello`,
+  `screenshot`, `log`, `install`, `ext`).
+
 ### Fixed
 
 - A fast run of preset changes no longer hangs the unit. Before, each footswitch press loaded

@@ -1,24 +1,31 @@
 //! `tetrad-usb`: talk to Tetrad (or bootstrap stock CorOS) on a Quad Cortex over its USB cable
 //! (`docs/usb.md`).
 
-use std::io::{self, IsTerminal, Read, Write};
+use std::io::Write;
+#[cfg(feature = "stock-bootstrap")]
+use std::io::{self, IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
+#[cfg(feature = "stock-bootstrap")]
 use tetrad_services::ssh::{SshError, hash_password};
 use tetrad_services::updater::tetrad::Channel;
+#[cfg(feature = "stock-bootstrap")]
 use tetrad_usb::bootstrap::{
-    BootstrapCredentials, BootstrapError, MAX_SSH_KEY_FILE_BYTES, VerifiedRelease,
-    build_update_bin, load_and_verify_release, load_unsigned_release, random_salt,
+    BootstrapCredentials, MAX_SSH_KEY_FILE_BYTES, build_update_bin, load_unsigned_release,
+    random_salt,
 };
+use tetrad_usb::bootstrap::{BootstrapError, VerifiedRelease, load_and_verify_release};
 use tetrad_usb::host::{Link, LinkError};
 use tetrad_usb::release::{HostCurl, download_verified_release, fetch_release_summary};
+#[cfg(feature = "stock-bootstrap")]
 use tetrad_usb::stock::{
     BootstrapOptions, BootstrapOutcome, HidApiTransport, StockClient, StockError,
 };
 use tetrad_usb::{Answer, MAX_CHUNK_BYTES, Op};
+#[cfg(feature = "stock-bootstrap")]
 use zeroize::Zeroizing;
 
 const SHORT: Duration = Duration::from_secs(10);
@@ -74,6 +81,7 @@ enum Command {
     },
     /// Install Tetrad onto a stock CorOS 4.1.0/4.1.1 Quad Cortex over USB without opening the
     /// unit or needing SSH first. Close Cortex Control before running this command.
+    #[cfg(feature = "stock-bootstrap")]
     Bootstrap {
         /// Optional local folder holding Tetrad release assets (`tetrad`, `tetrad-*.sh`,
         /// `tetrad-update.json`, `tetrad-update.json.sig`). Omit to download the latest signed
@@ -120,10 +128,12 @@ enum Command {
 enum Error {
     #[error(transparent)]
     Link(#[from] LinkError),
+    #[cfg(feature = "stock-bootstrap")]
     #[error(transparent)]
     Stock(#[from] StockError),
     #[error(transparent)]
     Bootstrap(#[from] BootstrapError),
+    #[cfg(feature = "stock-bootstrap")]
     #[error(transparent)]
     Ssh(#[from] SshError),
     #[error("{0}: {1}")]
@@ -136,6 +146,7 @@ enum Error {
     Prompt(String),
 }
 
+#[cfg(feature = "stock-bootstrap")]
 fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, Error> {
     let file = std::fs::File::open(path).map_err(|error| Error::File(path.to_owned(), error))?;
     let mut bytes = Vec::new();
@@ -154,6 +165,7 @@ fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, Error> {
 
 fn run(command: Command) -> Result<(), Error> {
     match command {
+        #[cfg(feature = "stock-bootstrap")]
         Command::Bootstrap {
             dir,
             channel,
@@ -205,6 +217,7 @@ fn run(command: Command) -> Result<(), Error> {
                         (other, _) => return Err(Error::Reply(other)),
                     }
                 }
+                #[cfg(feature = "stock-bootstrap")]
                 Command::Bootstrap { .. } => unreachable!(),
             }
             Ok(())
@@ -236,6 +249,7 @@ fn fetch_signed_from_github(channel: Channel) -> Result<VerifiedRelease, Error> 
     Ok(release)
 }
 
+#[cfg(feature = "stock-bootstrap")]
 #[allow(clippy::too_many_arguments)]
 fn bootstrap(
     dir: Option<&Path>,
@@ -401,6 +415,7 @@ fn bootstrap(
 }
 
 /// Prompts for an SSH root password with hidden echo on a TTY (or reads one line when piped).
+#[cfg(feature = "stock-bootstrap")]
 fn prompt_ssh_password() -> Result<Zeroizing<String>, Error> {
     if !io::stdin().is_terminal() {
         let mut line = Zeroizing::new(String::new());
@@ -418,6 +433,7 @@ fn prompt_ssh_password() -> Result<Zeroizing<String>, Error> {
     Ok(first)
 }
 
+#[cfg(feature = "stock-bootstrap")]
 fn read_hidden(prompt: &str) -> Result<Zeroizing<String>, Error> {
     #[cfg(unix)]
     {

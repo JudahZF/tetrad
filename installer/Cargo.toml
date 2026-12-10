@@ -11,7 +11,7 @@ repository = "https://github.com/JudahZF/tetrad"
 [dependencies]
 gpui = { package = "gpui-ce", version = "0.3.0" }
 gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", features = ["wayland", "x11"] }
-tetrad-usb = { path = "../crates/tetrad-usb", features = ["host"] }
+tetrad-usb = { path = "../crates/tetrad-usb", features = ["host", "stock-bootstrap"] }
 tetrad-services = { path = "../crates/tetrad-services" }
 zeroize = "1.9"
 

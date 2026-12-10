@@ -1,5 +1,5 @@
-//! Owned icons (y grows downward). Line icons use a 10×10 design grid; owned
-//! redraws of stock glyph shapes use the stock 24 px grid (see `traced`).
+//! Owned icons (y grows downward). Line icons use a 10×10 design grid; layered
+//! UI icons and original device glyphs use a 24×24 design grid (`layered` and `device_art`).
 
 use std::sync::OnceLock;
 
@@ -148,9 +148,8 @@ pub enum Icon {
     /// the model name (`b4-stock1`): a diamond over two chevrons, a stack of layers. Drawn at
     /// [`IconSize::Small`] in the model name colour.
     PresetMatch,
-    // Virtual device glyphs: owned redraws of the stock `icons/virtual devices/*.png` set on its
-    // 32 px grid (`device_art`; `0x002eb99c` picks one per block). Menus keep `Looper`; Grid
-    // Looper blocks use `LooperReels` and Tuner blocks `Utility`.
+    // Virtual device glyphs: original Tetrad vector icons on a 24 px grid (`device_art`).
+    // Menus keep `Looper`; Grid Looper blocks use `LooperReels` and Tuner blocks `Utility`.
     Plugin,
     Amp,
     /// `comboamp.png`: Neural Capture device type Combo Amp.
@@ -773,9 +772,8 @@ impl Icon {
         }
     }
 
-    /// Owned redraws of stock glyph shapes on the stock 24 px grid, traced
-    /// from the manual screenshots (no stock pixels are stored).
-    fn traced(self) -> Option<Art> {
+    /// Layered vector UI glyphs on a 24 px grid.
+    fn layered(self) -> Option<Art> {
         let art = match self {
             Self::Play => Art::ink(const { &[fill(&[(4.5, 2.5), (20.5, 12.0), (4.5, 21.5)])] }),
             Self::Stop => Art::ink(const { &[rect(4.0, 4.0, 20.0, 20.0)] }),
@@ -1524,50 +1522,51 @@ impl Icon {
                 },
             ),
             // Solid heart split by a lightning crack (shot 033).
-            // Measured on `m3.png`: right rows 4k, 4k + 1 lit; left rows 4k + 2, 4k + 3 at
-            // about 23 % (57 and 82 on the #101010 menu).
+            // Original Tetrad capture emblem (central ring linked to four cardinal nodes).
             Self::NeuralCaptureMenu => Art {
-                ink: const { &[pie(12.0, 12.0, 12.0, 270.0, 180.0)] },
-                dim: const { &[pie(12.0, 12.0, 12.0, 90.0, 180.0)] },
-                tone: 0.23,
-                cut: const {
+                ink: const {
                     &[
-                        rect(12.0, 2.0, 24.0, 4.0),
-                        rect(12.0, 6.0, 24.0, 8.0),
-                        rect(12.0, 10.0, 24.0, 12.0),
-                        rect(12.0, 14.0, 24.0, 16.0),
-                        rect(12.0, 18.0, 24.0, 20.0),
-                        rect(12.0, 22.0, 24.0, 24.0),
-                        rect(0.0, 0.0, 12.0, 2.0),
-                        rect(0.0, 4.0, 12.0, 6.0),
-                        rect(0.0, 8.0, 12.0, 10.0),
-                        rect(0.0, 12.0, 12.0, 14.0),
-                        rect(0.0, 16.0, 12.0, 18.0),
-                        rect(0.0, 20.0, 12.0, 22.0),
+                        circle(12.0, 12.0, 4.0),
+                        disc(12.0, 12.0, 1.4),
+                        disc(12.0, 3.5, 1.8),
+                        disc(20.5, 12.0, 1.8),
+                        disc(12.0, 20.5, 1.8),
+                        disc(3.5, 12.0, 1.8),
                     ]
                 },
+                dim: const {
+                    &[
+                        l(12.0, 5.3, 12.0, 8.0),
+                        l(16.0, 12.0, 18.7, 12.0),
+                        l(12.0, 16.0, 12.0, 18.7),
+                        l(5.3, 12.0, 8.0, 12.0),
+                    ]
+                },
+                tone: 0.45,
+                cut: &[],
             },
-            // Measured on the stock png: right rows 4.5k – 4.5k + 2.25 lit (k = 1..4), left
-            // rows 2.25 later at 82/255; the stripes stop on a radius 10 disc.
+            // Compact Tetrad capture badge emblem for the 24 px corner disc.
             Self::CaptureType => Art {
-                ink: const { &[pie(12.0, 12.0, 10.0, 270.0, 180.0)] },
-                dim: const { &[pie(12.0, 12.0, 10.0, 90.0, 180.0)] },
-                tone: 0.32,
-                cut: const {
+                ink: const {
                     &[
-                        rect(12.0, 0.0, 24.0, 4.5),
-                        rect(12.0, 6.75, 24.0, 9.0),
-                        rect(12.0, 11.25, 24.0, 13.5),
-                        rect(12.0, 15.75, 24.0, 18.0),
-                        rect(12.0, 20.25, 24.0, 24.0),
-                        rect(0.0, 0.0, 12.0, 2.25),
-                        rect(0.0, 4.5, 12.0, 6.75),
-                        rect(0.0, 9.0, 12.0, 11.25),
-                        rect(0.0, 13.5, 12.0, 15.75),
-                        rect(0.0, 18.0, 12.0, 20.25),
-                        rect(0.0, 22.5, 12.0, 24.0),
+                        circle(12.0, 12.0, 3.6),
+                        disc(12.0, 12.0, 1.3),
+                        disc(12.0, 4.5, 1.6),
+                        disc(19.5, 12.0, 1.6),
+                        disc(12.0, 19.5, 1.6),
+                        disc(4.5, 12.0, 1.6),
                     ]
                 },
+                dim: const {
+                    &[
+                        l(12.0, 6.1, 12.0, 8.4),
+                        l(15.6, 12.0, 17.9, 12.0),
+                        l(12.0, 15.6, 12.0, 17.9),
+                        l(6.1, 12.0, 8.4, 12.0),
+                    ]
+                },
+                tone: 0.45,
+                cut: &[],
             },
             // Stock 16 px shape at 1.5×: the diamond (8,0)-(16,4)-(8,8)-(0,4), then each chevron
             // is that diamond moved down 4 or 8 px less the diamond moved down 2 or 6 px. The
@@ -1673,10 +1672,9 @@ fn rasterize_for(icon: Icon, size: IconSize) -> Mask {
 /// `px × scale` square.
 pub fn render(icon: Icon, px: u32, scale: f32) -> Mask {
     let px = px as f32;
-    // Stock glyphs keep a thin ~2 px line at every size (shot 013).
-    let (art, grid, radius) = match (device_art::art(icon), icon.traced()) {
-        // The stock device set draws 2 px lines on its 32 px grid; they scale with the box.
-        (Some(art), _) => (art, device_art::GRID, px / device_art::GRID),
+    let (art, grid, radius) = match (device_art::art(icon), icon.layered()) {
+        // Original Tetrad device glyphs on a 24 px grid; crisp stroke weight scales with box size.
+        (Some(art), _) => (art, device_art::GRID, (px * 0.045).clamp(0.75, 1.3)),
         (None, Some(art)) => (art, 24.0, (px * 0.045).clamp(0.75, 1.3)),
         (None, None) => (
             Art::ink(icon.strokes()),
@@ -1769,52 +1767,35 @@ mod tests {
         }
     }
 
-    /// Device glyphs sit on the stock 32 px grid: at 32 px these pixels have the coverage of
-    /// `utility.png`, `looper_icon.png`, `doubler.png`, `reverb.png` and `NC.png` (ink, grey part,
-    /// empty).
+    /// Original Tetrad device glyphs render crisp ink and dim layers inside the 32 px box.
     #[test]
-    fn device_glyphs_match_stock_pixels_at_32_px() {
-        let probe = |entry: Icon, x: i32, y: i32| {
+    fn device_glyphs_render_ink_and_dim_layers() {
+        for entry in [
+            Icon::Utility,
+            Icon::LooperReels,
+            Icon::Doubler,
+            Icon::Reverb,
+            Icon::NeuralCapture,
+            Icon::Delay,
+            Icon::Compressor,
+        ] {
             let mask = icon(entry, IconSize::Large);
-            let (mx, my) = (x - mask.left, y - mask.top);
-            let inside =
-                (0..mask.width as i32).contains(&mx) && (0..mask.height as i32).contains(&my);
-            if inside {
-                mask.coverage(mx as u32, my as u32)
-            } else {
-                0
-            }
-        };
-        let expect = [
-            // Fan: handle and ball, a grey blade; the old wrench shaft crossed (22, 22).
-            (
-                Icon::Utility,
-                [(5, 9, 255), (4, 27, 255), (12, 12, 149), (22, 22, 0)],
-            ),
-            // Reels: rim, bottom spoke, grey rim edge, hollow between rim and hub.
-            (
-                Icon::LooperReels,
-                [(4, 6, 255), (7, 18, 255), (12, 19, 152), (4, 13, 0)],
-            ),
-            (
-                Icon::Doubler,
-                [(9, 2, 255), (21, 20, 255), (9, 25, 255), (12, 7, 0)],
-            ),
-            // Wireframe cube: front edge, grey hidden edge, empty face.
-            (
-                Icon::Reverb,
-                [(22, 10, 255), (12, 1, 255), (12, 4, 149), (16, 16, 0)],
-            ),
-            // Bright stripes right of centre, dim ones left, offset by three rows.
-            (
-                Icon::NeuralCapture,
-                [(25, 12, 255), (8, 9, 82), (25, 10, 0), (8, 12, 0)],
-            ),
-        ];
-        for (entry, points) in expect {
-            for (x, y, coverage) in points {
-                assert_eq!(probe(entry, x, y), coverage, "{entry:?} ({x}, {y})");
-            }
+            assert!(
+                mask.alpha.iter().any(|&a| a > 220),
+                "{entry:?} has no solid ink"
+            );
+            assert!(
+                mask.width <= IconSize::Large.px() + 4 && mask.height <= IconSize::Large.px() + 4,
+                "{entry:?} exceeds 32 px box"
+            );
+        }
+        // Layered glyphs include mid-tone dim coverage as well as full ink.
+        for entry in [Icon::NeuralCapture, Icon::Delay, Icon::Reverb, Icon::Blend] {
+            let mask = icon(entry, IconSize::Large);
+            assert!(
+                mask.alpha.iter().any(|&a| (60..160).contains(&a)),
+                "{entry:?} has no dim accent layer"
+            );
         }
     }
 }

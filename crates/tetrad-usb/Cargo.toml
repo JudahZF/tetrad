@@ -9,17 +9,24 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-# The host side: the hidapi transport and the `tetrad-usb` command.
+# The host side: the hidapi transport and the `tetrad-usb` command (`hello`, `screenshot`, `log`,
+# `install`, `ext`). Does not include the stock CorOS USB bootstrapper.
 host = [
     "dep:hidapi",
     "dep:clap",
-    "dep:tetrad-control",
     "dep:tetrad-services",
+    "dep:semver",
+    "dep:sha2",
+]
+# First-time USB bootstrap onto a stock CorOS unit (`tetrad-usb bootstrap`, `stock` HID client,
+# synthetic `update.bin` builder). Decoupled behind its own feature so it can be audited, built
+# or disabled independently of the core Tetrad USB link.
+stock-bootstrap = [
+    "host",
+    "dep:tetrad-control",
     "dep:flate2",
     "dep:getrandom",
     "dep:md-5",
-    "dep:semver",
-    "dep:sha2",
     "dep:zeroize",
 ]
 

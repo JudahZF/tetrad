@@ -123,7 +123,7 @@ with Rust 1.95 or later.
    ```sh
    git clone --recurse-submodules https://github.com/JudahZF/tetrad
    cd tetrad
-   cargo build --locked --release -p tetrad-usb --features host
+   cargo build --locked --release -p tetrad-usb --features stock-bootstrap
    ```
 
    On Linux the build needs `libudev`, and your user needs access to the `/dev/hidraw*` node of

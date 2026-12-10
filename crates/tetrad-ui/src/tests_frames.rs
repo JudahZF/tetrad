@@ -152,25 +152,24 @@ const STEPS: [Step; 14] = [
     ("grid unsaved", |ui| change(ui, |s| s.dirty = true)),
 ];
 
-/// Frame hashes of [`STEPS`] from the renderer before the speed work, with the Grid mode glyph
-/// redrawn and moved to the stock box, the stock block tile corners, the stock Grid header, the
-/// block glyphs fitted to the stock images, the stock row pads, the "Tetrad 0.1.1"
-/// version line under the grid and the ⋮ menu's Mappings row.
+/// Frame hashes of [`STEPS`] from the renderer with original Tetrad device block glyphs,
+/// the Grid header, row pads, the "Tetrad" version line under the grid and the ⋮ menu's
+/// Mappings row.
 const GOLDEN: [u64; 14] = [
-    0x244a269a1ff1c58e,
-    0xacb4daf7d2f4cb2d,
-    0x244a269a1ff1c58e,
+    0x5eebe101183a94f5,
+    0x8688253d3486ea14,
+    0x5eebe101183a94f5,
     0x5962cb401c8355e5,
     0x2e5a5be15edbadeb,
     0x99c0ffaf2c64adc5,
-    0x244a269a1ff1c58e,
-    0x1377eade186805f0,
-    0x520cc05e7c925e2d,
-    0x244a269a1ff1c58e,
-    0x69048b73fb7ea096,
-    0x13b2fc624f3b10b2,
-    0x244a269a1ff1c58e,
-    0x069d9155fb86d830,
+    0x5eebe101183a94f5,
+    0xdc1b88eb44a8db2e,
+    0xded61ce19598389b,
+    0x5eebe101183a94f5,
+    0xf4ab940c2530f24e,
+    0x24e689891d9b8516,
+    0x5eebe101183a94f5,
+    0x62b3ee9ce0f822c3,
 ];
 
 fn start() -> UiState {

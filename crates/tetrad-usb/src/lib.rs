@@ -23,7 +23,7 @@ pub mod bootstrap;
 pub mod host;
 #[cfg(feature = "host")]
 pub mod release;
-#[cfg(feature = "host")]
+#[cfg(feature = "stock-bootstrap")]
 pub mod stock;
 
 pub const REPORT_BYTES: usize = 128;

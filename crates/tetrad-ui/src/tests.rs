@@ -7383,25 +7383,23 @@ fn a_capture_block_shows_its_device_type_and_the_badge() {
     let (frame, x, y) = render(Some(CaptureDevice::Pedal), false);
     let at = |frame: &Frame, dx: i32, dy: i32| frame.pixel((x + dx) as u32, (y + dy) as u32);
     assert_eq!(at(&frame, 0, 32), tetrad_assets::block::DRIVE, "outline");
-    assert_eq!(
-        at(&frame, 31, 34),
-        Palette::STOCK.text,
-        "the pedal's big knob"
-    );
-    // Badge disc at tile (−5, 47): a bright stripe of its right half.
-    assert_eq!(at(&frame, 9, 55), Palette::STOCK.text, "badge");
+    // Badge disc at tile (−5, 45): solid centre dot of the capture badge at (7, 57).
+    assert_eq!(at(&frame, 7, 57), Palette::STOCK.text, "badge");
     let (dim, ..) = render(Some(CaptureDevice::Pedal), true);
     assert_eq!(
-        at(&dim, 9, 55),
+        at(&dim, 7, 57),
         Palette::STOCK.text.mix(Palette::STOCK.canvas, 208)
     );
     let (plain, ..) = render(None, false);
     assert_eq!(at(&plain, 0, 32), tetrad_assets::block::NEUTRAL);
-    assert_eq!(at(&plain, 9, 55), Palette::STOCK.canvas, "no badge");
-    assert_ne!(
-        at(&plain, 31, 34),
-        Palette::STOCK.text,
-        "NC.png has no knob there"
+    assert_eq!(at(&plain, 7, 57), Palette::STOCK.canvas, "no badge");
+    // Pedal capture draws the NcPedal glyph instead of the plain NeuralCapture glyph.
+    let glyph_differs = (16..48)
+        .flat_map(|dy| (16..48).map(move |dx| (dx, dy)))
+        .any(|(dx, dy)| at(&frame, dx, dy) != at(&plain, dx, dy));
+    assert!(
+        glyph_differs,
+        "pedal capture must draw its own device glyph"
     );
 }
 

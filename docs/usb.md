@@ -38,6 +38,13 @@ cd tetrad
 cargo build --locked --release -p tetrad-usb --features host
 ```
 
+Add `--features stock-bootstrap` (which includes `host`) if you also want the `bootstrap` command
+for installing Tetrad onto a stock CorOS unit over USB:
+
+```sh
+cargo build --locked --release -p tetrad-usb --features stock-bootstrap
+```
+
 The tool is then `target/release/tetrad-usb`.
 
 It uses [hidapi](https://github.com/libusb/hidapi). On Linux it needs `libudev` (on NixOS:
@@ -50,7 +57,7 @@ It uses [hidapi](https://github.com/libusb/hidapi). On Linux it needs `libudev` 
 | `tetrad-usb screenshot -o screen.png` | Saves the screen of the unit as a PNG. |
 | `tetrad-usb log` | Prints the recent notices of the unit. |
 | `tetrad-usb install [DIR]` | Sends a signed Tetrad release (local folder or `--channel stable|nightly` from GitHub) to a unit that already runs Tetrad. |
-| `tetrad-usb bootstrap [DIR]` | Installs Tetrad onto a stock CorOS 4.1.0/4.1.1 unit over USB (local folder or `--channel stable|nightly` from GitHub), with optional pre-staged SSH key or password. |
+| `tetrad-usb bootstrap [DIR]` | Installs Tetrad onto a stock CorOS 4.1.0/4.1.1 unit over USB (local folder or `--channel stable|nightly` from GitHub), with optional pre-staged SSH key or password. Requires `--features stock-bootstrap`. |
 | `tetrad-usb ext ID JSON` | Sends a JSON message to an extension and prints its reply (see below). |
 
 ### Desktop GUI (`installer/`)

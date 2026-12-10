@@ -8,13 +8,18 @@
 //! (`scripts/launcher/tetrad-bootstrap.sh`).
 
 use std::collections::BTreeMap;
+#[cfg(feature = "stock-bootstrap")]
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "stock-bootstrap")]
 use flate2::Compression;
+#[cfg(feature = "stock-bootstrap")]
 use flate2::write::GzEncoder;
+#[cfg(feature = "stock-bootstrap")]
 use md5::Md5;
 use sha2::Sha256;
+#[cfg(feature = "stock-bootstrap")]
 use tetrad_services::ssh::{SshError, validate_password_hash, validate_public_key};
 use tetrad_services::updater::tetrad::{
     Channel, FILES, MANIFEST, MAX_BINARY_BYTES, Manifest, SIGNATURE, TRUSTED_KEY, TetradUpdateError,
@@ -22,12 +27,15 @@ use tetrad_services::updater::tetrad::{
 use thiserror::Error;
 
 /// The pure-POSIX one-shot boot installer staged as `/etc/init.d/S79tetrad-install`.
+#[cfg(feature = "stock-bootstrap")]
 pub const BOOTSTRAP_SCRIPT: &str = include_str!("../../../scripts/launcher/tetrad-bootstrap.sh");
 
+#[cfg(feature = "stock-bootstrap")]
 const TAR_BLOCK: usize = 512;
 pub(crate) const MAX_SCRIPT_BYTES: u64 = 256 << 10;
 pub(crate) const MAX_MANIFEST_BYTES: u64 = 64 << 10;
 /// Hard cap on `.pub` key files read by CLI or desktop installer (64 KiB).
+#[cfg(feature = "stock-bootstrap")]
 pub const MAX_SSH_KEY_FILE_BYTES: u64 = 64 << 10;
 
 #[derive(Debug, Error)]
@@ -36,6 +44,7 @@ pub enum BootstrapError {
     Io(PathBuf, std::io::Error),
     #[error(transparent)]
     Update(#[from] TetradUpdateError),
+    #[cfg(feature = "stock-bootstrap")]
     #[error(transparent)]
     Ssh(#[from] SshError),
     #[error("invalid manifest: {0}")]
@@ -46,18 +55,22 @@ pub enum BootstrapError {
     HashMismatch(String),
     #[error("{0} is not a 32-bit ARM Linux ELF binary (build with qc-dev/build-arm.sh)")]
     NotArmElf(PathBuf),
+    #[cfg(feature = "stock-bootstrap")]
     #[error("tar entry path `{0}` is too long for ustar")]
     PathTooLong(String),
+    #[cfg(feature = "stock-bootstrap")]
     #[error("gzip encode failed: {0}")]
     Gzip(std::io::Error),
     #[error("no installable {0} release found on GitHub")]
     NoRelease(&'static str),
+    #[cfg(feature = "stock-bootstrap")]
     #[error("OS random number generator failed: {0}")]
     Random(String),
 }
 
 /// Generates 12 cryptographically random salt bytes from the operating system CSPRNG on all
 /// platforms (Linux, macOS and Windows).
+#[cfg(feature = "stock-bootstrap")]
 pub fn random_salt() -> Result<[u8; 12], BootstrapError> {
     let mut salt = [0u8; 12];
     getrandom::fill(&mut salt).map_err(|e| BootstrapError::Random(e.to_string()))?;
@@ -66,6 +79,7 @@ pub fn random_salt() -> Result<[u8; 12], BootstrapError> {
 
 /// Optional SSH credentials pre-staged during USB bootstrap. SSH remains OFF after install until
 /// the user enables it in Settings > Tetrad > SSH.
+#[cfg(feature = "stock-bootstrap")]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BootstrapCredentials {
     /// Validated single-line OpenSSH public keys.
@@ -74,6 +88,7 @@ pub struct BootstrapCredentials {
     pub password_hash: Option<String>,
 }
 
+#[cfg(feature = "stock-bootstrap")]
 impl BootstrapCredentials {
     pub fn add_public_key(&mut self, raw: &str) -> Result<(), BootstrapError> {
         let info = validate_public_key(raw)?;
@@ -316,6 +331,7 @@ pub fn load_unsigned_release(
 ///
 /// The archive contains no rootfs image so `sysupdate_run.sh` stops at Step 6 (exit 212) before
 /// formatting the inactive partition or flipping `p3`.
+#[cfg(feature = "stock-bootstrap")]
 pub fn build_update_bin(
     release: &VerifiedRelease,
     creds: &BootstrapCredentials,
@@ -386,10 +402,12 @@ pub fn build_update_bin(
 }
 
 /// Minimal `ustar` writer supporting regular files, directories and symlinks with BusyBox 1.23.1.
+#[cfg(feature = "stock-bootstrap")]
 struct TarBuilder {
     buf: Vec<u8>,
 }
 
+#[cfg(feature = "stock-bootstrap")]
 impl TarBuilder {
     fn new() -> Self {
         Self { buf: Vec::new() }
@@ -470,15 +488,19 @@ impl TarBuilder {
     }
 }
 
+#[cfg(feature = "stock-bootstrap")]
 fn write_field(header: &mut [u8; TAR_BLOCK], offset: usize, bytes: &[u8]) {
     header[offset..offset + bytes.len()].copy_from_slice(bytes);
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "stock-bootstrap")]
     use std::io::Read;
 
+    #[cfg(feature = "stock-bootstrap")]
     use flate2::read::GzDecoder;
+    #[cfg(feature = "stock-bootstrap")]
     use tetrad_services::ssh::hash_password;
 
     use super::*;
@@ -527,6 +549,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(feature = "stock-bootstrap")]
     #[test]
     fn build_update_bin_produces_valid_gzip_tar_with_symlinks_channel_and_manifest() {
         let release = VerifiedRelease {
