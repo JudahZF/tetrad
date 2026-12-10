@@ -24,8 +24,8 @@ bootloader and DSP firmware, and it reads the stock data files from your own uni
 Your presets sound the same. At every boot you choose Tetrad or stock CorOS.
 
 > [!WARNING]
-> Tetrad is alpha software. It is not made, endorsed or supported by Neural DSP Technologies. Read
-> [Before you install](#before-you-install) first.
+> Tetrad comes with no warranty. You use it at your own risk. It is not made, endorsed or
+> supported by Neural DSP Technologies. Read [Before you install](#before-you-install) first.
 
 ## What it looks like
 
@@ -197,9 +197,12 @@ Details: [docs/launcher.md](docs/launcher.md#recovery).
 - **The SSH install needs root SSH access** to the unit. Tetrad does not give you this access.
   The USB install does not need it.
 - **It can void your warranty.** Neural DSP does not support modified units.
-- **It is alpha software.** A bug can stop audio, lose a setting or need a recovery from the SD
-  card. Make a backup of your presets first. A full backup of the SD card is safer, but you must
-  open the unit to make it.
+- **There is no warranty.** Tetrad is free software, provided "as is". You use it at your own
+  risk. The authors are not liable for a damaged or unusable unit, lost presets or other loss.
+  See sections 15 and 16 of the [LICENSE](LICENSE).
+- **A bug can still happen.** It can stop audio, lose a setting or need a recovery from the SD
+  card. Make a backup first: [docs/backup.md](docs/backup.md) tells you how to back up and
+  recover your unit.
 - **No stock files are included.** Tetrad reads the stock firmware files, data and device keys
   from your unit at run time. This repository contains no Neural DSP code, firmware, assets or
   keys.

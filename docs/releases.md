@@ -10,11 +10,10 @@ by `.github/workflows/release.yml` in the same way.
 
 ## Policy
 
-- **Stable** is tested on a unit before the tag. Tetrad is alpha software: test your rig with
-  it before a gig.
+- **Stable** is tested on a unit before the tag. Test your rig with it before a gig.
 - **Nightly** is the newest `main`, built with no test on a unit. It can stop the sound, fail to
   start or have bugs that a stable does not have. Do not use it on stage. Keep a backup of your
-  library ([support.md](support.md)).
+  library ([backup.md](backup.md)).
 - The launcher protects both in the same way: a binary that does not start three times in a
   row is turned off, and the unit starts stock CorOS ([launcher.md](launcher.md)).
 - The default channel is stable. A unit with no channel setting, or with a setting that it does

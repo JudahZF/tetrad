@@ -109,9 +109,9 @@ UPDATE TETRAD on the unit. During a Tetrad or CorOS install, the unit refuses a 
 cable, without opening the unit or setting up SSH first. This install is tested from start to
 end on the stock test unit (one original Quad Cortex without the ESS codec).
 
-Tetrad is alpha software. Before you start, read
-[Before you install](../README.md#before-you-install): make a backup of your presets, and a
-modified unit can lose its warranty. Install only on an original Quad Cortex without the ESS
+Tetrad comes with no warranty. Before you start, read
+[Before you install](../README.md#before-you-install): make a backup
+([backup.md](backup.md)), and a modified unit can lose its warranty. Install only on an original Quad Cortex without the ESS
 codec.
 
 1. Close Cortex Control on your computer so it does not compete for the USB HID interface.
