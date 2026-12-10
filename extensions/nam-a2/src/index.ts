@@ -3,7 +3,7 @@
 // An A2 file is a `SlimmableContainer`: the same amp trained at several sizes, each a WaveNet
 // submodel with the largest share of a host's CPU it is for (`max_value`, ascending; the last
 // is 1). NeuralAmpModelerCore (MIT, © Steven Atkinson) defines it in `NAM/container.cpp`. A
-// host picks one size. The QC plays the smallest, A2-Lite (3 channels, about a quarter of one
+// host picks one size. The QC plays the smallest, A2-Lite (3 channels, about a fifth of one
 // DSP core): A2-Full (8 channels) needs more DSP memory and CPU than one core has.
 //
 // The WaveNet code is the Neural Amp Modeler A1 extension's (`extensions/nam`), which reads
