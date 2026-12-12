@@ -200,7 +200,7 @@ CPU and memory. On the test unit:
 | WaveNet nano | below 25% | 57 KB |
 | WaveNet feather | about 48% | 115 KB |
 | WaveNet lite | about 75% | 129 KB |
-| A2-Lite | about 29% (estimate) | 112 KB |
+| A2-Lite | about 20% (estimate) | 92 KB |
 
 Lite needs most of a core: put it in a row whose core is otherwise light, or the preset does not
 fit (as with a heavy stock amp). The trainer's **standard** size needs more DSP memory than one

@@ -8,6 +8,7 @@ use qcdsp::{
     Block, Channels, Processor,
     device::{
         Generated, Heap, KernelMap, Layout, VolumeTemplate,
+        frame::Order,
         template::{STOCK_DESTROY, STOCK_INIT, STOCK_PARCELS},
     },
     examples,
@@ -504,90 +505,131 @@ fn arena_lifecycle(block: &Block, samples: u32, heap: Heap) {
     }
 }
 
-/// A two-array WaveNet network (IR 3): init takes the DM arena (bank, frame buffers, rings) and
-/// the PM weights arena and writes the packed weights; process runs the frame kernels in SIMD
-/// and matches the host reference past the longest dilation; recovery clears the history;
-/// destroy frees both heaps.
-#[test]
-fn network_block_runs_its_frame_kernels() {
-    let block = examples::wavenet(&[
-        examples::WavenetArray {
-            input: 1,
-            channels: 4,
-            head: 2,
-            head_bias: false,
-            dilations: vec![1, 2, 4, 8],
-        },
-        examples::WavenetArray {
-            input: 4,
-            channels: 2,
-            head: 1,
-            head_bias: true,
-            dilations: vec![1, 2, 16],
-        },
-    ])
-    .unwrap();
-    for byte_state in [false, true] {
-        let mut h = Harness::new(&block, byte_state);
-        let arena = h.layout.arena.expect("a network has an arena");
-        let weights = h.layout.weights().expect("and weights");
-        let plan = h.layout.network.clone().unwrap().plan;
-        h.call(h.generated.entries.init, 0, 0, Some(STOCK_INIT));
-        assert_eq!(
-            h.heap_calls,
-            [
-                (HEAP_MALLOC, 0, arena.bytes()),
-                (HEAP_MALLOC, 1, weights.bytes())
-            ]
-        );
-        for (word, value) in plan.weights.iter().enumerate() {
-            let stored = h.memory.map.peek(WEIGHTS + 4 * word as u32).unwrap();
-            assert_eq!(stored, value.to_bits(), "weight {word}");
-        }
-
-        let mut twin = Processor::new(block.clone()).unwrap();
-        for (index, value) in [(0, 0.6_f32), (1, 0.3)] {
-            h.call(
-                h.generated.entries.set_parameter,
-                index,
-                value.to_bits(),
-                None,
-            );
-            let p = &block.parameters()[index as usize];
-            twin.set_parameter(index as usize, p.min + value * (p.max - p.min))
-                .unwrap();
-        }
-        // 40 calls pass the longest history (2 × 16 samples) many times over.
-        let mut peak = 0f32;
-        for frame in 0..48 {
-            if frame == 40 {
-                h.call(h.generated.entries.recovery, 0, 0, None);
-                twin.reset();
-            }
-            let input = h.write_input(frame);
-            let expected = input[0].map(|x| twin.process_sample(x));
-            peak = expected.iter().fold(peak, |peak, v| peak.max(v.abs()));
-            h.call(h.generated.entries.process, IO, 0, None);
-            check_output(&h, &[expected, expected], block.name(), frame);
-        }
-        assert!(peak > 0.01, "the network makes a signal: peak {peak}");
-        let destroy = h
-            .generated
-            .entries
-            .destroy
-            .expect("a network frees its heaps");
-        h.call(destroy, 0, 0, Some(STOCK_DESTROY));
-        let base = h.arena.unwrap().0;
-        assert_eq!(
-            h.heap_calls[2..],
-            [(HEAP_FREE, 1, WEIGHTS), (HEAP_FREE, 0, base)]
-        );
+/// A NAM trainer-style WaveNet array: kernel 3, tanh, a 1×1 head.
+fn trainer_array(
+    input: usize,
+    channels: usize,
+    head: usize,
+    head_bias: bool,
+    dilations: &[usize],
+) -> examples::WavenetArray {
+    examples::WavenetArray {
+        input,
+        channels,
+        kernel: 3,
+        activation: qcdsp::Activation::Tanh,
+        head,
+        head_kernel: 1,
+        head_bias,
+        dilations: dilations.to_vec(),
     }
 }
 
-/// The less common kernel paths: a convolution that accumulates into its output, a fused
-/// condition on a one-term convolution (its loads need instructions of their own), odd channel
-/// counts, relu, hardtanh and a leaky relu, and a gain.
+/// WaveNet networks (IR 3): init takes the DM arena (bank, frame buffers, rings) and the PM
+/// weights arena and writes the packed weights; process runs the frame kernels in SIMD and
+/// matches the host reference past the longest history; recovery clears the history; destroy
+/// frees both heaps. Two trainer-style arrays of 6 and 3 channels run time-major, one of 3
+/// channels with long dilations channel-major; an A2-style array (3 channels, kernel 6, odd
+/// dilations, leaky ReLU, a 16-tap head) runs channel-major with its activation and head sum
+/// fused.
+#[test]
+fn network_block_runs_its_frame_kernels() {
+    let a2 = examples::WavenetArray {
+        input: 1,
+        channels: 3,
+        kernel: 6,
+        activation: qcdsp::Activation::LeakyRelu {
+            negative_slope: 0.01,
+        },
+        head: 1,
+        head_kernel: 16,
+        head_bias: true,
+        dilations: vec![1, 3, 7, 17, 41],
+    };
+    let networks = [
+        (
+            vec![trainer_array(1, 3, 1, true, &[1, 2, 4, 8, 16, 32, 64])],
+            Order::ChannelMajor,
+        ),
+        (
+            vec![
+                trainer_array(1, 6, 3, false, &[1, 2, 4, 8]),
+                trainer_array(6, 3, 1, true, &[1, 2, 16]),
+            ],
+            Order::TimeMajor,
+        ),
+        (vec![a2], Order::ChannelMajor),
+    ];
+    for (arrays, order) in networks {
+        let block = examples::wavenet(&arrays).unwrap();
+        for byte_state in [false, true] {
+            run_network(&block, order, byte_state);
+        }
+    }
+}
+
+fn run_network(block: &Block, order: Order, byte_state: bool) {
+    let mut h = Harness::new(block, byte_state);
+    let arena = h.layout.arena.expect("a network has an arena");
+    let weights = h.layout.weights().expect("and weights");
+    let plan = h.layout.network.clone().unwrap().plan;
+    assert_eq!(plan.order, order);
+    h.call(h.generated.entries.init, 0, 0, Some(STOCK_INIT));
+    assert_eq!(
+        h.heap_calls,
+        [
+            (HEAP_MALLOC, 0, arena.bytes()),
+            (HEAP_MALLOC, 1, weights.bytes())
+        ]
+    );
+    for (word, value) in plan.weights.iter().enumerate() {
+        let stored = h.memory.map.peek(WEIGHTS + 4 * word as u32).unwrap();
+        assert_eq!(stored, value.to_bits(), "weight {word}");
+    }
+
+    let mut twin = Processor::new(block.clone()).unwrap();
+    for (index, value) in [(0, 0.6_f32), (1, 0.3)] {
+        h.call(
+            h.generated.entries.set_parameter,
+            index,
+            value.to_bits(),
+            None,
+        );
+        let p = &block.parameters()[index as usize];
+        twin.set_parameter(index as usize, p.min + value * (p.max - p.min))
+            .unwrap();
+    }
+    // 40 calls pass the longest history (205 samples) several times over, and wrap every ring.
+    let mut peak = 0f32;
+    for frame in 0..48 {
+        if frame == 40 {
+            h.call(h.generated.entries.recovery, 0, 0, None);
+            twin.reset();
+        }
+        let input = h.write_input(frame);
+        let expected = input[0].map(|x| twin.process_sample(x));
+        peak = expected.iter().fold(peak, |peak, v| peak.max(v.abs()));
+        h.call(h.generated.entries.process, IO, 0, None);
+        let name = format!("{} ({order:?})", block.name());
+        check_output(&h, &[expected, expected], &name, frame);
+    }
+    assert!(peak > 0.01, "the network makes a signal: peak {peak}");
+    let destroy = h
+        .generated
+        .entries
+        .destroy
+        .expect("a network frees its heaps");
+    h.call(destroy, 0, 0, Some(STOCK_DESTROY));
+    let base = h.arena.unwrap().0;
+    assert_eq!(
+        h.heap_calls[2..],
+        [(HEAP_FREE, 1, WEIGHTS), (HEAP_FREE, 0, base)]
+    );
+}
+
+/// The less common kernel paths (channel-major): a convolution that accumulates into its
+/// output, a fused condition on a one-term convolution, odd channel counts, relu, hardtanh and
+/// a leaky relu, and a gain.
 #[test]
 fn network_kernels_cover_accumulate_and_short_convolutions() {
     use qcdsp::{Activation, BlockBuilder, Category, NetworkBuilder, Parameter};
@@ -615,7 +657,8 @@ fn network_kernels_cover_accumulate_and_short_convolutions() {
         a,
         b,
         2,
-        3,
+        // A long history: channel-major then needs fewer DM words than time-major.
+        100,
         (0..18).map(|n| n as f32 * 0.05 - 0.4).collect(),
         None,
         false,
@@ -643,6 +686,10 @@ fn network_kernels_cover_accumulate_and_short_convolutions() {
     let block = dsp.finish(output).unwrap();
     for byte_state in [false, true] {
         let mut h = Harness::new(&block, byte_state);
+        assert_eq!(
+            h.layout.network.as_ref().unwrap().plan.order,
+            Order::ChannelMajor
+        );
         h.call(h.generated.entries.init, 0, 0, Some(STOCK_INIT));
         h.call(
             h.generated.entries.set_parameter,
@@ -669,6 +716,9 @@ fn network_kernels_cover_accumulate_and_short_convolutions() {
 #[test]
 fn failed_network_allocation_frees_nothing() {
     let block = examples::wavenet(&[examples::WavenetArray {
+        kernel: 3,
+        activation: qcdsp::Activation::Tanh,
+        head_kernel: 1,
         input: 1,
         channels: 2,
         head: 1,

@@ -24,6 +24,10 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Changed
 
+- **Neural Amp Modeler A2** blocks (A2-Lite) use about a third less DSP CPU and less DSP memory:
+  an estimated 20% of a core (was 29%) and 92 KB (was 112 KB). More of them fit on a core, and
+  next to heavier blocks. They sound the same. The new DSP code is not yet measured on a unit.
+  Neural Amp Modeler A1 blocks do not change.
 - Device blocks now use original Tetrad vector icons on a 24 px grid instead of stock-matched
   redraws.
 - `tetrad-usb bootstrap` (first-time stock CorOS USB install) is now behind the optional
