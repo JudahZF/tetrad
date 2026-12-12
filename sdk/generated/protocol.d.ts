@@ -81,7 +81,7 @@ export type Operation =
 
 /** Host → runner. */
 export type HostMessage =
-  /** Starts the read/register-only activation phase. Sent once, first. */
+  /** Starts registration. Setup can reserve resources but cannot call the device. */
   | {
     type: "activate";
     protocol: number;
@@ -122,7 +122,7 @@ export type RunnerMessage =
     type: "activated";
     registrations: Registrations;
   }
-  /** A host call. `scope` is `None` for read-only activation-context calls. */
+  /** A host call. The host rejects calls without an active handler scope. */
   | {
     type: "request";
     id: number;
