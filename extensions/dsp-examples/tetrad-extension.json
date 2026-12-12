@@ -1,9 +1,9 @@
 {
   "id": "tetrad.dsp-examples",
   "name": "DSP Examples",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Seven small DSP blocks from the qcdsp examples: gain, two drives, tremolo, a slapback delay, a 187 ms echo (its memory comes from the DSP heap) and an envelope filter. Use them to try DSP blocks on your unit. The synth is now the Sweep Synth extension.",
-  "api": 2,
+  "api": 10,
   "blocks": [
     {
       "id": "gain",

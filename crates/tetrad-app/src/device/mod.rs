@@ -1062,6 +1062,8 @@ pub struct Device<P: Platform> {
     queue: VecDeque<Event>,
     /// [`Self::step`] drains [`Self::queue`]: a preset load waits as [`Self::held_load`].
     draining: bool,
+    /// Capture nested reducer and effect failures for the current runner request.
+    extension_result: Option<Result<(), String>>,
     /// (O) The newest preset load of this pass that has not run yet ([`load::HeldLoad`]).
     held_load: Option<load::HeldLoad>,
     /// A frame was requested in this pass.
@@ -1157,6 +1159,7 @@ impl<P: Platform> Device<P> {
             timers: BTreeMap::new(),
             queue: VecDeque::new(),
             draining: false,
+            extension_result: None,
             held_load: None,
             present: false,
             disk_space_at: None,
@@ -1481,6 +1484,7 @@ impl<P: Platform> Device<P> {
             let label = Label::of(&event);
             self.probe.set_phase(Phase::Reduce);
             self.probe.enter();
+            let extension_input = extensions::events::input(&event);
             let effects = self.reduce(event);
             let received = control
                 .then(|| self.bridges.control.last_received())
@@ -1495,6 +1499,16 @@ impl<P: Platform> Device<P> {
                 });
             self.probe.set_phase(Phase::Apply);
             self.apply(effects);
+            if let Some(backend) = self.platform.extensions() {
+                let observed =
+                    self.bridges
+                        .extensions
+                        .observe(extension_input, &self.state, backend);
+                if observed.reservations_changed || !observed.effects.is_empty() {
+                    let effects = self.extensions(|_, _, _| observed);
+                    self.apply(Ok::<_, DeviceError>(effects));
+                }
+            }
             lap.add(&mut self.last_phases.apply);
         }
         self.draining = false;
@@ -1551,6 +1565,7 @@ impl<P: Platform> Device<P> {
         self.sync_voice_notes();
         let at = self.probe.leave(Label::text("sync_voice_notes"));
         self.probe.enter_at(at);
+        self.push_link_preset();
         self.sync_views();
         let at = self.probe.leave(Label::text("sync_views"));
         lap.end(at, &mut self.last_phases.views);
@@ -1835,9 +1850,8 @@ impl<P: Platform> Device<P> {
                 effects
             }
             Event::Midi { byte, at } => self.bridges.midi.on_din_byte(byte, at, state)?,
-            Event::Extensions(command) => {
-                self.extensions(|extensions, backend, _| extensions.on_ui(command, backend))
-            }
+            Event::Extensions(command) => self
+                .extensions(|extensions, backend, state| extensions.on_ui(command, state, backend)),
             Event::Mappings(command) => self.mapping_command(command),
             Event::Custom(command) => self.custom_command(command),
             Event::Remote(call) => {
@@ -2389,9 +2403,8 @@ impl<P: Platform> Device<P> {
             return Err(DeviceError::Unavailable(refused));
         }
         let effects = match handoff {
-            ui::Handoff::Extensions(command) => {
-                self.extensions(|extensions, backend, _| extensions.on_ui(command, backend))
-            }
+            ui::Handoff::Extensions(command) => self
+                .extensions(|extensions, backend, state| extensions.on_ui(command, state, backend)),
             ui::Handoff::Mappings(command) => self.mapping_command(command),
             ui::Handoff::Custom(command) => self.custom_command(command),
             ui::Handoff::Theme(id) => self.set_theme(id),
@@ -2516,12 +2529,19 @@ impl<P: Platform> Device<P> {
         Ok(slots)
     }
 
+    fn record_extension_error(&mut self, error: impl std::fmt::Display) {
+        if let Some(result @ Ok(())) = &mut self.extension_result {
+            *result = Err(error.to_string());
+        }
+    }
+
     /// Executes a reducer result; an error becomes a notice.
     fn apply(&mut self, effects: Result<Vec<Effect>, impl Into<DeviceError>>) {
         match effects {
             Ok(effects) => effects.into_iter().for_each(|effect| self.execute(effect)),
             Err(error) => {
                 let error = error.into();
+                self.record_extension_error(&error);
                 self.health.record(&error);
                 self.notice(error.subsystem(), error.to_string());
             }
@@ -2548,6 +2568,7 @@ impl<P: Platform> Device<P> {
 
     fn run_effect(&mut self, effect: Effect) {
         if let Some(refused) = self.options.refusal(&effect) {
+            self.record_extension_error(refused);
             self.notice(Subsystem::Platform, format!("bring-up refused {refused}"));
             if let Some(input) = bringup::phantom_input(&effect) {
                 let clears = jacks::refuse_phantom(&mut self.state, input);
@@ -3251,7 +3272,8 @@ impl<P: Platform> Device<P> {
             self.bridges.ui.unshown();
         }
         self.report(presented);
-        for effect in self.bridges.leds.update(&self.state) {
+        let hints = self.bridges.extensions.led_hints();
+        for effect in self.bridges.leds.update_with_hints(&self.state, hints) {
             self.execute(effect);
         }
         match self.bridges.leds.blink_deadline(self.state.now) {
@@ -3263,6 +3285,7 @@ impl<P: Platform> Device<P> {
     fn report<T>(&mut self, result: Result<T, DeviceError>) -> Option<T> {
         result
             .map_err(|error| {
+                self.record_extension_error(&error);
                 self.health.record(&error);
                 self.notice(error.subsystem(), error.to_string());
             })
@@ -3288,6 +3311,11 @@ impl<P: Platform> Device<P> {
         for key in &outcome.storage_changed {
             extensions.save_storage(key, backend);
         }
+        self.finish_extension_step(outcome)
+    }
+
+    fn finish_extension_step(&mut self, outcome: extensions::Outcome) -> Vec<Effect> {
+        let extensions = &mut self.bridges.extensions;
         let community = outcome
             .community_changed
             .then(|| extensions.community_sources());
@@ -3313,6 +3341,23 @@ impl<P: Platform> Device<P> {
             self.link_event(extension, value);
         }
         let mut effects = outcome.effects;
+        if let Some(mut request) = outcome.request {
+            use tetrad_extensions::protocol::{CallResult, ErrorCode};
+            self.extension_result = Some(Ok(()));
+            if let Some((method, params)) = request.operation.take() {
+                request.result = extensions::domains::run(self, method, &params);
+            }
+            for effect in effects.drain(..) {
+                self.execute(effect);
+                if matches!(self.extension_result, Some(Err(_))) {
+                    break;
+                }
+            }
+            if let Some(Err(reason)) = self.extension_result.take() {
+                request.result = CallResult::error(ErrorCode::Failed, reason);
+            }
+            return self.extensions(|bridge, backend, _| bridge.complete(request, backend));
+        }
         for fired in &outcome.triggers {
             let step = (self.bridges.mappings).on_extension(fired, &self.state, self.clock.now());
             effects.extend(self.mapping_step(step));

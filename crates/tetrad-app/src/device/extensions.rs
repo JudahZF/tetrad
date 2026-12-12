@@ -8,14 +8,20 @@
 //! declare triggers, and each accepted firing goes to the device as a [`FiredTrigger`] in
 //! [`Outcome::triggers`].
 //!
-//! Lifecycle per installation: disabled → starting (read/register-only activation) → running →
+//! Lifecycle per installation: disabled → starting (registration only) → running →
 //! faulted or disabled. MIDI channel reservations come from a committed activation and stay
 //! while the installation is enabled, also when it faults, so a dead runner never lets its
 //! channel fall through to native actions. Messages on a reserved channel without a running
 //! session are dropped.
 
+pub(super) mod domains;
+pub(super) mod events;
+mod targets;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
+use tetrad_extensions::manifest::Manifest;
+use tetrad_extensions::protocol::Subscription;
+use tetrad_ui::{ExtensionConfirmation, ExtensionWidget};
 
 use serde_json::{Value as Json, json};
 use tetrad_engine::{Column, Row, Site as EngineSite, Slot};
@@ -23,7 +29,7 @@ use tetrad_extensions::host::RunnerOutput;
 use tetrad_extensions::protocol::{
     AssetText, Binding, BlockPublish, BuildOutcome, CallResult, ControlChange, ControlKind,
     ErrorCode, Event, ExtensionInfo, HostMessage, LogLevel, MAX_TRIGGER_LABEL, MAX_TRIGGERS,
-    MidiEvent, PROTOCOL_VERSION, PUBLISH_BLOCK, Pair, Registrations, RunnerMessage, Site,
+    MidiEvent, Operation as Op, PROTOCOL_VERSION, Pair, Registrations, RunnerMessage, Site,
     TriggerSpec,
 };
 use tetrad_midi::{Channel, MidiMessage, U7};
@@ -67,8 +73,8 @@ pub trait ExtensionBackend {
     fn send(&mut self, key: &str, message: &HostMessage) -> Result<(), String>;
     /// Kills the runner; its exit still arrives as [`RunnerOutput::Exited`].
     fn stop(&mut self, key: &str);
-    /// Queues store or repository work; its result arrives as [`ExtensionInput::Job`].
-    fn submit(&mut self, job: ExtensionJob);
+    /// True when another result will arrive. False when this replaces queued work.
+    fn submit(&mut self, job: ExtensionJob) -> Result<bool, &'static str>;
 }
 
 /// Platform input for this bridge.
@@ -87,17 +93,51 @@ enum Runner {
     Thread(tetrad_extensions::host::RunnerThread),
 }
 
+/// A full queue blocks only the reader thread. Limit the total wire bytes
+/// too, so a series of generated blocks cannot fill every slot with 4 MiB.
+#[derive(Default)]
+struct RunnerInbox {
+    state: std::sync::Mutex<RunnerQueue>,
+    space: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct RunnerQueue {
+    messages: VecDeque<(ExtensionInput, usize)>,
+    bytes: usize,
+    closed: bool,
+}
+
+impl RunnerInbox {
+    fn push(&self, input: ExtensionInput, bytes: usize) {
+        let limit = tetrad_extensions::protocol::MAX_FRAME;
+        let mut queue = self.state.lock().unwrap();
+        while !queue.closed && (queue.messages.len() == INPUT_QUEUE || bytes > limit - queue.bytes)
+        {
+            queue = self.space.wait(queue).unwrap();
+        }
+        if !queue.closed {
+            queue.bytes += bytes;
+            queue.messages.push_back((input, bytes));
+        }
+    }
+}
+
 /// The standard backend: one `tetrad extension-runner` child process per extension
 /// (`program` is the running binary), or a thread runner for tests.
 pub struct LocalBackend {
     program: Option<PathBuf>,
     runners: HashMap<String, Runner>,
     next_run: u64,
-    jobs: Option<std::sync::mpsc::Sender<ExtensionJob>>,
-    /// Bounded: a runner that floods output blocks its own reader thread (and so its own
-    /// stdout) instead of growing the device program's memory.
-    sender: std::sync::mpsc::SyncSender<ExtensionInput>,
-    received: std::sync::mpsc::Receiver<ExtensionInput>,
+    jobs: Option<super::extension_jobs::Worker>,
+    inbox: std::sync::Arc<RunnerInbox>,
+}
+
+impl Drop for LocalBackend {
+    fn drop(&mut self) {
+        self.inbox.state.lock().unwrap().closed = true;
+        self.inbox.space.notify_all();
+    }
 }
 
 impl LocalBackend {
@@ -112,64 +152,45 @@ impl LocalBackend {
     }
 
     fn new(program: Option<PathBuf>) -> Self {
-        let (sender, received) = std::sync::mpsc::sync_channel(INPUT_QUEUE);
         Self {
             program,
             runners: HashMap::new(),
             next_run: 0,
             jobs: None,
-            sender,
-            received,
+            inbox: Default::default(),
         }
     }
 
     /// Runs store and repository jobs on a worker thread over the store at `root`.
-    pub fn with_worker<F>(mut self, root: PathBuf, mut fetch: F) -> Self
+    pub fn with_worker<F>(mut self, root: PathBuf, fetch: F) -> Self
     where
         F: tetrad_extensions::repository::Fetch + Send + 'static,
     {
-        let (jobs, inbox) = std::sync::mpsc::channel::<ExtensionJob>();
-        let results = self.sender.clone();
-        std::thread::spawn(move || {
-            let store = tetrad_extensions::store::Store::open(&root);
-            while let Ok(first) = inbox.recv() {
-                // A burst of `storage.set` (one per CC of a pedal sweep) becomes one write.
-                if matches!(first, ExtensionJob::SaveStorage { .. }) {
-                    std::thread::sleep(STORAGE_HOLD);
-                }
-                let batch: Vec<ExtensionJob> =
-                    std::iter::once(first).chain(inbox.try_iter()).collect();
-                // A later save of the same storage makes an earlier one pointless: it is
-                // answered without a write, so a flood of `storage.set` costs one write.
-                let superseded: Vec<bool> = (0..batch.len())
-                    .map(|i| match &batch[i] {
-                        ExtensionJob::SaveStorage { key, .. } => batch[i + 1..].iter().any(
-                            |later| matches!(later, ExtensionJob::SaveStorage { key: k, .. } if k == key),
-                        ),
-                        _ => false,
-                    })
-                    .collect();
-                for (job, superseded) in batch.into_iter().zip(superseded) {
-                    let result = match &store {
-                        _ if superseded => JobResult::Saved(Ok(())),
-                        Ok(store) => super::extension_jobs::run(store, &mut fetch, job),
-                        Err(error) => JobResult::Saved(Err(format!("extension store: {error}"))),
-                    };
-                    if results.send(ExtensionInput::Job(result)).is_err() {
-                        return;
-                    }
-                }
-            }
-        });
-        self.jobs = Some(jobs);
+        self.jobs = Some(super::extension_jobs::Worker::spawn(root, fetch));
         self
     }
 
-    /// Moves runner output to `out`.
+    /// Reserve a slot for store results even when runners flood their queues.
     pub fn drain(&mut self, out: &mut Vec<super::platform::Input>) {
-        // A bounded share per device pass: a flooding runner delays only itself.
-        let inputs = self.received.try_iter().take(MAX_DRAIN);
-        out.extend(inputs.map(super::platform::Input::Extension));
+        use super::platform::Input;
+        if let Some(worker) = &self.jobs
+            && let Ok(result) = worker.results.try_recv()
+        {
+            out.push(Input::Extension(ExtensionInput::Job(result)));
+        }
+        let mut queue = self.inbox.state.lock().unwrap();
+        if queue.messages.is_empty() {
+            return;
+        }
+        for _ in 1..MAX_DRAIN {
+            let Some((input, bytes)) = queue.messages.pop_front() else {
+                break;
+            };
+            queue.bytes -= bytes;
+            out.push(Input::Extension(input));
+        }
+        drop(queue);
+        self.inbox.space.notify_all();
     }
 }
 
@@ -178,14 +199,17 @@ impl ExtensionBackend for LocalBackend {
         self.stop(key);
         self.next_run += 1;
         let run = self.next_run;
-        let sender = self.sender.clone();
+        let inbox = self.inbox.clone();
         let owner = key.to_owned();
-        let sink = move |output| {
-            let _ = sender.send(ExtensionInput::Runner {
-                key: owner.clone(),
-                run,
-                output,
-            });
+        let sink = move |output, bytes| {
+            inbox.push(
+                ExtensionInput::Runner {
+                    key: owner.clone(),
+                    run,
+                    output,
+                },
+                bytes,
+            );
         };
         let runner = match &self.program {
             Some(program) => {
@@ -226,16 +250,8 @@ impl ExtensionBackend for LocalBackend {
         }
     }
 
-    fn submit(&mut self, job: ExtensionJob) {
-        let sent = self
-            .jobs
-            .as_ref()
-            .is_some_and(|jobs| jobs.send(job).is_ok());
-        if !sent {
-            let refused = JobResult::Saved(Err("no extension worker".into()));
-            // The device thread is the only receiver: never block it on its own queue.
-            let _ = self.sender.try_send(ExtensionInput::Job(refused));
-        }
+    fn submit(&mut self, job: ExtensionJob) -> Result<bool, &'static str> {
+        self.jobs.as_ref().ok_or("no extension worker")?.submit(job)
     }
 }
 
@@ -323,7 +339,14 @@ struct Session {
     scopes: HashMap<u64, u64>,
     /// Events sent and not yet answered with `Done`.
     in_flight: usize,
-    backlog: VecDeque<Event>,
+    backlog: VecDeque<(u64, Event, usize)>,
+    backlog_bytes: usize,
+    last_tap: Option<std::time::Duration>,
+    widgets: Vec<ExtensionWidget>,
+    confirm: Option<ExtensionConfirmation>,
+    notes: Vec<(Channel, U7)>,
+    last_page: Option<std::time::Duration>,
+    leds: domains::LedHints,
     /// USB request IDs of [`Event::Usb`] events in the backlog, in order.
     usb_waiting: VecDeque<u32>,
     /// The USB request ID of each open [`Event::Usb`] scope.
@@ -448,19 +471,28 @@ impl Entry {
     }
 }
 
-/// Runner outputs and job results waiting for the device.
-const INPUT_QUEUE: usize = 1024;
-/// How long the store worker holds a storage save to collect later ones.
-const STORAGE_HOLD: std::time::Duration = std::time::Duration::from_millis(300);
+/// Runner outputs waiting for the device. The inbox also has a wire byte limit.
+const INPUT_QUEUE: usize = 128;
 /// Runner outputs and job results the device takes in one pass.
 const MAX_DRAIN: usize = 64;
 /// Command buttons one extension may register.
 const MAX_COMMANDS: usize = 16;
 
+/// Completed synchronously at the Device borrow boundary, before the next event.
+#[derive(Debug)]
+pub(super) struct Commit {
+    pub key: String,
+    pub run: u64,
+    pub id: u64,
+    pub operation: Option<(Op, Json)>,
+    pub result: CallResult,
+}
+
 /// Work the device does for the bridge after a call.
 #[derive(Debug, Default)]
 pub struct Outcome {
     pub effects: Vec<Effect>,
+    pub(super) request: Option<Commit>,
     /// Storage of these installations changed and should be saved.
     pub storage_changed: Vec<String>,
     /// Reservations changed: the MIDI controller needs [`Extensions::reserved_channels`].
@@ -529,6 +561,8 @@ pub struct Extensions {
     generation: u64,
     next_scope: u64,
     repositories: Repositories,
+    grants: Vec<String>,
+    observations: events::Observations,
     /// Set by every device step that reaches this bridge; [`Self::view`] is built again only
     /// then, not on every pass.
     pub(in crate::device) view_stale: bool,
@@ -545,6 +579,7 @@ struct Repositories {
     catalogs: HashMap<SourceId, Catalog>,
     source_status: HashMap<SourceId, String>,
     pending_trust: Option<(SourceId, PublicKey)>,
+    reviews: VecDeque<JobResult>,
     /// Installed records by key; the source of truth for [`Installation`]s.
     records: BTreeMap<String, Loaded>,
     jobs: usize,
@@ -714,10 +749,9 @@ impl Extensions {
 
     /// Channels (bit `n` = channel index `n`) reserved by enabled installations.
     pub fn reserved_channels(&self) -> u16 {
-        // Only a running extension holds its channels; a stopped or faulted one gives them
-        // back to native MIDI.
+        // Never reinterpret messages meant for a crashed runner as native actions.
         (self.slots.values())
-            .filter(|slot| slot.installation.enabled && slot.state == RunState::Running)
+            .filter(|slot| slot.installation.enabled)
             .flat_map(|slot| &slot.registrations.midi_channels)
             .fold(0, |mask, &channel| mask | 1 << (channel - 1))
     }
@@ -735,8 +769,7 @@ impl Extensions {
         };
         let holders: Vec<String> = (self.slots.iter())
             .filter(|(_, slot)| {
-                slot.state == RunState::Running
-                    && slot.registrations.midi_channels.contains(&native)
+                slot.installation.enabled && slot.registrations.midi_channels.contains(&native)
             })
             .map(|(key, _)| key.clone())
             .collect();
@@ -744,6 +777,9 @@ impl Extensions {
             let reason =
                 format!("MIDI channel {native} is now the QC's own MIDI channel; choose another");
             self.fault(&key, reason, backend, &mut outcome);
+            if let Some(slot) = self.slots.get_mut(&key) {
+                slot.registrations.midi_channels.retain(|&ch| ch != native);
+            }
         }
         outcome
     }
@@ -767,6 +803,12 @@ impl Extensions {
                 id: slot.installation.id.clone(),
                 version: slot.installation.version.clone(),
             },
+            targets: self
+                .repositories
+                .records
+                .get(key)
+                .map(|r| r.installed.current.manifest.targets.clone())
+                .unwrap_or_default(),
             config: slot.installation.config.clone(),
         };
         let started = backend
@@ -780,6 +822,13 @@ impl Extensions {
                     scopes: HashMap::new(),
                     in_flight: 0,
                     backlog: VecDeque::new(),
+                    backlog_bytes: 0,
+                    last_tap: None,
+                    widgets: vec![],
+                    confirm: None,
+                    notes: vec![],
+                    last_page: None,
+                    leds: Default::default(),
                     usb_waiting: VecDeque::new(),
                     usb_scopes: HashMap::new(),
                     remote_waiting: VecDeque::new(),
@@ -806,12 +855,22 @@ impl Extensions {
             return;
         };
         if let Some(mut session) = slot.session.take() {
+            outcome.effects.push(Effect::Present);
             let _ = backend.send(key, &HostMessage::Stop);
             backend.stop(key);
             outcome
                 .remote_replies
                 .extend(session.remote_orphans("disabled"));
             outcome.ble_replies.extend(session.ble_orphans("disabled"));
+            outcome
+                .effects
+                .extend(session.notes.drain(..).map(|(channel, key)| {
+                    Effect::ExtensionMidiOut(MidiMessage::NoteOff {
+                        channel,
+                        key,
+                        velocity: U7::MIN,
+                    })
+                }));
             outcome.usb_replies.extend(session.orphans("disabled"));
         }
         slot.end_session(None);
@@ -864,7 +923,7 @@ impl Extensions {
         outcome
     }
 
-    /// New configuration: the session restarts with it (no seamless reconfiguration in v1).
+    /// New configuration: the session restarts with it.
     pub fn set_config(
         &mut self,
         key: &str,
@@ -1058,6 +1117,8 @@ impl Extensions {
     /// A preset load: every open scope becomes stale and running sessions hear about it.
     pub fn preset_loaded(&mut self, backend: &mut dyn ExtensionBackend) -> Outcome {
         self.generation += 1;
+        self.observations = events::Observations::default();
+        self.clear_confirmations();
         let mut outcome = Outcome::default();
         let keys: Vec<String> = self.slots.keys().cloned().collect();
         for key in keys {
@@ -1113,22 +1174,22 @@ impl Extensions {
             return;
         };
         if session.in_flight >= IN_FLIGHT || !session.backlog.is_empty() {
-            if let Event::Midi {
-                message: MidiEvent::ControlChange { channel, controller, .. },
-            } = event
-                && let Some(held) = session.backlog.iter_mut().find(|held| {
-                    matches!(held, Event::Midi { message: MidiEvent::ControlChange { channel: c, controller: n, .. } }
-                        if *c == channel && *n == controller)
-                })
+            let bytes = serde_json::to_vec(&event).map_or(usize::MAX, |v| v.len());
+            if let Some((generation, last, size)) = session.backlog.back()
+                && *generation == self.generation
+                && events::replaceable(last, &event)
             {
-                *held = event;
+                session.backlog_bytes -= *size;
+                session.backlog.pop_back();
+            }
+            if session.backlog.len() >= BACKLOG
+                || session.backlog_bytes.saturating_add(bytes) > 512 * 1024
+            {
+                self.fault(key, "extension input overflow".into(), backend, outcome);
                 return;
             }
-            if session.backlog.len() >= BACKLOG {
-                self.fault(key, "MIDI input overflow".into(), backend, outcome);
-                return;
-            }
-            session.backlog.push_back(event);
+            session.backlog_bytes += bytes;
+            session.backlog.push_back((self.generation, event, bytes));
             return;
         }
         self.next_scope += 1;
@@ -1150,11 +1211,21 @@ impl Extensions {
             return;
         };
         if let Some(mut session) = slot.session.take() {
+            outcome.effects.push(Effect::Present);
             backend.stop(key);
             outcome
                 .remote_replies
                 .extend(session.remote_orphans(&reason));
             outcome.ble_replies.extend(session.ble_orphans(&reason));
+            outcome
+                .effects
+                .extend(session.notes.drain(..).map(|(channel, key)| {
+                    Effect::ExtensionMidiOut(MidiMessage::NoteOff {
+                        channel,
+                        key,
+                        velocity: U7::MIN,
+                    })
+                }));
             outcome.usb_replies.extend(session.orphans(&reason));
         }
         slot.end_session(Some(&reason));
@@ -1245,7 +1316,31 @@ impl Extensions {
                 method,
                 params,
             } => {
-                let result = self.call(key, scope, &method, params, state, outcome);
+                use serde::{
+                    Deserialize,
+                    de::value::{Error, StrDeserializer},
+                };
+                let Ok(method) = Op::deserialize(StrDeserializer::<Error>::new(&method)) else {
+                    let result = CallResult::error(ErrorCode::UnknownMethod, "unknown operation");
+                    if let Err(error) = backend.send(key, &HostMessage::Response { id, result }) {
+                        self.fault(key, format!("send failed: {error}"), backend, outcome);
+                    }
+                    return;
+                };
+                let deferred = domains::deferred(method);
+                let args = deferred.then(|| params.clone());
+                let result = self.call(key, scope, method, params, state, outcome);
+                if matches!(result, CallResult::Ok(_)) && (deferred || !outcome.effects.is_empty())
+                {
+                    outcome.request = Some(Commit {
+                        key: key.into(),
+                        run: self.slots[key].session.as_ref().expect("active runner").run,
+                        id,
+                        operation: args.map(|p| (method, p)),
+                        result,
+                    });
+                    return;
+                }
                 if let Err(error) = backend.send(key, &HostMessage::Response { id, result }) {
                     self.fault(key, format!("send failed: {error}"), backend, outcome);
                 }
@@ -1290,12 +1385,13 @@ impl Extensions {
                     outcome.ble_replies.push(BleReply { request, result });
                 }
                 while session.in_flight < IN_FLIGHT {
-                    let Some(event) = session.backlog.pop_front() else {
+                    let Some((generation, event, bytes)) = session.backlog.pop_front() else {
                         break;
                     };
                     self.next_scope += 1;
                     let scope = self.next_scope;
-                    session.open(scope, self.generation, &event);
+                    session.backlog_bytes -= bytes;
+                    session.open(scope, generation, &event);
                     if let Err(error) = backend.send(key, &HostMessage::Event { scope, event }) {
                         self.fault(key, format!("send failed: {error}"), backend, outcome);
                         return;
@@ -1316,6 +1412,31 @@ impl Extensions {
         }
     }
 
+    pub(super) fn complete(
+        &mut self,
+        request: Commit,
+        backend: &mut dyn ExtensionBackend,
+    ) -> Outcome {
+        let mut out = Outcome::default();
+        let key = &request.key;
+        if self
+            .slots
+            .get(key)
+            .and_then(|s| s.session.as_ref())
+            .is_some_and(|s| s.run == request.run)
+            && let Err(error) = backend.send(
+                key,
+                &HostMessage::Response {
+                    id: request.id,
+                    result: request.result,
+                },
+            )
+        {
+            self.fault(key, format!("send failed: {error}"), backend, &mut out);
+        }
+        out
+    }
+
     /// Channel claims must be in range, requested in the manifest, free of other enabled
     /// installations' claims and not the fixed native channel. Triggers need their capability
     /// and must follow the declaration rules.
@@ -1326,6 +1447,48 @@ impl Extensions {
         native_channel: Option<u8>,
     ) -> Result<(), String> {
         let slot = &self.slots[key];
+        let manifest = self
+            .repositories
+            .records
+            .get(key)
+            .map(|r| &r.installed.current.manifest);
+        if let Some(m) = manifest
+            && registrations
+                .commands
+                .iter()
+                .any(|id| !m.commands.iter().any(|c| &c.id == id))
+        {
+            return Err("command was not declared in the manifest".into());
+        }
+        if registrations.subscriptions.len() > 9 {
+            return Err("too many subscriptions".into());
+        }
+        for (i, event) in registrations.subscriptions.iter().enumerate() {
+            let required = match event {
+                Subscription::SceneChanged => Capability::ScenesRead,
+                Subscription::TempoChanged | Subscription::ModeChanged => {
+                    Capability::PerformanceRead
+                }
+                Subscription::Meters => Capability::MetersRead,
+                Subscription::Footswitch | Subscription::Knob | Subscription::Expression => {
+                    Capability::InputsRead
+                }
+                Subscription::Widget | Subscription::Confirmed => continue,
+            };
+            if !manifest.is_some_and(|m| m.has(required))
+                || registrations.subscriptions[..i].contains(event)
+            {
+                return Err(format!("invalid subscription: {event:?}"));
+            }
+        }
+        if registrations
+            .commands
+            .iter()
+            .enumerate()
+            .any(|(i, id)| registrations.commands[..i].contains(id))
+        {
+            return Err("a command is registered twice".into());
+        }
         if registrations.commands.len() > MAX_COMMANDS {
             return Err(format!("registers more than {MAX_COMMANDS} commands"));
         }
@@ -1365,6 +1528,9 @@ impl Extensions {
             return Err(format!("declares more than {MAX_TRIGGERS} triggers"));
         }
         for (i, trigger) in triggers.iter().enumerate() {
+            if manifest.is_some_and(|m| !m.triggers.iter().any(|t| t.id == trigger.id)) {
+                return Err("trigger not declared in manifest".into());
+            }
             if !trigger.is_valid() || triggers[..i].iter().any(|t| t.id == trigger.id) {
                 return Err(format!(
                     "trigger {:?} is not valid or not unique",
@@ -1393,20 +1559,19 @@ impl Extensions {
         Ok(())
     }
 
-    /// One host call. Device-scoped reads work without a scope; every write needs an open
-    /// scope from the current preset generation.
+    /// Setup registers handlers. All device calls require an active handler.
     fn call(
         &mut self,
         key: &str,
         scope: Option<u64>,
-        method: &str,
+        method: Op,
         params: Json,
         state: &State,
         outcome: &mut Outcome,
     ) -> CallResult {
         let generation = self.generation;
         let slot = self.slots.get_mut(key).expect("checked");
-        if scope.is_none() && slot.state == RunState::Running {
+        if scope.is_none() || slot.state != RunState::Running {
             // Unscoped calls outside activation have no handler deadline, so a detached chain
             // of them could keep the device loop busy without end.
             return CallResult::error(
@@ -1443,19 +1608,119 @@ impl Extensions {
                 format!("the manifest does not request {what}"),
             )
         };
+        let record = self.repositories.records.get(key);
+        let session = slot.session.as_mut().expect("active handler");
+        if let Some((required, mutates)) = domains::permission(method) {
+            if !record.is_some_and(|r| r.installed.current.manifest.has(required)) {
+                return deny(&format!("{required:?}"));
+            }
+            if (method == Op::ScenesValues && !capabilities.controls_read)
+                || (matches!(method, Op::ScenesSetParameterMode | Op::ScenesSetBypassMode)
+                    && !capabilities.controls_edit)
+            {
+                return deny(if mutates {
+                    "controlsEdit"
+                } else {
+                    "controlsRead"
+                });
+            }
+            if mutates && let Err(error) = write() {
+                return error;
+            }
+            if method == Op::PerformanceSetLed {
+                let result = domains::set_led(&mut session.leds, generation, &params);
+                if matches!(result, CallResult::Ok(_)) {
+                    outcome.effects.push(Effect::Present);
+                }
+                return result;
+            }
+            if domains::deferred(method) {
+                return CallResult::Ok(Json::Null);
+            }
+            return match domains::call(method, &params, state, &mut session.last_tap) {
+                Ok((value, actions)) => {
+                    outcome
+                        .effects
+                        .extend(actions.into_iter().map(Effect::ExtensionAction));
+                    CallResult::Ok(value)
+                }
+                Err(error) => error,
+            };
+        }
         match method {
-            "controls.list" => {
+            Op::TargetsAssigned | Op::TargetsSet => {
+                let Some(record) = record else {
+                    return deny("targets");
+                };
+                let specs = &record.installed.current.manifest.targets;
+                let data = targets::Assignments::read(state);
+                let resolve = |spec| data.as_ref()?.resolve(spec, record, &self.grants, state);
+                if method == Op::TargetsAssigned {
+                    let ids = specs
+                        .iter()
+                        .filter(|s| resolve(s).is_some())
+                        .map(|s| &s.id)
+                        .collect::<Vec<_>>();
+                    return CallResult::Ok(json!(ids));
+                }
+                if let Err(error) = write() {
+                    return error;
+                }
+                let Some(binding) = specs
+                    .iter()
+                    .find(|s| params["id"] == s.id)
+                    .and_then(resolve)
+                else {
+                    return CallResult::error(ErrorCode::Unresolved, "target is not assigned");
+                };
+                let (method, args) = match binding.control {
+                    ControlKind::Bypass => {
+                        (Op::ControlsSetBypass, json!({"bypassed":params["value"]}))
+                    }
+                    ControlKind::Parameter { .. } => (Op::ControlsSet, params),
+                };
+                match edit(method, &binding, &args, state) {
+                    Ok(action) => {
+                        outcome.effects.push(Effect::ExtensionAction(action));
+                        CallResult::Ok(Json::Null)
+                    }
+                    Err(error) => error,
+                }
+            }
+            Op::ControlsList => {
                 if !capabilities.controls_read {
                     return deny("controlsRead");
                 }
-                CallResult::Ok(controls_list(state))
+                let limit = match params.get("limit") {
+                    None => 64,
+                    Some(n) => match n.as_u64() {
+                        Some(n @ 1..=64) => n as usize,
+                        _ => {
+                            return CallResult::error(
+                                ErrorCode::InvalidParams,
+                                "limit must be 1..64",
+                            );
+                        }
+                    },
+                };
+                CallResult::Ok(control_page(state, limit, params["parameters"] == true))
             }
-            "controls.set" | "controls.setBypass" | "controls.toggleBypass" => {
+            Op::ControlsSet | Op::ControlsSetBypass | Op::ControlsToggleBypass => {
                 if !capabilities.controls_edit {
                     return deny("controlsEdit");
                 }
                 if let Err(refused) = write() {
                     return refused;
+                }
+                if params["revision"]
+                    .as_str()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    != Some(state.current.revision())
+                {
+                    return CallResult::error(
+                        ErrorCode::Conflict,
+                        "the preset changed. Read the control again",
+                    );
                 }
                 let Some(binding) = params
                     .get("binding")
@@ -1471,15 +1736,12 @@ impl Extensions {
                     Err(refused) => refused,
                 }
             }
-            "ble.notify" => {
+            Op::BleNotify => {
+                if let Err(error) = write() {
+                    return error;
+                }
                 if !capabilities.ble {
                     return deny("ble");
-                }
-                if scope_generation.is_none() {
-                    return CallResult::error(
-                        ErrorCode::NotRunning,
-                        "notify needs a handler scope",
-                    );
                 }
                 if !self.app_listening {
                     return CallResult::Ok(Json::Bool(false));
@@ -1489,7 +1751,7 @@ impl Extensions {
                 outcome.ble_events.push((id, value));
                 CallResult::Ok(Json::Bool(true))
             }
-            "midi.send" => {
+            Op::MidiSend => {
                 if !capabilities.midi_send {
                     return deny("midiSend");
                 }
@@ -1500,21 +1762,37 @@ impl Extensions {
                     .ok()
                     .and_then(midi_message)
                 {
-                    Some(
-                        message @ (MidiMessage::ControlChange { .. }
-                        | MidiMessage::ProgramChange { .. }),
-                    ) => {
+                    Some(message) => {
+                        if let MidiMessage::NoteOn {
+                            channel,
+                            key,
+                            velocity,
+                        }
+                        | MidiMessage::NoteOff {
+                            channel,
+                            key,
+                            velocity,
+                        } = message
+                        {
+                            session.notes.retain(|pair| *pair != (channel, key));
+                            if matches!(message, MidiMessage::NoteOn { .. }) && velocity != U7::MIN
+                            {
+                                if session.notes.len() >= 128 {
+                                    return CallResult::error(
+                                        ErrorCode::LimitExceeded,
+                                        "too many active notes",
+                                    );
+                                }
+                                session.notes.push((channel, key));
+                            }
+                        }
                         outcome.effects.push(Effect::ExtensionMidiOut(message));
                         CallResult::Ok(Json::Null)
                     }
-                    Some(_) => CallResult::error(
-                        ErrorCode::Unsupported,
-                        "only CC and PC output is supported",
-                    ),
                     None => CallResult::error(ErrorCode::InvalidParams, "not a valid MIDI message"),
                 }
             }
-            "storage.get" | "storage.set" | "storage.delete" => {
+            Op::StorageGet | Op::StorageSet | Op::StorageDelete => {
                 if !capabilities.storage {
                     return deny("storage");
                 }
@@ -1529,14 +1807,14 @@ impl Extensions {
                 }
                 let storage = &mut slot.installation.storage;
                 match method {
-                    "storage.get" => {
+                    Op::StorageGet => {
                         CallResult::Ok(storage.get(name).cloned().unwrap_or(Json::Null))
                     }
                     _ => {
                         if let Err(refused) = write() {
                             return refused;
                         }
-                        let previous = if method == "storage.set" {
+                        let previous = if method == Op::StorageSet {
                             let value = params.get("value").cloned().unwrap_or(Json::Null);
                             storage.insert(name.to_owned(), value)
                         } else {
@@ -1558,7 +1836,53 @@ impl Extensions {
                     }
                 }
             }
-            "ui.setStatus" => {
+            Op::UiPage | Op::UiNotice | Op::UiConfirm => {
+                if let Err(error) = write() {
+                    return error;
+                }
+                if method == Op::UiPage {
+                    let Some(widgets) = widgets(&params["widgets"]) else {
+                        return CallResult::error(ErrorCode::InvalidParams, "invalid widget page");
+                    };
+                    if session.last_page.is_some_and(|last| {
+                        state.now.saturating_sub(last) < std::time::Duration::from_millis(50)
+                    }) {
+                        return CallResult::error(
+                            ErrorCode::LimitExceeded,
+                            "page updates are limited to 20 Hz",
+                        );
+                    }
+                    session.last_page = Some(state.now);
+                    session.widgets = widgets;
+                    return CallResult::Ok(Json::Null);
+                }
+                let field = if method == Op::UiConfirm {
+                    "message"
+                } else {
+                    "text"
+                };
+                let Some(message) = ui_text(&params[field], STATUS_CHARS) else {
+                    return CallResult::error(ErrorCode::InvalidParams, "invalid message");
+                };
+                if method == Op::UiNotice {
+                    outcome
+                        .effects
+                        .push(notice(format!("{}: {message}", slot.installation.name)));
+                    return CallResult::Ok(Json::Null);
+                }
+                if session.confirm.is_some() {
+                    return CallResult::error(ErrorCode::Conflict, "confirmation pending");
+                }
+                self.next_scope += 1;
+                session.confirm = Some(ExtensionConfirmation {
+                    key: key.into(),
+                    name: slot.installation.name.clone(),
+                    message: message.to_owned(),
+                    request: self.next_scope,
+                });
+                CallResult::Ok(json!(self.next_scope.to_string()))
+            }
+            Op::UiSetStatus => {
                 if let Err(refused) = write() {
                     return refused;
                 }
@@ -1577,7 +1901,7 @@ impl Extensions {
                     .collect();
                 CallResult::Ok(Json::Null)
             }
-            "triggers.fire" => {
+            Op::TriggersFire => {
                 if !capabilities.triggers {
                     return deny("triggers");
                 }
@@ -1592,7 +1916,7 @@ impl Extensions {
                     Err(why) => CallResult::error(ErrorCode::InvalidParams, why),
                 }
             }
-            PUBLISH_BLOCK => {
+            Op::BlocksPublish => {
                 if !capabilities.blocks {
                     return deny("blocks");
                 }
@@ -1626,8 +1950,16 @@ impl Extensions {
                         if slot.generated.get(&id) != Some(&ir) {
                             slot.generated.insert(id.clone(), ir.clone());
                             outcome.community_changed = true;
-                            if let Some(key) = slot.installation.install_key() {
+                            if let Some(record) = self.repositories.records.get(key)
+                                && let Some((_, file)) = &slot.building
+                            {
+                                let key = record.installed.key.clone();
                                 outcome.jobs.push(ExtensionJob::SaveGenerated {
+                                    provider_sha256: record.installed.current.sha256.clone(),
+                                    asset_name: file.name.clone(),
+                                    asset_sha256: tetrad_extensions::catalog::sha256_hex(
+                                        file.text.as_bytes(),
+                                    ),
                                     key,
                                     block: id.0,
                                     variant: id.1,
@@ -1646,7 +1978,10 @@ impl Extensions {
                 }
                 CallResult::Ok(Json::Null)
             }
-            _ => CallResult::error(ErrorCode::UnknownMethod, format!("no host method {method}")),
+            _ => CallResult::error(
+                ErrorCode::UnknownMethod,
+                format!("no host method {method:?}"),
+            ),
         }
     }
 
@@ -1952,6 +2287,45 @@ fn fired_trigger(
     })
 }
 
+fn ui_text(value: &Json, limit: usize) -> Option<&str> {
+    value.as_str().filter(|s| {
+        !s.trim().is_empty() && s.chars().count() <= limit && !s.chars().any(char::is_control)
+    })
+}
+
+fn widgets(value: &Json) -> Option<Vec<ExtensionWidget>> {
+    let rows = value.as_array()?;
+    if rows.len() > 16 {
+        return None;
+    }
+    let mut ids = std::collections::HashSet::new();
+    rows.iter()
+        .map(|row| {
+            let kind = row["kind"].as_str()?;
+            if kind == "label" {
+                return Some(ExtensionWidget::Label(
+                    ui_text(&row["text"], STATUS_CHARS)?.to_owned(),
+                ));
+            }
+            let id = ui_text(&row["id"], 32)?;
+            if !ids.insert(id) {
+                return None;
+            }
+            let id = id.to_owned();
+            let label = ui_text(&row["label"], 48)?.to_owned();
+            match kind {
+                "button" => Some(ExtensionWidget::Button { id, label }),
+                "slider" => Some(ExtensionWidget::Slider {
+                    id,
+                    label,
+                    value: row["value"].as_u64().filter(|v| *v <= 100)? as u8,
+                }),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 fn notice(text: String) -> Effect {
     Effect::Notice(Subsystem::Extensions, text)
 }
@@ -2090,6 +2464,10 @@ pub fn protocol_site(site: EngineSite) -> Site {
 
 /// Every deployed block of the loaded preset with its editable numeric parameters.
 fn controls_list(state: &State) -> Json {
+    control_page(state, 64, false)
+}
+
+fn control_page(state: &State, mut limit: usize, parameters_only: bool) -> Json {
     let (Some(current), Some(specs)) = (&*state.current, &state.specs) else {
         return json!([]);
     };
@@ -2112,19 +2490,35 @@ fn controls_list(state: &State) -> Json {
     }
     let blocks: Vec<Json> = (sites.into_iter())
         .filter_map(|site| {
+            if limit == 0 {
+                return None;
+            }
             let instance = layout.instance(site)?;
             let model = specs.model(instance.model.0);
             let parameters: Vec<Json> = (instance.params.iter().enumerate())
                 .filter_map(|(index, value)| {
                     let spec = model?.parameter(index as u32)?;
-                    if spec.kind == tetrad_catalog::ParameterType::String || spec.scale.disabled {
+                    if spec.kind == tetrad_catalog::ParameterType::String
+                        || spec.hidden
+                        || spec.dynamic
+                        || spec.scale.disabled
+                    {
                         return None;
                     }
                     Some(json!({ "index": index, "name": spec.name, "value": value.at(scene) }))
                 })
+                .take(if parameters_only { limit } else { usize::MAX })
                 .collect();
+            if parameters_only && parameters.is_empty() {
+                return None;
+            }
+            limit -= if parameters_only { parameters.len() } else { 1 };
             let mut block = serde_json::to_value(protocol_site(site)).ok()?;
             let fields = block.as_object_mut()?;
+            fields.insert(
+                "revision".into(),
+                json!(state.current.revision().to_string()),
+            );
             fields.insert("model".into(), json!(instance.model.0));
             // The extension API keeps the catalog name, not another extension's display name.
             let name = super::ui::project::block_name(
@@ -2144,12 +2538,7 @@ fn controls_list(state: &State) -> Json {
 }
 
 /// Resolves `binding` against the loaded preset and builds the native edit.
-fn edit(
-    method: &str,
-    binding: &Binding,
-    params: &Json,
-    state: &State,
-) -> Result<Action, CallResult> {
+fn edit(method: Op, binding: &Binding, params: &Json, state: &State) -> Result<Action, CallResult> {
     let unresolved = |why: &str| CallResult::error(ErrorCode::Unresolved, why.to_owned());
     let (Some(current), Some(specs)) = (&*state.current, &state.specs) else {
         return Err(unresolved("no preset is loaded"));
@@ -2160,12 +2549,19 @@ fn edit(
     if instance.model.0 != binding.model {
         return Err(unresolved("a different block is at the site"));
     }
+    if matches!(site, EngineSite::Slot(_)) {
+        domains::grid::check_model(state, binding.model)?;
+    }
     let scene = current.deployment.scene();
     match (method, binding.control) {
-        ("controls.set", ControlKind::Parameter { index }) => {
+        (Op::ControlsSet, ControlKind::Parameter { index }) => {
             let spec = (specs.model(binding.model).and_then(|m| m.parameter(index)))
                 .ok_or_else(|| unresolved("the block has no such parameter"))?;
-            if spec.kind == tetrad_catalog::ParameterType::String || spec.scale.disabled {
+            if spec.kind == tetrad_catalog::ParameterType::String
+                || spec.hidden
+                || spec.dynamic
+                || spec.scale.disabled
+            {
                 return Err(CallResult::error(
                     ErrorCode::Unsupported,
                     "this parameter cannot be set",
@@ -2182,14 +2578,14 @@ fn edit(
                 )),
             }
         }
-        ("controls.setBypass" | "controls.toggleBypass", ControlKind::Bypass) => {
+        (Op::ControlsSetBypass | Op::ControlsToggleBypass, ControlKind::Bypass) => {
             if !matches!(site, EngineSite::Slot(_)) {
                 return Err(CallResult::error(
                     ErrorCode::Unsupported,
                     "only grid blocks can be bypassed",
                 ));
             }
-            let bypassed = if method == "controls.toggleBypass" {
+            let bypassed = if method == Op::ControlsToggleBypass {
                 !instance.bypass.at(scene)
             } else {
                 params
@@ -2223,7 +2619,28 @@ pub fn native_change(action: &Action, state: &State) -> Option<ControlChange> {
         _ => return None,
     };
     let instance = current.deployment.layout().instance(site)?;
+    let model = state
+        .specs
+        .as_ref()
+        .and_then(|specs| specs.model(instance.model.0));
+    let block = super::ui::project::block_name(
+        instance,
+        current.deployment.scene(),
+        state.specs.as_ref(),
+        &BTreeMap::new(),
+        &state.capture_names,
+    )
+    .unwrap_or_default();
+    let parameter = match control {
+        ControlKind::Bypass => None,
+        ControlKind::Parameter { index } => model
+            .and_then(|m| m.parameter(index))
+            .map(|p| p.name.clone()),
+    };
     Some(ControlChange {
+        block,
+        parameter,
+        normalized: value,
         binding: Binding {
             site: protocol_site(site),
             model: instance.model.0,
@@ -2245,8 +2662,11 @@ impl Extensions {
     }
 
     fn submit(&mut self, job: ExtensionJob, backend: &mut dyn ExtensionBackend) {
-        self.repositories.jobs += 1;
-        backend.submit(job);
+        match backend.submit(job) {
+            Ok(true) => self.repositories.jobs += 1,
+            Ok(false) => (),
+            Err(reason) => self.repositories.status = Some(reason.into()),
+        }
     }
 
     fn sync_installations(&mut self, backend: &mut dyn ExtensionBackend) -> Outcome {
@@ -2254,6 +2674,7 @@ impl Extensions {
             .repositories
             .records
             .values()
+            .filter(|r| !r.update_required())
             .map(installation)
             .collect();
         self.set_installations(installations, backend)
@@ -2287,8 +2708,12 @@ impl Extensions {
                 sources,
                 installed,
                 catalogs,
+                grants,
+                pending,
                 problems,
             } => {
+                self.grants = grants;
+                repositories.reviews = pending.into();
                 repositories.loaded = true;
                 repositories.sources = sources;
                 for (source, catalog) in catalogs {
@@ -2308,6 +2733,11 @@ impl Extensions {
                 let outcome = self.sync_installations(backend);
                 self.refresh(backend);
                 outcome
+            }
+            review @ JobResult::Review { .. } => {
+                repositories.status = None;
+                repositories.reviews.push_back(review);
+                Outcome::default()
             }
             JobResult::Refreshed(results) => {
                 for (source, result) in results {
@@ -2404,6 +2834,7 @@ impl Extensions {
     pub fn on_ui(
         &mut self,
         command: ExtensionCommand,
+        state: &State,
         backend: &mut dyn ExtensionBackend,
     ) -> Outcome {
         let mut outcome = Outcome::default();
@@ -2412,6 +2843,130 @@ impl Extensions {
             return outcome;
         }
         match command {
+            ExtensionCommand::SetTarget {
+                key,
+                target,
+                binding,
+            } => {
+                outcome.effects.push(
+                    self.set_target(&key, &target, binding, state, backend)
+                        .unwrap_or_else(|e| notice(e.into())),
+                );
+            }
+            ExtensionCommand::Widget { key, id, value } => {
+                let event = self
+                    .slots
+                    .get(&key)
+                    .and_then(|s| s.session.as_ref())
+                    .and_then(|s| {
+                        s.widgets.iter().find_map(|w| match w {
+                            ExtensionWidget::Button { id: i, .. } if i == &id && value == 100 => {
+                                Some(json!({"id":id}))
+                            }
+                            ExtensionWidget::Slider { id: i, .. } if i == &id && value <= 100 => {
+                                Some(json!({"id":id,"value":value}))
+                            }
+                            _ => None,
+                        })
+                    });
+                if let Some(event) = event {
+                    self.notify_one(&key, Subscription::Widget, event, backend, &mut outcome);
+                }
+            }
+            ExtensionCommand::Confirm {
+                key,
+                request,
+                accept,
+            } => {
+                if let Some(session) = self.slots.get_mut(&key).and_then(|s| s.session.as_mut())
+                    && session
+                        .confirm
+                        .as_ref()
+                        .is_some_and(|c| c.request == request)
+                {
+                    session.confirm = None;
+                    self.notify_one(
+                        &key,
+                        Subscription::Confirmed,
+                        json!({"request":request.to_string(),"accept":accept}),
+                        backend,
+                        &mut outcome,
+                    );
+                }
+            }
+            ExtensionCommand::Review {
+                key,
+                digest,
+                approve,
+            } => {
+                let repo = &mut self.repositories;
+                let Some(JobResult::Review { source, entry, .. }) = repo.reviews.front() else {
+                    return outcome;
+                };
+                let install = InstallKey {
+                    source: source.source.clone(),
+                    id: entry.id.clone(),
+                };
+                if key != install.to_string() || digest != entry.asset.sha256 {
+                    return outcome;
+                }
+                let trusted = repo
+                    .sources
+                    .iter()
+                    .any(|s| s.enabled && s.source == source.source && s.key == source.key)
+                    && repo
+                        .catalogs
+                        .get(&source.source)
+                        .and_then(|c| c.latest(&entry.id))
+                        == Some(entry.as_ref());
+                let Some(JobResult::Review {
+                    source,
+                    entry,
+                    previous,
+                    ..
+                }) = repo.reviews.pop_front()
+                else {
+                    unreachable!()
+                };
+                if approve && trusted {
+                    self.submit(
+                        ExtensionJob::Approve {
+                            source,
+                            entry,
+                            previous,
+                        },
+                        backend,
+                    );
+                } else {
+                    if approve {
+                        repo.status = Some("The repository changed. Refresh and try again.".into());
+                    }
+                    self.submit(ExtensionJob::Discard { key: install }, backend);
+                }
+            }
+            ExtensionCommand::UpdateAll => {
+                let repo = &self.repositories;
+                let updates = repo
+                    .records
+                    .values()
+                    .filter_map(|r| {
+                        let key = &r.installed.key;
+                        let entry = repo.catalogs.get(&key.source)?.latest(&key.id)?;
+                        (entry.version > r.installed.current.manifest.version
+                            && repo
+                                .sources
+                                .iter()
+                                .any(|s| s.enabled && s.source == key.source))
+                        .then(|| key.clone())
+                    })
+                    .collect::<Vec<_>>();
+                if updates.is_empty() {
+                    self.repositories.status = Some("No compatible release".into());
+                }
+                for key in updates {
+                    self.install(&key.source, &key.id, backend);
+                }
+            }
             ExtensionCommand::Refresh => self.refresh(backend),
             ExtensionCommand::Install { source, id } => {
                 let Ok(source) = source.parse::<SourceId>() else {
@@ -2429,6 +2984,9 @@ impl Extensions {
                     return outcome;
                 };
                 if let Some(record) = self.repositories.records.get_mut(&key) {
+                    if record.update_required() {
+                        return outcome;
+                    }
                     record.installed.enabled = enabled;
                     outcome = self.set_enabled(&key, enabled, backend);
                     self.submit(
@@ -2627,7 +3185,7 @@ impl Extensions {
         let repositories = &self.repositories;
         repositories.loaded.then(|| {
             (repositories.records.iter())
-                .filter(|(_, record)| record.installed.enabled)
+                .filter(|(_, record)| !record.update_required() && record.installed.enabled)
                 .map(|(key, record)| (key, &record.installed.current.manifest))
                 .filter(|(_, manifest)| !manifest.themes.is_empty())
                 .map(|(key, manifest)| super::appearance::ExtensionThemes {
@@ -2647,7 +3205,7 @@ impl Extensions {
         repositories.loaded.then(|| {
             let mut names = BTreeMap::new();
             let manifests = (repositories.records.values())
-                .filter(|record| record.installed.enabled)
+                .filter(|record| !record.update_required() && record.installed.enabled)
                 .map(|record| &record.installed.current.manifest);
             for (model, name) in manifests.flat_map(|manifest| &manifest.model_names) {
                 names.entry(*model).or_insert_with(|| name.clone());
@@ -2684,13 +3242,23 @@ impl Extensions {
     }
 
     /// Everything the Extensions pages show.
-    pub fn view(&self, community: &super::community::Installed) -> ExtensionsView {
+    fn has_targets(&self) -> bool {
+        self.repositories
+            .records
+            .values()
+            .any(|r| !r.installed.current.manifest.targets.is_empty())
+    }
+
+    pub fn view(&self, device: &State) -> ExtensionsView {
+        let community = &device.community;
+        let assignments = targets::Assignments::read(device);
         let repositories = &self.repositories;
         let installed = (repositories.records.iter())
             .map(|(key, record)| {
                 let manifest = &record.installed.current.manifest;
                 let slot = self.slots.get(key);
                 let state = match slot.map(|slot| &slot.state) {
+                    _ if record.update_required() => ExtensionState::UpdateRequired,
                     Some(RunState::Starting) => ExtensionState::Starting,
                     Some(RunState::Running) => ExtensionState::Running,
                     Some(RunState::Faulted(reason)) => ExtensionState::Faulted(reason.clone()),
@@ -2741,6 +3309,24 @@ impl Extensions {
                     })
                     .collect();
                 InstalledExtension {
+                    widgets: slot
+                        .and_then(|s| s.session.as_ref())
+                        .map(|s| s.widgets.clone())
+                        .unwrap_or_default(),
+                    permissions: permissions(manifest),
+                    targets: manifest
+                        .targets
+                        .iter()
+                        .map(|spec| tetrad_ui::ExtensionTarget {
+                            id: spec.id.clone(),
+                            label: spec.label.clone(),
+                            bypass: spec.kind == tetrad_extensions::manifest::TargetKind::Bypass,
+                            assigned: assignments
+                                .as_ref()
+                                .and_then(|a| a.resolve(spec, record, &self.grants, device))
+                                .map(|b| targets::display(b, device)),
+                        })
+                        .collect(),
                     key: key.clone(),
                     name: manifest.name.clone(),
                     version: manifest.version.to_string(),
@@ -2817,6 +3403,37 @@ impl Extensions {
             })
             .collect();
         ExtensionsView {
+            pending_review: repositories.reviews.front().and_then(|r| {
+                let JobResult::Review {
+                    source,
+                    entry,
+                    manifest,
+                    ..
+                } = r
+                else {
+                    return None;
+                };
+                Some(tetrad_ui::ExtensionReview {
+                    key: InstallKey {
+                        source: source.source.clone(),
+                        id: entry.id.clone(),
+                    }
+                    .to_string(),
+                    name: manifest.name.clone(),
+                    version: manifest.version.to_string(),
+                    permissions: permissions(manifest),
+                    digest: entry.asset.sha256.clone(),
+                })
+            }),
+            pending_confirm: self
+                .slots
+                .values()
+                .find_map(|s| s.session.as_ref()?.confirm.clone()),
+            target_blocks: if self.has_targets() {
+                targets::blocks(device, self.generation)
+            } else {
+                vec![]
+            },
             installed,
             available,
             sources,
@@ -2830,6 +3447,55 @@ impl Extensions {
             busy: repositories.jobs > 0,
         }
     }
+}
+
+fn permissions(manifest: &Manifest) -> Vec<String> {
+    use Capability::*;
+    let mut access: Vec<String> = manifest
+        .capabilities
+        .iter()
+        .map(|c| {
+            match c {
+                MidiReceive => "Reserve a MIDI channel",
+                MidiSend => "Send MIDI",
+                ControlsRead => "Read all controls",
+                ControlsEdit => "Change all controls",
+                Storage => "Save extension data",
+                Triggers => "Fire mappings",
+                Blocks => "Build DSP blocks",
+                Usb => "Answer USB requests",
+                Remote => "Add a Remote tab",
+                Ble => "Exchange app messages",
+                ScenesRead => "Read scenes",
+                ScenesSelect => "Switch scenes",
+                ScenesEdit => "Edit scenes",
+                PerformanceRead => "Read performance state",
+                PerformanceWrite => "Change performance controls",
+                PresetsRead => "Read the current preset",
+                PresetsLoad => "Load presets",
+                PresetsSave => "Save the current preset",
+                GridRead => "Read the grid",
+                GridEdit => "Edit blocks and routing",
+                LibraryRead => "Browse the library",
+                LibraryEdit => "Rename and copy presets",
+                MetersRead => "Read audio meters",
+                MappingsRead => "Read mappings and Custom",
+                MappingsEdit => "Edit mappings and Custom",
+                InputsRead => "Watch switches, knobs and pedals",
+            }
+            .to_owned()
+        })
+        .collect();
+    if manifest.app.is_some() {
+        access.push("Run a native program".into());
+    }
+    access.extend(
+        manifest
+            .targets
+            .iter()
+            .map(|s| format!("Assigned control: {}", s.label)),
+    );
+    access
 }
 
 fn installation(loaded: &Loaded) -> Installation {
@@ -2885,7 +3551,7 @@ mod tests {
     use super::*;
 
     /// A capture player (parameter 5 `file_name`) and the hidden models every preset holds.
-    const MODELS: &str = "<Models>\
+    pub(super) const MODELS: &str = "<Models>\
 <Category id='14' name='Capture'><Model id='14001' name='Eltron 30' blob='c2'>\
 <Parameter name='A' type='float' min='0' max='1' defaultValue='0'/>\
 <Parameter name='B' type='float' min='0' max='1' defaultValue='0'/>\
@@ -2906,7 +3572,7 @@ mod tests {
 <Parameter name='THRESHOLD' type='float' min='-96' max='0' defaultValue='-60'/></Model></Category>\
 </Models>";
 
-    const REPORT: &str = "<ModuleReport>\
+    pub(super) const REPORT: &str = "<ModuleReport>\
 <Kernel core='0' cpu='0' dm_heap='0' pm_heap='0' sd_heap='0'/>\
 <Kernel core='1' cpu='2' dm_heap='0' pm_heap='0' sd_heap='0'/>\
 <Kernel core='2' cpu='0' dm_heap='0' pm_heap='0' sd_heap='0'/>\
@@ -2916,7 +3582,7 @@ sd_heap='0' dma='0' dm='10' pm='0' sw='100' nw='0' Latency='16'>\
 <Test name='Stimulus High' avg='10'/></Module>\
 </ModuleReport>";
 
-    struct NoFiles;
+    pub(super) struct NoFiles;
 
     impl tetrad_settings::SettingsStorage for NoFiles {
         fn read(&self, _: tetrad_settings::SettingsFileId) -> std::io::Result<Option<Vec<u8>>> {

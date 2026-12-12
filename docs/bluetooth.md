@@ -80,8 +80,13 @@ on the phone or computer too, or that device cannot connect until it pairs again
 The unit has a GATT service for the Tetrad app: the **Tetrad Link**. Over it the app does what the
 Remote page does: add IRs, send and delete extension files (NAM models), use the tabs of
 extensions, download the support file, and every other page of the Remote API (the IR library,
-mappings, footswitch layouts, backups, themes, notices and extensions). It also sends messages to extensions with the `ble`
-capability and gets the events they push ([extensions.md](extensions.md#answer-the-tetrad-app)).
+mappings, footswitch layouts, backups, themes, notices and extensions). It can send messages to
+extensions with the `ble` permission and receive their events
+([extensions.md](extensions.md#answer-the-tetrad-app)).
+
+The Rig tab uses Link preset protocol 2 to edit the live grid, change scenes and save the
+current user preset in place. The phone and unit must agree on the preset version each time
+they connect. Preset editing over Bluetooth has been tested with a simulated unit only.
 
 **The PIN.** While Bluetooth is on, the Host mode line of the Bluetooth page shows the **App
 PIN** (4 digits, new at each start of Bluetooth). The app asks for it once per pairing: the unit
@@ -105,8 +110,12 @@ pairing is done.
 
 | `op` | Fields | Body | Reply |
 | --- | --- | --- | --- |
-| `hello` | | | `tetrad` (version), `protocol` (1), `name`, `authorized` |
+| `hello` | Optional `presetProtocol` (2) | | `tetrad` (version), `protocol` (2), `presetProtocol` (2 or null), `name`, `authorized` |
 | `auth` | `pin` | | `authorized: true`, or an error |
+| `preset` | | | `preset` with the current `loadId` |
+| `preset-edit` | `loadId`, `edit` | | `preset` after the change |
+| `preset-save` | `loadId` | | `preset` after saving |
+| `blocks` | Optional `cursor` | | Up to 32 available models in `blocks` and the `nextCursor` or null |
 | `status` | | | `folder`: the IR saving destination |
 | `ir-upload` | `name` | the IR as the Remote page sends it (mono, 48 kHz, 32-bit float WAV) | `name`, `folder` |
 | `files` | | | `extensions`, as `GET /api/files` ([remote.md](remote.md#extension-files)) |
@@ -116,8 +125,13 @@ pairing is done.
 | `tab-page` | `extension` | | `html` |
 | `tab-call` | `extension`, `message` (JSON) | | `result`: the extension's answer |
 | `support` | | | `name`; the body is the support file (zip) |
-| `extension` | `extension`, `message` (JSON) | | `value`: the answer of the extension's `ctx.ble.onMessage` |
+| `extension` | `extension`, `message` (JSON) | | `value`: the answer of the extension's `ble.request` |
 | `remote` | `method`, `path` | what the page sends | the JSON of the Remote API, or its file or bytes as the body |
+
+For `preset`, `preset-edit`, `preset-save` and `blocks`, request `presetProtocol` 2 in `hello`
+and check for 2 in the reply. Read `preset` before editing or saving. This also starts the
+preset change feed. If the unit changes the preset, a request with the previous `loadId`
+fails. See the [preset protocol](../mobile/docs/preset-protocol.md) for operations and events.
 
 `remote` reaches every request of the Remote API ([remote.md](remote.md)) with the same handlers:
 `path` is the URL path with its query, for example `{"op": "remote", "method": "GET", "path":
@@ -127,7 +141,7 @@ A backup made over the link stays on the unit while Bluetooth or Remote runs, as
 page; it goes when both are off.
 
 Every op except `hello` and `auth` needs the PIN first. An extension pushes an event with
-`scope.ble.notify(value)`; it arrives as a message with no `id`:
+`ble.notify(value)`; it arrives as a message with no `id`:
 `{"event": "extension", "extension": "<id>", "value": …}`.
 
 At 115200 baud the link carries about 8 KB/s: an IR takes a second, a 3 MiB NAM model several

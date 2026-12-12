@@ -196,6 +196,8 @@ pub enum FetchError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RepositoryError {
+    #[error("unsupported extension API {0}")]
+    Unsupported(u32),
     #[error("{url}: {error}")]
     Fetch { url: String, error: FetchError },
     #[error(transparent)]
@@ -263,9 +265,15 @@ pub fn download(
     source: &SourceId,
     entry: &CatalogEntry,
 ) -> Result<Vec<u8>, RepositoryError> {
+    if entry.api != crate::manifest::API_VERSION {
+        return Err(RepositoryError::Unsupported(entry.api));
+    }
     let url = source.asset_url(&entry.asset);
-    // The catalog bounds the size at MAX_PACKAGE, so this fits in usize.
-    let bytes = get(fetch, url.clone(), entry.asset.size as usize)?;
+    let bytes = get(
+        fetch,
+        url.clone(),
+        entry.asset.size.min(crate::package::MAX_PACKAGE as u64) as usize,
+    )?;
     check_asset(&bytes, entry).map_err(|e| match e {
         AssetMismatch::Size => RepositoryError::Size(url),
         AssetMismatch::Hash => RepositoryError::Hash(url),
@@ -281,6 +289,9 @@ pub fn download_app_file(
     entry: &CatalogEntry,
     file: &AppFile,
 ) -> Result<Vec<u8>, RepositoryError> {
+    if entry.api != crate::manifest::API_VERSION {
+        return Err(RepositoryError::Unsupported(entry.api));
+    }
     let asset = catalog::Asset {
         tag: entry.asset.tag.clone(),
         name: Package::app_asset_name(&entry.asset.name, &file.name),
@@ -288,8 +299,11 @@ pub fn download_app_file(
         sha256: file.sha256.clone(),
     };
     let url = source.asset_url(&asset);
-    // The package bounds the size at MAX_APP_FILE, so this fits in usize.
-    let bytes = get(fetch, url.clone(), file.size as usize)?;
+    let bytes = get(
+        fetch,
+        url.clone(),
+        file.size.min(crate::package::MAX_APP_FILE) as usize,
+    )?;
     check_bytes(&bytes, file.size, &file.sha256).map_err(|e| match e {
         AssetMismatch::Size => RepositoryError::Size(url),
         AssetMismatch::Hash => RepositoryError::Hash(url),

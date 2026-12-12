@@ -14,7 +14,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::manifest::{self, API_VERSION, MAX_DESCRIPTION, MAX_NAME, MIN_API_VERSION};
+use crate::manifest::{self, API_VERSION, MAX_DESCRIPTION, MAX_NAME};
 use crate::package::{MAX_PACKAGE, PACKAGE_SUFFIX};
 
 pub const CATALOG_FORMAT: u32 = 1;
@@ -44,7 +44,7 @@ pub struct CatalogEntry {
     pub description: String,
     pub api: u32,
     pub asset: Asset,
-    /// The package brings a native program (`app` in the manifest, API 7). The install page
+    /// The package brings a native program (`app` in the manifest). The install page
     /// warns before the download; the install refuses a package that differs.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub app: bool,
@@ -203,7 +203,7 @@ impl Catalog {
     pub fn latest(&self, id: &str) -> Option<&CatalogEntry> {
         self.extensions
             .iter()
-            .filter(|e| e.id == id && (MIN_API_VERSION..=API_VERSION).contains(&e.api))
+            .filter(|e| e.id == id && e.api == API_VERSION)
             .max_by(|a, b| a.version.cmp(&b.version))
     }
 
@@ -261,7 +261,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     use fmt::Write;
     bytes.iter().fold(String::new(), |mut s, b| {
         let _ = write!(s, "{b:02x}");
@@ -338,8 +338,8 @@ mod tests {
         let catalog = Catalog {
             format: 1,
             extensions: vec![
-                entry("1.2.0", 1),
-                entry("1.10.0", MIN_API_VERSION),
+                entry("2.1.0", 9),
+                entry("1.10.0", API_VERSION),
                 entry("1.9.0", API_VERSION),
                 entry("2.0.0", API_VERSION + 1),
             ],
@@ -348,7 +348,7 @@ mod tests {
         assert_eq!(
             catalog.latest("tetrad.test").unwrap().version.to_string(),
             "1.10.0",
-            "an older API still runs; a newer API is skipped"
+            "only SDK v2 releases are candidates"
         );
         let dup = Catalog {
             format: 1,

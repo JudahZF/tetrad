@@ -7,7 +7,7 @@ use std::path::Path;
 
 use tetrad_ui::*;
 
-const VIEWS: &str = "preset-grid|dir-filter|dir-folder-menu|dir-gain|numeric|params-tabs|params-bypassed|picker-pin|device-info|licences|licence|diagnostics|diag-dsp|diag-fs|diag-usb|send-report|dir-link|dir-media-delete|dir-media-remove|vd-overwrite|vd-delete|dir-category|dir-captures|dir-irs|dir-list|dir-multi|dir-menu|dir-search|dir-recent|favorites|saveas|savedest|copyscene|gigpreset|grid|scenes|gig|presets|draft|params|picker|media|menu|settings|wifi|updates|io|tuner|looper|looper-empty|tempo|capture|keyboard|block|routing|confirm|choice|stomp|diagram|groups|update-ready|update-confirm|update-install|backups|storage|process|ab|picker-amp|vd-presets|vd-menu|expression|media-capture|capture-tab2|capture-save|power|locked|volume|modes|modes-hybrid|modes-add|brightness|bypass|scene-bypass|factory|about|recovery|resetting|io-out|io-usb|io-ret|io-hp|global-eq|midi-out|midi-edit|assign|edit-stomp|notice|gate|exp-range|account|stomp-bar|nc2|nc2-lost|nc2-ab|eq-presets|eq-preset-menu|io-presets|splitter|nc2-saved|pattern|pattern-2|cab|cab-2|cab-missing|restoring|eq|eq-out|eq-type|geq|geq-2|ir|ir-2|nc|nc-missing|dsp-error|synth-filter|parallax-expanded|mini-midi|storage-quarantine|dir-cloud|dir-cloud-empty|cloud-offline|whats-new|backup-name|backup-menu|paste-option|paste-bar|dir-cloud-multi|preset-metadata|upload-overwrite|capture-overwrite|capture-upload-overwrite|upload-failed|upload-done|add-to-grid|dir-media-edit|dir-ir-exists|download-setlist|download-option|upload-status|upload-batch|upload-batch-ask|details|dir-cloud-ir-multi|cpu-status|eq-off|eq-gate-off|extensions|ext-empty|ext-detail|ext-blocks|ext-detail-mid|ext-detail-end|ext-fault|ext-app|ext-settings|ext-remove|ext-sources|ext-trust|map-menu|map-list|map-global|map-detail|map-learn|map-send|map-actions|map-block|map-toggle|map-values|appearance|remote|remote-menu|boot-selector|bluetooth|midi-pedals|midi-pedal-pick|midi-pedal-edit|midi-pedal-list|custom-gig|custom-edit|custom-action|custom-midi-toggle|custom-values|custom-actions|custom-copy|custom-preset|custom-picker|picker-ext";
+const VIEWS: &str = "preset-grid|dir-filter|dir-folder-menu|dir-gain|numeric|params-tabs|params-bypassed|picker-pin|device-info|licences|licence|diagnostics|diag-dsp|diag-fs|diag-usb|send-report|dir-link|dir-media-delete|dir-media-remove|vd-overwrite|vd-delete|dir-category|dir-captures|dir-irs|dir-list|dir-multi|dir-menu|dir-search|dir-recent|favorites|saveas|savedest|copyscene|gigpreset|grid|scenes|gig|presets|draft|params|picker|media|menu|settings|wifi|updates|io|tuner|looper|looper-empty|tempo|capture|keyboard|block|routing|confirm|choice|stomp|diagram|groups|update-ready|update-confirm|update-install|backups|storage|process|ab|picker-amp|vd-presets|vd-menu|expression|media-capture|capture-tab2|capture-save|power|locked|volume|modes|modes-hybrid|modes-add|brightness|bypass|scene-bypass|factory|about|recovery|resetting|io-out|io-usb|io-ret|io-hp|global-eq|midi-out|midi-edit|assign|edit-stomp|notice|gate|exp-range|account|stomp-bar|nc2|nc2-lost|nc2-ab|eq-presets|eq-preset-menu|io-presets|splitter|nc2-saved|pattern|pattern-2|cab|cab-2|cab-missing|restoring|eq|eq-out|eq-type|geq|geq-2|ir|ir-2|nc|nc-missing|dsp-error|synth-filter|parallax-expanded|mini-midi|storage-quarantine|dir-cloud|dir-cloud-empty|cloud-offline|whats-new|backup-name|backup-menu|paste-option|paste-bar|dir-cloud-multi|preset-metadata|upload-overwrite|capture-overwrite|capture-upload-overwrite|upload-failed|upload-done|add-to-grid|dir-media-edit|dir-ir-exists|download-setlist|download-option|upload-status|upload-batch|upload-batch-ask|details|dir-cloud-ir-multi|cpu-status|eq-off|eq-gate-off|extensions|ext-updates|ext-review|ext-confirm|ext-target|ext-parameter|ext-widgets|ext-empty|ext-detail|ext-blocks|ext-detail-mid|ext-detail-end|ext-fault|ext-app|ext-settings|ext-remove|ext-sources|ext-trust|map-menu|map-list|map-global|map-detail|map-learn|map-send|map-actions|map-block|map-toggle|map-values|appearance|remote|remote-menu|boot-selector|bluetooth|midi-pedals|midi-pedal-pick|midi-pedal-edit|midi-pedal-list|custom-gig|custom-edit|custom-action|custom-midi-toggle|custom-values|custom-actions|custom-copy|custom-preset|custom-picker|picker-ext";
 
 fn fixture() -> Result<UiSnapshot, UiError> {
     let mut s = UiSnapshot {
@@ -775,6 +775,72 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
             if view != "ext-empty" {
                 snapshot.extensions = extensions_fixture();
             }
+            if view == "ext-updates" {
+                for extension in &mut snapshot.extensions.installed {
+                    extension.state = ExtensionState::UpdateRequired;
+                    extension.update = Some("2.0.0".into());
+                }
+                snapshot.extensions.status = Some("Updates are available".into());
+            }
+            if view == "ext-review" {
+                snapshot.extensions.pending_review = Some(ExtensionReview {
+                    key: "tetrad-dev/extensions:midi-mapper".into(),
+                    name: "MIDI Mapper".into(),
+                    version: "2.0.0".into(),
+                    permissions: vec!["Receive MIDI".into(), "Select scenes".into()],
+                    digest: "synthetic".into(),
+                });
+            }
+            if view == "ext-confirm" {
+                snapshot.extensions.pending_confirm = Some(ExtensionConfirmation {
+                    key: "tetrad-dev/extensions:midi-mapper".into(),
+                    name: "MIDI Mapper".into(),
+                    request: 1,
+                    message: "Save changes to STUDIO CRUNCH?".into(),
+                });
+            }
+            if matches!(view, "ext-widgets" | "ext-target" | "ext-parameter") {
+                let extension = &mut snapshot.extensions.installed[0];
+                extension.description.clear();
+                extension.update = None;
+                if view == "ext-widgets" {
+                    extension.widgets = vec![
+                        ExtensionWidget::Label("Last message on channel 2".into()),
+                        ExtensionWidget::Button {
+                            id: "reset".into(),
+                            label: "Reset level".into(),
+                        },
+                        ExtensionWidget::Slider {
+                            id: "level".into(),
+                            label: "Level".into(),
+                            value: 65,
+                        },
+                    ];
+                } else {
+                    extension.targets = vec![ExtensionTarget {
+                        id: "mix".into(),
+                        label: "Delay mix".into(),
+                        bypass: false,
+                        assigned: Some("Tape Echo · Mix".into()),
+                    }];
+                    snapshot.extensions.target_blocks = vec![ExtensionTargetBlock {
+                        id: "site-a".into(),
+                        name: "Tape Echo".into(),
+                        location: "Row 1 slot 6".into(),
+                        bypass: true,
+                        parameters: vec![
+                            MappingParameter {
+                                index: 7,
+                                name: "Mix".into(),
+                            },
+                            MappingParameter {
+                                index: 4,
+                                name: "Feedback".into(),
+                            },
+                        ],
+                    }];
+                }
+            }
             if view == "ext-trust" {
                 snapshot.extensions.pending_trust = Some(PendingTrust {
                     repository: "night-owl/footswitch-tools".into(),
@@ -1234,7 +1300,17 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
                 activate(ui, Control::Extension(ExtensionControl::Open(index)));
             };
             match view {
-                "ext-detail" => open(&mut ui, 0),
+                "ext-detail" | "ext-widgets" => open(&mut ui, 0),
+                "ext-target" | "ext-parameter" => {
+                    open(&mut ui, 0);
+                    activate(&mut ui, Control::Extension(ExtensionControl::Target(0)));
+                    if view == "ext-parameter" {
+                        activate(
+                            &mut ui,
+                            Control::Extension(ExtensionControl::TargetBlock(0)),
+                        );
+                    }
+                }
                 "ext-blocks" => open(&mut ui, 4),
                 "ext-detail-mid" => {
                     open(&mut ui, 0);
@@ -3052,8 +3128,11 @@ fn extensions_fixture() -> ExtensionsView {
         enabled: state != ExtensionState::Disabled,
         state,
         update: None,
+        permissions: Vec::new(),
+        targets: Vec::new(),
         duplicates: Vec::new(),
         commands: Vec::new(),
+        widgets: Vec::new(),
         settings: Vec::new(),
         status_lines: Vec::new(),
         blocks: Vec::new(),
@@ -3217,6 +3296,9 @@ fn extensions_fixture() -> ExtensionsView {
             },
         ],
         pending_trust: None,
+        pending_review: None,
+        pending_confirm: None,
+        target_blocks: Vec::new(),
         status: Some("Installed MIDI Mapper 1.2.0".into()),
         busy: false,
     }

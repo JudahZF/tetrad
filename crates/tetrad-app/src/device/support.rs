@@ -86,7 +86,7 @@ impl<P: Platform> Device<P> {
         let wall = self.platform.wall_clock();
         let disk = self.platform.disk_space();
         let services = &self.bridges.services;
-        let extensions = self.bridges.extensions.view(&self.state.community);
+        let extensions = self.bridges.extensions.view(&self.state);
         let context = Context {
             now: self.clock.now(),
             wall,
@@ -399,6 +399,7 @@ fn extensions(context: &Context<'_>) -> String {
     for extension in context.extensions {
         let run = match &extension.state {
             ExtensionState::Disabled => "disabled".to_owned(),
+            ExtensionState::UpdateRequired => "update required".to_owned(),
             ExtensionState::Starting => "starting".to_owned(),
             ExtensionState::Running => "running".to_owned(),
             ExtensionState::Faulted(reason) => format!("faulted: {reason}"),

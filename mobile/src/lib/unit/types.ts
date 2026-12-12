@@ -95,6 +95,10 @@ export interface BackupStatus {
 }
 
 export interface ExtensionsList {
+  /** Name only. The confirmation and reply stay on the unit. */
+  pendingConfirmation: string | null;
+  /** The unit alone accepts or refuses new permissions. */
+  pendingReview: { key: string; name: string; version: string; permissions: string[] } | null;
   installed: InstalledExtension[];
   available: AvailableExtension[];
   sources: ExtensionSource[];
@@ -109,7 +113,9 @@ export interface InstalledExtension {
   description: string;
   source: string;
   enabled: boolean;
-  state: "off" | "starting" | "running" | "faulted";
+  state: "off" | "starting" | "running" | "faulted" | "updateRequired";
+  permissions: string[];
+  targets: { id: string; label: string; bypass: boolean; assigned: string | null }[];
   fault: string | null;
   update: string | null;
   duplicates: string[];

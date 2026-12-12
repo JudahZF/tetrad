@@ -154,22 +154,26 @@ Options:
 
 ## Custom features: extensions over USB
 
-An [extension](extensions.md) with the `usb` capability can answer messages from a computer.
+An [extension](extensions.md) with the `usb` permission can answer messages from a computer.
 This is how you add your own USB features without changing Tetrad:
 
 ```ts
-ctx.usb.onMessage(async (message, scope) => {
-  if (message.cmd === "bypass") await scope.controls.toggleBypass(message.binding);
-  return { ok: true };
-});
+permissions: ["usb"],
+targets: { boost: target.bypass("Boost") },
+usb: {
+  async request({ message, targets }) {
+    if (message === "boost") await targets.boost?.setBypassed(false);
+    return { ok: true };
+  },
+},
 ```
 
 ```sh
-tetrad-usb ext my.extension '{"cmd":"bypass","binding":{…}}'
+tetrad-usb ext my.extension '"boost"'
 ```
 
-The handler gets the JSON message and the usual scope, and its return value is the reply. A
-handler that throws replies with an error. The handler has the extension limits: 1 s, then the
+`request` gets the JSON message with the usual handler context, and its return value is the
+reply. A handler that throws replies with an error. The handler has the extension limits: 1 s, then the
 host stops the extension.
 
 ## Both at once

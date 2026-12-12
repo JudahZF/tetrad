@@ -27,16 +27,16 @@ fn tetrad_ext(args: &[&str]) {
     );
 }
 
+/// Use a real data package so the catalog round trip needs no Node installation.
+/// The source staging job builds and packages the TypeScript projects.
 fn extension(dir: &Path, version: &str) {
-    fs::create_dir_all(dir.join("dist")).unwrap();
+    fs::create_dir_all(dir).unwrap();
     fs::write(
         dir.join("tetrad-extension.json"),
-        format!(r#"{{"id": "test.ext", "name": "Test", "version": "{version}", "api": 1}}"#),
-    )
-    .unwrap();
-    fs::write(
-        dir.join("dist/index.mjs"),
-        "export default { activate() {} };",
+        format!(
+            r#"{{"id":"test.ext","name":"Test","version":"{version}","api":10,
+                "modelNames":{{"1001":"Example Amp"}}}}"#
+        ),
     )
     .unwrap();
 }
@@ -74,7 +74,20 @@ fn package_catalog_verify_round_trip() {
         ]);
     };
     publish("1.0.0", "r1");
+    // The signed entry survives when the first package stays in its release.
+    let first_path = tmp.0.join("repo/packages/test.ext-1.0.0.tetradext");
+    let first = fs::read(&first_path).unwrap();
+    fs::remove_file(&first_path).unwrap();
     publish("1.1.0", "r2");
+    fs::write(first_path, first).unwrap();
+    tetrad_ext(&[
+        "verify-catalog",
+        "--repo-dir",
+        &path("repo"),
+        "--source",
+        "tester/exts",
+        "--packages",
+    ]);
 
     let read = |p: &str| fs::read(tmp.0.join(p)).unwrap();
     let key =
@@ -107,6 +120,24 @@ fn package_catalog_verify_round_trip() {
     assert_eq!(
         read("repo/tetrad-extensions.pub"),
         read("keys/tetrad-extensions.pub")
+    );
+
+    // Offline delivery must not authorize a publisher or change any live installation.
+    tetrad_ext(&[
+        "stage",
+        "--offline",
+        "--repo-dir",
+        &path("repo"),
+        "--source",
+        "tester/exts",
+        "--store",
+        &path("offline"),
+    ]);
+    assert!(!tmp.0.join("offline/sources.json").exists());
+    assert!(!tmp.0.join("offline/installed").exists());
+    assert_eq!(
+        read("offline/pending/tester_exts~test.ext/package.tetradext"),
+        bytes
     );
 
     // A development store of that repository loads on the device path with the newest
@@ -142,7 +173,7 @@ fn a_program_publishes_its_files_as_assets() {
     fs::create_dir_all(tmp.0.join("doom/app")).unwrap();
     fs::write(
         tmp.0.join("doom/tetrad-extension.json"),
-        r#"{"id": "test.doom", "name": "DOOM", "version": "0.1.0", "api": 7,
+        r#"{"id": "test.doom", "name": "DOOM", "version": "0.1.0", "api": 10,
             "app": {"label": "Play DOOM", "exec": "qcdoom", "args": ["-iwad", "{app}/doom1.wad"]}}"#,
     )
     .unwrap();
@@ -194,6 +225,12 @@ fn a_program_publishes_its_files_as_assets() {
             .success()
     };
     assert!(sign("r2"));
+    // A release asset cannot be replaced, even by the original key.
+    let package_path = tmp.0.join("repo/packages/test.doom-0.1.0.tetradext");
+    let original = fs::read(&package_path).unwrap();
+    fs::write(&package_path, [original.as_slice(), b" "].concat()).unwrap();
+    assert!(!sign("r3"), "changed package");
+    fs::write(package_path, original).unwrap();
     // A catalog changed without the key is not signed again.
     let catalog_path = tmp.0.join("repo/tetrad-extensions.json");
     let signed = fs::read_to_string(&catalog_path).unwrap();

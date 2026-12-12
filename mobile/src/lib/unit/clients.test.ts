@@ -183,7 +183,12 @@ describe("Tetrad Link (Bluetooth)", () => {
     await client.auth("4711");
     await expect(client.status()).resolves.toEqual({ folder: "IRs" });
 
-    const v2 = await LinkClient.open(linkUnit((h) => (h.op === "hello" ? hello(2, true) : null)));
+    const unnegotiated = await LinkClient.open(linkUnit((h) => (h.op === "hello" ? hello(2, true) : null)));
+    expect(unnegotiated.has("preset")).toBe(false);
+    await expect(unnegotiated.preset()).rejects.toThrow();
+    const v2 = await LinkClient.open(linkUnit((h) =>
+      h.op === "hello" ? { ...hello(2, true), presetProtocol: h.presetProtocol ?? null } : null,
+    ));
     expect(v2.has("preset")).toBe(true);
   });
 
@@ -247,13 +252,33 @@ describe("Tetrad Link (Bluetooth)", () => {
     expect(seen).toEqual(["The unit disconnected"]);
   });
 
+  it("uses the shown load ID for saves and follows the device's block pages", async () => {
+    const sample = await new DemoClient().preset();
+    const preset = JSON.parse(JSON.stringify(sample)) as Json;
+    const client = await LinkClient.open(linkUnit((h): Header => {
+      if (h.op === "hello") return { ...hello(2, true), presetProtocol: 2 };
+      if (h.op === "blocks") {
+        const id = h.cursor === 0 ? "1" : "5";
+        return { blocks: [{ model: id, name: "Drive", category: "drive" }], nextCursor: id === "1" ? 5 : null };
+      }
+      if (h.op === "preset-save" && h.loadId === sample.loadId) return { preset };
+      return { error: "Wrong load ID" };
+    }));
+    expect((await client.blocks()).map((block) => block.model)).toEqual(["1", "5"]);
+    await expect(client.presetSave(sample.loadId)).resolves.toMatchObject({ loadId: sample.loadId });
+    await expect(client.presetSave(sample.loadId + 1)).rejects.toThrow(/Wrong load ID/);
+  });
+
   it("passes on extension events and preset events", async () => {
-    const unit = linkUnit((h) => (h.op === "hello" ? hello(2, true) : null));
+    const unit = linkUnit((h) => (h.op === "hello" ? { ...hello(2, true), presetProtocol: 2 } : null));
     const client = await LinkClient.open(unit);
     const seen: string[] = [];
     client.onEvent((e) => seen.push(e.kind === "extension" ? `${e.extension}:${JSON.stringify(e.value)}` : e.kind));
     unit.push({ event: "extension", extension: "midi-mapper", value: { cc: 11 } });
     unit.push({ event: "preset", value: { loadId: 3, name: "x", place: "1A", scenes: [], scene: 0, grid: [], edited: false } });
+    expect(seen).toEqual(['midi-mapper:{"cc":11}']);
+    const demo = new DemoClient();
+    unit.push({ event: "preset", value: JSON.parse(JSON.stringify(await demo.preset())) as Json });
     expect(seen).toEqual(['midi-mapper:{"cc":11}', "preset"]);
   });
 });

@@ -194,12 +194,12 @@ unit keeps the last 256 notices.
 
 ## Manage extensions
 
-**Manage**, at the top of the **Extensions** group, does what **Settings → Tetrad → Extensions**
-does on the unit:
+Open **Manage** under **Extensions** to install and manage extensions from Remote.
 
 - Each installed extension shows its version, repository, description and state (**Running**,
-  **Starting…**, **Off**, or **Faulted** with the reason), its settings, its command buttons,
-  status lines, DSP blocks, themes, footswitch mode and its log.
+  **Starting…**, **Off**, **Update required**, or **Faulted** with the reason), its settings,
+  its command buttons, permissions, controls, status lines, DSP blocks, themes, footswitch mode
+  and its log.
 - **Turn on**/**Turn off**, **Update to …**, **Retry** (when faulted) and **Remove** do what they
   do on the unit. Remove asks first; the extension's settings and stored data stay, so a new
   install keeps them. A setting change is saved and restarts the extension, as on the unit.
@@ -207,9 +207,20 @@ does on the unit:
   the catalogs again. An extension that brings a program says **Runs a program that can read
   the unit's files**, and the page asks before it installs one. Start a program on the unit.
 
-The page installs only from repositories that the unit already trusts, and it cannot take a
-package file. Add, trust, turn off or remove a repository on the unit. When an extension is
-turned on or off, installed or removed, its file and tab pages in the sidebar follow.
+The page installs only from trusted repositories. It cannot take a package file.
+Use **Settings → Tetrad → Extensions** on the unit to manage repositories and access.
+
+- When an install or update needs approval, Remote and the phone show the requested access.
+  [Review the permissions](extensions.md#review-access) on the unit to continue.
+- Both clients list [controls for the loaded preset](extensions.md#controls-for-a-preset).
+  Assign or clear a control on the unit.
+- If an extension asks for confirmation, both clients show its name and where to respond.
+  The message, answer and extension panel stay on the unit.
+- An extension that shows **Update required** stays inactive until you install a compatible
+  version. You can still remove it.
+
+The sidebar updates the extension's file and tab pages when you turn it on or off, install
+it or remove it.
 
 ## Extension tabs
 

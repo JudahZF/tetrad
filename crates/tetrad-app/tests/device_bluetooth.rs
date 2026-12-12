@@ -343,3 +343,154 @@ fn the_app_downloads_a_backup_while_remote_is_off() {
     let (_, body) = exchange(&mut device, remote(3, "GET", "/api/backup/file?offset=0"));
     assert_eq!(body, b"\x1f\x8bbackup");
 }
+
+#[test]
+fn link_preset_changes_need_negotiation_authentication_and_the_current_snapshot() {
+    let files = MemFiles::default();
+    files.put(SETTINGS_FILE, r#"{"enabled":true}"#);
+    let media = Media::new([("Light", light_preset(&STOCK.specs(), 0))]);
+    let (mut device, _media) = boot_bluetooth(media, files);
+    push(
+        &mut device,
+        Ble::HostConnected {
+            address: PHONE,
+            bonded: false,
+        },
+    );
+    push(
+        &mut device,
+        Ble::HostSecured {
+            address: PHONE,
+            paired: false,
+            connection: 1,
+        },
+    );
+    let read = json!({"id":1, "op":"preset"});
+    let handshake = json!({"id":2,"op":"hello","presetProtocol":2});
+    assert_eq!(ask(&mut device, handshake.clone())["presetProtocol"], 2);
+    assert_eq!(
+        ask(&mut device, read.clone())["error"],
+        "Give the PIN first (auth)"
+    );
+    let auth = json!({"id":3,"op":"auth","pin":pin(&device)});
+    assert_eq!(ask(&mut device, auth)["authorized"], true);
+    let hello = ask(&mut device, json!({"id":4,"op":"hello"}));
+    assert!(hello["presetProtocol"].is_null());
+    assert!(
+        ask(&mut device, read.clone())["error"]
+            .as_str()
+            .unwrap()
+            .contains("Negotiate")
+    );
+    assert_eq!(ask(&mut device, handshake)["protocol"], 2);
+    let first = ask(&mut device, read.clone());
+    let slot = json!({"row":0,"column":0});
+    let id = first["preset"]["loadId"].as_u64().unwrap();
+    let original = &first["preset"]["grid"][0][0];
+    assert_eq!(original["model"], "1");
+    assert_eq!(original["params"][0]["value"], 50.0);
+    let blocks = ask(&mut device, json!({"id":6,"op":"blocks"}));
+    assert!(
+        blocks["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["model"] == "1")
+    );
+    let changed = ask(
+        &mut device,
+        json!({"id":7,"op":"preset-edit","loadId":id,
+        "edit":{"kind":"param","param":"0","at":slot,"value":75}}),
+    );
+    assert_eq!(
+        changed["preset"]["grid"][0][0]["params"][0]["value"], 75.0,
+        "{changed}"
+    );
+    assert_eq!(changed["preset"]["edited"], true);
+    for op in ["preset-save", "preset-edit"] {
+        let old = ask(
+            &mut device,
+            json!({"id":8,"op":op,"loadId":id,"edit":{"kind":"remove","at":slot}}),
+        );
+        assert!(old["error"].as_str().unwrap().contains("changed"));
+    }
+    let mut id = changed["preset"]["loadId"].clone();
+    for edit in [
+        json!({"kind":"param-scenes","param":"0","at":slot,"on":true}),
+        json!({"kind":"bypass-scenes","at":slot,"on":true}),
+        json!({"kind":"scene","scene":1}),
+        json!({"kind":"param","param":"0","at":slot,"value":20}),
+        json!({"kind":"bypass","at":slot,"bypass":true}),
+    ] {
+        let answer = ask(
+            &mut device,
+            json!({"id":9,"op":"preset-edit","loadId":id,"edit":edit}),
+        );
+        assert!(answer["preset"].is_object(), "{edit} produced {answer}");
+        id = answer["preset"]["loadId"].clone();
+    }
+    let state = ask(&mut device, read.clone());
+    let block = &state["preset"]["grid"][0][0];
+    assert_eq!(block["params"][0]["scenes"][0], 75.0);
+    assert_eq!(block["params"][0]["scenes"][1], 20.0);
+    assert_eq!(block["sceneBypass"][1], true);
+    let saved = ask(&mut device, json!({"id":10,"op":"preset-save","loadId":id}));
+    assert_eq!(saved["preset"]["edited"], false, "{saved}");
+    let copy = ask(
+        &mut device,
+        json!({"id":11,"op":"preset-edit","loadId":saved["preset"]["loadId"],
+        "edit":{"kind":"copy","from":slot,"to":{"row":0,"column":1}}}),
+    );
+    assert_eq!(copy["preset"]["grid"][0][1]["model"], "1", "{copy}");
+
+    // Changing a scene on the unit invalidates an in-flight phone edit.
+    push(&mut device, Ble::LinkListening(true));
+    device.push(Event::Action(tetrad_app::device::Action::SelectScene(
+        tetrad_engine::SceneIndex::new(3).unwrap(),
+    )));
+    device.step();
+    let sent = &device.platform().bluetooth.as_ref().unwrap().sent;
+    let event = sent
+        .iter()
+        .rev()
+        .find_map(|command| {
+            let Command::LinkSend { message, .. } = command else {
+                return None;
+            };
+            let (header, _) = tetrad_usb::decode::<Value>(message).ok()?;
+            (header["event"] == "preset").then_some(header)
+        })
+        .expect("preset event after changing scene on the unit");
+    assert_eq!(event["value"]["scene"], 3);
+    assert_ne!(event["value"]["loadId"], copy["preset"]["loadId"]);
+    let stale = ask(
+        &mut device,
+        json!({"id":12,"op":"preset-save","loadId":copy["preset"]["loadId"]}),
+    );
+    assert!(stale["error"].as_str().unwrap().contains("changed"));
+
+    // Pairing on a new connection must not inherit negotiation or the displayed revision.
+    push(
+        &mut device,
+        Ble::HostConnected {
+            address: PHONE,
+            bonded: false,
+        },
+    );
+    push(
+        &mut device,
+        Ble::HostSecured {
+            address: PHONE,
+            paired: true,
+            connection: 2,
+        },
+    );
+    let auth = json!({"id":13,"op":"auth","pin":pin(&device)});
+    assert_eq!(ask(&mut device, auth)["authorized"], true);
+    assert!(
+        ask(&mut device, read)["error"]
+            .as_str()
+            .unwrap()
+            .contains("Negotiate")
+    );
+}

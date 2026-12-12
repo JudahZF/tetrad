@@ -153,23 +153,23 @@ const STEPS: [Step; 14] = [
 ];
 
 /// Frame hashes of [`STEPS`] from the renderer with original Tetrad device block glyphs,
-/// the Grid header, row pads, the "Tetrad" version line under the grid and the ⋮ menu's
+/// the Grid header, row pads, the "Tetrad 0.2.0" version line under the grid and the ⋮ menu's
 /// Mappings row.
 const GOLDEN: [u64; 14] = [
-    0x5eebe101183a94f5,
-    0x8688253d3486ea14,
-    0x5eebe101183a94f5,
+    0xb2a3ceca84a38d6f,
+    0xfb9a32185cb604cb,
+    0xb2a3ceca84a38d6f,
     0x5962cb401c8355e5,
     0x2e5a5be15edbadeb,
     0x99c0ffaf2c64adc5,
-    0x5eebe101183a94f5,
+    0xb2a3ceca84a38d6f,
     0xdc1b88eb44a8db2e,
     0xded61ce19598389b,
-    0x5eebe101183a94f5,
+    0xb2a3ceca84a38d6f,
     0xf4ab940c2530f24e,
     0x24e689891d9b8516,
-    0x5eebe101183a94f5,
-    0x62b3ee9ce0f822c3,
+    0xb2a3ceca84a38d6f,
+    0x241d5ee00781c899,
 ];
 
 fn start() -> UiState {

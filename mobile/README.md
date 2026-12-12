@@ -6,7 +6,7 @@ parameters and scenes.
 
 | Tab | What it does |
 | --- | --- |
-| Rig | The loaded preset, its scenes and the 4 × 8 Grid. Tap a block to select it and again to open it, drag to move, hold to copy, tap an empty slot to add. The block editor has every parameter as a knob, values and bypass per scene, replace and remove. |
+| Rig | The loaded preset, its scenes and the 4 × 8 Grid. Tap a block to select it and again to open it, drag to move, hold to copy, tap an empty slot to add. The block editor has knobs for supported numeric parameters, values and bypass per scene, replace and remove. |
 | Library | IRs (WAV or AIFF, converted on the phone to the unit's 48 kHz mono IR, as the Remote page does), the IR library (folders, rename, delete, saving destination), and the files of extensions such as NAM. |
 | Control | The Custom footswitch mode (four pages, ALL PRESETS and THIS PRESET, as the unit's editor draws them) and the mappings of the preset and of the unit, with LEARN. |
 | Unit | The theme (the app takes the unit's theme), backup and restore, extensions, notices, the support file, and the pages of extensions. |
@@ -19,19 +19,26 @@ The icons are the unit's own: `scripts/icons.mjs` renders them from `crates/tetr
 | --- | --- | --- | --- |
 | Everything of the Remote page: IRs, IR library, extension files and pages, support file, footswitches, mappings, backup, extensions, themes, notices | yes | yes | yes |
 | Messages to extensions with the `ble` capability | yes | no | yes |
-| Preset and Grid editing | from Link protocol 2 ([docs/preset-protocol.md](docs/preset-protocol.md)) | no | yes |
+| Preset and Grid editing | negotiated preset protocol 2 ([docs/preset-protocol.md](docs/preset-protocol.md)) | no | yes |
 
 - **Bluetooth (experimental)**: the Tetrad Link ([docs/bluetooth.md](../docs/bluetooth.md#the-tetrad-app-link)).
   It is not tested on a unit: the app's Link code passes its tests against fake ports only. The
   app finds units by the BLE MIDI service that they advertise, and asks once for the App PIN of
   the unit's Bluetooth page.
-  It sends the Remote API requests through the Link's `remote` op, so the Wi-Fi client
+  The app requests preset protocol 2 in `hello`. When the unit accepts, the Rig tab can edit
+  the loaded preset and save it in place. An edit or save on an older snapshot is refused.
+  The app sends the Remote API requests through the Link's `remote` op, so the Wi-Fi client
   (`RemoteClient`) and the Link client share one code path. The Link carries about 8 KB/s, so
   large files are faster over Wi-Fi.
 - **Wi-Fi**: the Remote API ([docs/remote.md](../docs/remote.md), typed in `src/lib/unit/types.ts`). Type the address that
   Settings › Tetrad › Remote shows, or paste the link of its QR code. Tested on a unit: every
   request of the app, and its screens on the unit's data.
 - **Demo**: a unit in the app, with every feature. Use it to try the app with no Quad Cortex.
+
+In **Unit → Extensions**, an extension marked **Update required** stays inactive until you
+install a compatible version. The phone lists permissions and controls for the loaded preset.
+Use **Settings → Tetrad → Extensions** on the unit to approve permissions, assign controls and
+answer confirmation prompts.
 
 A screen that needs a feature the connection does not have says so instead of failing.
 

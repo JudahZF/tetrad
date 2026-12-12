@@ -41,18 +41,21 @@ const KEY: &str = "tester/exts:test.mapper";
 /// remembers the last value in its storage. Reports native control changes on its status line.
 const MODULE: &str = r#"
 export default {
-  activate(ctx) {
-    ctx.midi.reserveChannel(ctx.config.channel);
-    ctx.midi.onMessage(async (message, scope) => {
-      if (message.kind !== "cc") return;
-      const gain = { site: "slot", row: 0, column: 2, model: 1, control: { kind: "parameter", index: 0 } };
-      await scope.controls.set(gain, message.value / 127);
-      await scope.storage.set("last", message.value);
-      await scope.ui.setStatus([`CC ${message.controller} = ${message.value}`]);
-    });
-    ctx.controls.onChange(async (change, scope) => {
-      await scope.ui.setStatus([`${change.binding.control.kind} = ${change.value}`]);
-    });
+  setup({ settings, midi }) {
+    midi.reserveChannel(settings.channel);
+  },
+  on: {
+    async midiMessage({ event, controls, storage, ui }) {
+      if (event.kind !== "cc") return;
+      const blocks = await controls.blocks({ limit: 32 });
+      const light = blocks.find((b) => b.site === "slot" && b.row === 0 && b.column === 2 && b.model === 1);
+      await light.parameters.find((p) => p.index === 0).setNormalized(event.value / 127);
+      await storage.set("last", event.value);
+      await ui.status(`CC ${event.controller} = ${event.value}`);
+    },
+    async controlChanged({ event, ui }) {
+      await ui.status(`${event.binding.control.kind} = ${event.value}`);
+    },
   },
 };
 "#;
@@ -87,8 +90,9 @@ fn repository_with(module: &str, capabilities: &[&str]) -> Web {
         "name": "Test Mapper",
         "version": "1.0.0",
         "description": "Maps CC to gain.",
-        "api": 1,
+        "api": 10,
         "capabilities": capabilities,
+        "triggers":if capabilities.contains(&"triggers"){json!([{"id":"midi","label":"Ch 3"}])}else{json!([])},
         "settings": [{
             "key": "channel",
             "label": "MIDI channel",
@@ -209,7 +213,7 @@ fn boot_over(media: Media, web: Web, files: MemFiles) -> (Device<Sim>, Media) {
 }
 
 fn view(device: &Device<Sim>) -> ExtensionsView {
-    device.bridges().extensions.view(&device.state().community)
+    device.bridges().extensions.view(device.state())
 }
 
 /// Steps the device (runners and the store worker are real threads) until `done` holds.
@@ -252,8 +256,36 @@ fn midi(device: &Device<Sim>, bytes: &[u8]) {
         }));
 }
 
-/// Adds and trusts `SOURCE`, installs `test.mapper` and waits until it runs.
+/// Approves the access that the fresh install of `key` asks for, on the unit. Nothing of it runs
+/// before.
+fn approve(device: &mut Device<Sim>, key: &str) {
+    pump(device, "the review", |d| {
+        view(d)
+            .pending_review
+            .is_some_and(|review| review.key == key)
+    });
+    let review = view(device).pending_review.unwrap();
+    assert!(!review.permissions.is_empty());
+    assert!(
+        (view(device).installed.iter())
+            .filter(|e| e.key == key)
+            .all(|e| e.state != ExtensionState::Running),
+        "it ran before the review"
+    );
+    device.push(Event::Extensions(ExtensionCommand::Review {
+        key: review.key,
+        digest: review.digest,
+        approve: true,
+    }));
+}
+
+/// Adds and trusts `SOURCE`, installs `test.mapper`, approves its access and waits until it runs.
 fn install(device: &mut Device<Sim>) {
+    install_id(device, "test.mapper");
+}
+
+fn install_id(device: &mut Device<Sim>, id: &str) {
+    let key = format!("{SOURCE}:{id}");
     pump(device, "the store load", |d| !view(d).sources.is_empty());
     device.push(Event::Extensions(ExtensionCommand::AddSource {
         repository: format!("https://github.com/{SOURCE}"),
@@ -266,21 +298,29 @@ fn install(device: &mut Device<Sim>) {
         trust: true,
     }));
     pump(device, "the catalog", |d| !view(d).available.is_empty());
-    let available = &view(device).available[0];
+    let available = view(device)
+        .available
+        .into_iter()
+        .find(|e| e.id == id)
+        .expect("missing catalog entry");
     assert_eq!(
         (available.source.as_str(), available.id.as_str()),
-        (SOURCE, "test.mapper")
+        (SOURCE, id)
     );
     device.push(Event::Extensions(ExtensionCommand::Install {
         source: SOURCE.into(),
-        id: "test.mapper".into(),
+        id: id.into(),
     }));
+    approve(device, &key);
     pump(device, "a running extension", |d| {
-        state_of(d) == Some(ExtensionState::Running)
+        view(d)
+            .installed
+            .iter()
+            .any(|e| e.key == key && e.state == ExtensionState::Running)
     });
 }
 
-/// (O) A data-only `modelNames` pack (API 9) renames a block on the Grid and on a Custom mode
+/// (O) A data-only `modelNames` pack renames a block on the Grid and on a Custom mode
 /// switch while it is enabled. The preset keeps the catalog model, and the catalog name comes
 /// back when the pack is off.
 #[test]
@@ -288,7 +328,7 @@ fn a_model_names_pack_renames_grid_blocks_while_enabled() {
     let media = Media::new([("Light", light_preset(&STOCK.specs(), 2))]);
     let manifest = json!({
         "id": "test.mapper", "name": "Test Mapper", "version": "1.0.0",
-        "description": "Maps CC to gain.", "api": 9, "modelNames": { "1": "Real Light" }
+        "description": "Maps CC to gain.", "api": 10, "modelNames": { "1": "Real Light" }
     });
     let (mut device, _media) = boot(media, repository_of(manifest, None));
     // Switch B of ALL PRESETS bypasses the block; its tile shows the block's name.
@@ -432,6 +472,7 @@ fn a_second_source_of_an_installed_extension_warns() {
         source: MIRROR.into(),
         id: "test.mapper".into(),
     }));
+    approve(&mut device, &format!("{MIRROR}:test.mapper"));
     pump(&mut device, "the second install", |d| {
         view(d).installed.len() == 2
     });
@@ -504,12 +545,14 @@ fn a_touch_edit_reaches_control_watchers() {
 /// Declares one trigger on its reserved channel and fires it for each CC.
 const TRIGGERS: &str = r#"
 export default {
-  activate(ctx) {
-    ctx.midi.reserveChannel(3);
-    ctx.triggers.declare({ id: "midi", label: "Ch 3" });
-    ctx.midi.onMessage((message, scope) => scope.triggers.fire({ trigger: "midi",
-      source: `cc:${message.controller}`, label: `CC ${message.controller}`,
-      value: message.value / 127, continuous: true }));
+  triggers: { midi: { label: "Ch 3" } },
+  setup({ midi }) {
+    midi.reserveChannel(3);
+  },
+  on: {
+    midiMessage: ({ event, triggers }) => triggers.midi.fire({
+      source: `cc:${event.controller}`, label: `CC ${event.controller}`,
+      value: event.value / 127, continuous: true }),
   },
 };
 "#;
@@ -730,14 +773,15 @@ fn the_native_channel_takes_a_reserved_channel_back() {
 /// never returns on "loop".
 const SHAPER: &str = r#"
 export default {
-  activate(ctx) {
-    ctx.blocks.provide("shape", (asset) => {
-      if (asset.text.trim() === "bad") throw new Error("bad curve");
-      if (asset.text.trim() === "loop") for (;;) {}
-      const dsp = ctx.blocks.builder();
-      const out = dsp.tanh(dsp.mul(dsp.input(), dsp.constant(Number(asset.text))));
-      return dsp.finish(out);
-    });
+  blocks: {
+    shape: {
+      build({ asset, builder: dsp }) {
+        if (asset.text.trim() === "bad") throw new Error("bad curve");
+        if (asset.text.trim() === "loop") for (;;) {}
+        const out = dsp.tanh(dsp.mul(dsp.input(), dsp.constant(Number(asset.text))));
+        return dsp.finish(out);
+      },
+    },
   },
 };
 "#;
@@ -960,7 +1004,7 @@ fn remote_shows_only_enabled_extensions() {
 }
 
 /// A computer's message over USB (`tetrad-usb ext`) reaches the extension's
-/// `ctx.usb.onMessage`; the handler's return value is the reply. An extension that is not
+/// `usb.request`; the handler's return value is the reply. An extension that is not
 /// installed gets an error reply. A message near the USB request limit (72 KiB) fits in one
 /// runner frame (4 MiB), so its large reply comes back too.
 #[test]
@@ -970,8 +1014,8 @@ fn a_usb_message_is_answered_by_the_extension() {
     use tetrad_dsp_protocol::{CoreId, DspCore};
     use tetrad_usb::{Answer, Op, Reassembler, Reply, Request};
 
-    const PONG: &str = r#"export default { activate(ctx) {
-        ctx.usb.onMessage((message) => ({ pong: message.ping }));
+    const PONG: &str = r#"export default { usb: {
+        request: ({ message }) => ({ pong: message.ping }),
     } };"#;
     let media = Media::new([("Light", light_preset(&STOCK.specs(), 2))]);
     let root = media.0.join("tetrad/extensions");
@@ -1046,7 +1090,7 @@ fn a_usb_message_is_answered_by_the_extension() {
 }
 
 /// A tab of an extension on the Remote page: it is listed, its page is served, and the messages
-/// of the page reach `ctx.remote.onMessage`; the handler's return value (or its error) is the
+/// of the page reach `remote.request`; the handler's return value (or its error) is the
 /// reply, which arrives later than the request. A wrong PIN or an unknown extension gets none.
 #[test]
 fn a_remote_tab_is_listed_served_and_answered_by_the_extension() {
@@ -1055,16 +1099,16 @@ fn a_remote_tab_is_listed_served_and_answered_by_the_extension() {
     use tetrad_remote::{Call, Reply as RemoteReply, Request as RemoteRequest, TabInfo};
     use tetrad_ui::{Screen, SettingsPage};
 
-    const TAB: &str = r#"export default { activate(ctx) {
-        ctx.remote.onMessage((message) => {
+    const TAB: &str = r#"export default { remote: {
+        request({ message }) {
             if (message.op === "boom") throw new Error("it broke");
             return { echo: message };
-        });
+        },
     } };"#;
     let web = repository_of_page(
         json!({
             "id": "test.mapper", "name": "Test Mapper", "version": "1.0.0",
-            "description": "Maps CC to gain.", "api": 6,
+            "description": "Maps CC to gain.", "api": 10,
             "capabilities": ["remote"], "remote": { "title": "Models" }
         }),
         Some(TAB),
@@ -1188,7 +1232,7 @@ fn a_custom_footswitch_mode_plays_pages_and_survives_a_restart() {
     let web = repository_of(
         json!({
             "id": "test.mapper", "name": "Test Mapper", "version": "1.0.0",
-            "description": "Maps CC to gain.", "api": 4,
+            "description": "Maps CC to gain.", "api": 10,
             "footswitchMode": { "name": "Custom", "pages": 2 }
         }),
         None,
@@ -1427,7 +1471,7 @@ fn a_custom_switch_runs_several_actions_in_their_modes() {
     let web = repository_of(
         json!({
             "id": "test.mapper", "name": "Test Mapper", "version": "1.0.0",
-            "description": "Maps CC to gain.", "api": 4,
+            "description": "Maps CC to gain.", "api": 10,
             "footswitchMode": { "name": "Custom", "pages": 1 }
         }),
         None,
@@ -1576,7 +1620,7 @@ fn custom_mode_footswitches_run_double_presses_and_combos() {
     let web = repository_of(
         json!({
             "id": "test.mapper", "name": "Test Mapper", "version": "1.0.0",
-            "description": "Maps CC to gain.", "api": 4,
+            "description": "Maps CC to gain.", "api": 10,
             "footswitchMode": { "name": "Custom", "pages": 1 }
         }),
         None,
@@ -1723,7 +1767,7 @@ fn custom_mode_footswitches_run_double_presses_and_combos() {
 fn a_program_takes_the_screen_until_a_held_touch_ends_it() {
     let media = Media::new([("Light", light_preset(&STOCK.specs(), 2))]);
     let manifest = json!({
-        "id": "test.mapper", "name": "Test Mapper", "version": "1.0.0", "api": 7,
+        "id": "test.mapper", "name": "Test Mapper", "version": "1.0.0", "api": 10,
         "app": {"label": "Play", "exec": "game", "args": ["-iwad", "{app}/game.wad"]}
     });
     let files: [(&str, &[u8]); 2] = [("game", b"\x7fELF"), ("game.wad", b"IWAD")];
@@ -1748,6 +1792,7 @@ fn a_program_takes_the_screen_until_a_held_touch_ends_it() {
         source: SOURCE.into(),
         id: "test.mapper".into(),
     }));
+    approve(&mut device, KEY);
     pump(&mut device, "the install", |d| {
         view(d)
             .installed
@@ -1827,4 +1872,214 @@ fn first_action(action: tetrad_ui::SlotAction) -> tetrad_ui::SlotEdit {
         index: 0,
         edit: tetrad_ui::ActionEdit::Set(action),
     }
+}
+
+/// The package has no broad control permissions. Assign, save and recall the target, then
+/// revoke it while the module still holds an old handle.
+#[test]
+fn a_target_grants_one_control_and_survives_offline_recall() {
+    let web = repository_of(
+        json!({
+            "id":"test.mapper","name":"Test Mapper","version":"1.0.0","api":10,
+            "description":"Maps CC to gain.",
+            "targets":[{"id":"mix","label":"Delay mix","kind":"parameter"}],
+            "commands":[{"id":"accent","label":"Accent"}],
+            "capabilities":["presetsRead","presetsSave","scenesRead"]
+        }),
+        Some(
+            r#"
+    let previous;
+    export default {
+      commands: { accent: { async run({targets, presets, ui}) {
+        if (!targets.mix) {
+          try { await previous?.setNormalized(0.1); }
+          catch (error) { return ui.status(error.code); }
+          return ui.status("unassigned");
+        }
+        previous = targets.mix;
+        await targets.mix.setNormalized(0.75);
+        const preset = await presets.current();
+        if (!preset.dirty) throw new Error("edit was not applied");
+        await presets.save({revision:preset.revision});
+        await ui.status("saved");
+      }}},
+      on:{async sceneChanged({targets,event,ui}) {
+        previous=targets.mix;
+        await ui.status(event.previous + event.current);
+      }}
+    };"#,
+        ),
+    );
+    let media = Media::new([("Light", light_preset(&STOCK.specs(), 2))]);
+    let (mut device, media) = boot(media, web);
+    device.platform().wall_clock.set(Some(
+        std::time::UNIX_EPOCH + Duration::from_secs(1_791_635_696),
+    ));
+    install(&mut device);
+    let accent = || {
+        Event::Extensions(ExtensionCommand::Run {
+            key: KEY.into(),
+            command: "accent".into(),
+        })
+    };
+    let status = |device: &mut Device<Sim>, text: &str| {
+        pump(device, text, |d| {
+            view(d).installed[0].status_lines == [text]
+        })
+    };
+    device.push(accent());
+    status(&mut device, "unassigned");
+    let blocks = view(&device).target_blocks;
+    let block = blocks.iter().find(|b| b.location == "Row 1 · 3").unwrap();
+    let assign = |binding| {
+        Event::Extensions(ExtensionCommand::SetTarget {
+            key: KEY.into(),
+            target: "mix".into(),
+            binding,
+        })
+    };
+    device.push(assign(Some((
+        block.id.clone(),
+        tetrad_ui::BlockTarget::Parameter(0),
+    ))));
+    pump(&mut device, "the assigned target", |d| {
+        view(d).installed[0].targets[0].assigned.is_some() && !view(d).busy
+    });
+    device.push(accent());
+    status(&mut device, "saved");
+    assert_eq!(gain(&device), 0.75);
+    drop(device);
+    let (mut device, _media) = boot(media, Web::default());
+    pump(&mut device, "the offline target", |d| {
+        state_of(d) == Some(ExtensionState::Running)
+    });
+    assert!(view(&device).installed[0].targets[0].assigned.is_some());
+    assert_eq!(gain(&device), 0.75);
+    device.push(Event::Action(Action::SelectScene(
+        tetrad_engine::SceneIndex::new(3).unwrap(),
+    )));
+    status(&mut device, "AD");
+    device.push(assign(None));
+    device.push(accent());
+    status(&mut device, "scopeClosed");
+    assert_ne!(gain(&device), 0.1);
+    assert!(view(&device).installed[0].targets[0].assigned.is_none());
+}
+
+/// Edits are acknowledged after the reducer commits. A retained snapshot cannot overwrite
+/// the newer value, even if both writes came from the same handler.
+#[test]
+fn a_control_write_returns_the_applied_revision_before_the_next_call() {
+    let web = repository_with(
+        r#"export default { on:{ async ready({controls,ui}) {
+        const read=async()=> (await controls.blocks({limit:32})).find(b=>b.row===0&&b.column===2).parameters[0];
+        const old=await read();
+        await old.setNormalized(0.25);
+        const now=await read();
+        try { await old.setNormalized(0.9); }
+        catch(error) { return ui.status(now.normalized+" "+error.code); }
+        throw new Error("stale edit succeeded");
+    }}};"#,
+        &["controlsRead", "controlsEdit"],
+    );
+    let media = Media::new([("Light", light_preset(&STOCK.specs(), 2))]);
+    let (mut device, _media) = boot(media, web);
+    install(&mut device);
+    pump(&mut device, "a stale edit error", |d| {
+        view(d).installed[0].status_lines == ["0.25 conflict"]
+    });
+    assert_eq!(gain(&device), 0.25);
+}
+
+#[test]
+fn a_runner_fault_does_not_redirect_reserved_messages_to_native_midi() {
+    let web = repository_with(
+        r#"export default {
+            setup({midi}) { midi.reserveChannel(2); },
+            on: { midiMessage() { while (true) {} } }
+        };"#,
+        &["midiReceive"],
+    );
+    let media = Media::new([("Light", light_preset(&STOCK.specs(), 2))]);
+    let (mut device, _media) = boot(media, web);
+    install(&mut device);
+    midi(&device, &[0xb1, 20, 127]);
+    pump(&mut device, "a runner fault", |d| {
+        matches!(state_of(d), Some(ExtensionState::Faulted(_)))
+    });
+    assert_eq!(device.bridges().extensions.reserved_channels(), 1 << 1);
+    device.push(Event::Extensions(ExtensionCommand::SetEnabled {
+        key: KEY.into(),
+        enabled: false,
+    }));
+    pump(&mut device, "the released channel", |d| {
+        d.bridges().extensions.reserved_channels() == 0
+    });
+}
+
+/// Run the packaged page commands through the same approval and reducer paths as on the unit.
+#[test]
+fn custom_page_commands_leave_the_native_layout_in_place_when_disabled() {
+    let Some(dir) = std::env::var_os("TETRAD_EXTENSIONS_DIR") else {
+        eprintln!("skipped: set TETRAD_EXTENSIONS_DIR (scripts/stage-extensions.sh)");
+        return;
+    };
+    const ID: &str = "tetrad.custom-footswitch";
+    let key = format!("{SOURCE}:{ID}");
+    let dir = std::path::Path::new(&dir);
+    let web = Web::default();
+    let catalog = std::fs::read(dir.join("tetrad-extensions.json")).unwrap();
+    let entry = serde_json::from_slice::<tetrad_extensions::catalog::Catalog>(&catalog)
+        .unwrap()
+        .latest(ID)
+        .expect("missing Custom Footswitch package")
+        .clone();
+    {
+        let mut files = web.0.lock().unwrap();
+        for file in [
+            "tetrad-extensions.json",
+            "tetrad-extensions.sig",
+            "tetrad-extensions.pub",
+        ] {
+            files.insert(
+                format!("https://raw.githubusercontent.com/{SOURCE}/HEAD/{file}"),
+                std::fs::read(dir.join(file)).unwrap(),
+            );
+        }
+        files.insert(
+            format!(
+                "https://github.com/{SOURCE}/releases/download/{}/{}",
+                entry.asset.tag, entry.asset.name
+            ),
+            std::fs::read(dir.join("packages").join(entry.asset.name)).unwrap(),
+        );
+    }
+    let media = Media::new([("Light", light_preset(&STOCK.specs(), 2))]);
+    let (mut device, _media) = boot(media, web);
+    install_id(&mut device, ID);
+    device.push(Event::Action(Action::SetMode(FootswitchMode::Stomp)));
+    pump(&mut device, "Custom mode", |d| {
+        d.state().performance.footswitch.custom
+    });
+    for page in [2, 3, 4, 1, 2] {
+        device.push(Event::Extensions(ExtensionCommand::Run {
+            key: key.clone(),
+            command: format!("page-{page}"),
+        }));
+        pump(&mut device, "Custom page", |d| {
+            d.state().custom.page() == page - 1
+        });
+    }
+    device.push(Event::Extensions(ExtensionCommand::SetEnabled {
+        key: key.clone(),
+        enabled: false,
+    }));
+    pump(&mut device, "the disabled extension", |d| {
+        view(d)
+            .installed
+            .iter()
+            .any(|e| e.key == key && e.state == ExtensionState::Disabled)
+    });
+    assert!(device.state().performance.footswitch.custom);
+    assert_eq!(device.state().custom.page(), 1);
 }

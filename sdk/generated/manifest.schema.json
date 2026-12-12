@@ -1,0 +1,782 @@
+{
+  "$comment": "@generated from crates/tetrad-extensions/src/manifest.rs by crates/tetrad-extensions/tests/contracts.rs. Do not edit. Update: TETRAD_UPDATE_CONTRACTS=1 cargo test --locked -p tetrad-extensions --test contracts",
+  "$defs": {
+    "AppSpec": {
+      "additionalProperties": false,
+      "description": "A native program of the package, such as a game. While it runs, Tetrad does not draw the screen or act on the footswitches, the knobs and TEMPO; the sound goes on. It runs in its own data folder as its own user, which can read the unit's files but change only that folder.",
+      "properties": {
+        "args": {
+          "description": "At most [`MAX_APP_ARGS`] arguments of 1..=[`MAX_APP_ARG`] characters. [`APP_DIR_PLACEHOLDER`] in an argument becomes the folder of the program files.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "exec": {
+          "description": "The file to start: one of the package's program files.",
+          "type": "string"
+        },
+        "label": {
+          "description": "The button on the extension's page, such as \"Play DOOM\"; 1..=[`MAX_LABEL`] characters.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "exec"
+      ],
+      "type": "object"
+    },
+    "AssetSpec": {
+      "additionalProperties": false,
+      "description": "The files a user can choose for a generated block.",
+      "properties": {
+        "extensions": {
+          "description": "1..=[`MAX_ASSET_EXTENSIONS`] lowercase extensions with the dot, such as `.nam`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "label": {
+          "description": "What the file is, such as \"NAM model\"; 1..=[`MAX_LABEL`] characters.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "extensions"
+      ],
+      "type": "object"
+    },
+    "BlockSpec": {
+      "additionalProperties": false,
+      "description": "A DSP block. Tetrad validates its qcdsp IR and compiles it to SHARC code; the IR's name, blob name and category are replaced from this entry.",
+      "properties": {
+        "asset": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssetSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The asset file a generated block is built from."
+        },
+        "category": {
+          "$ref": "#/$defs/Category"
+        },
+        "generated": {
+          "description": "`false`: the package holds the IR. `true`: the extension builds the IR at run time from an asset file (`ctx.blocks.provide`); needs the `blocks` capability and a module.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "1..=[`MAX_LABEL`] characters of `[a-z0-9-]`, unique in the manifest.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Display name, 1..=[`MAX_LABEL`] characters.",
+          "type": "string"
+        },
+        "placeholder": {
+          "anyOf": [
+            {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The stock model ID written in presets for stock CorOS; `None` uses Tetrad's default."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "category"
+      ],
+      "type": "object"
+    },
+    "Capability": {
+      "oneOf": [
+        {
+          "const": "midiReceive"
+        },
+        {
+          "const": "midiSend"
+        },
+        {
+          "const": "controlsRead"
+        },
+        {
+          "const": "controlsEdit"
+        },
+        {
+          "const": "storage"
+        },
+        {
+          "const": "triggers",
+          "description": "Declare triggers and fire them into Mappings."
+        },
+        {
+          "const": "blocks",
+          "description": "Provide generated blocks: build qcdsp IR from an asset file at run time."
+        },
+        {
+          "const": "usb",
+          "description": "Answer messages from a computer over the USB cable (`tetrad-usb ext`, docs/usb.md)."
+        },
+        {
+          "const": "remote",
+          "description": "A tab on the Remote page: a page that the package holds, and a handler for its messages (docs/remote.md, \"Extension tabs\")."
+        },
+        {
+          "const": "ble",
+          "description": "Messages from the Tetrad app over Bluetooth, and events pushed to it (docs/bluetooth.md)."
+        },
+        {
+          "const": "scenesRead"
+        },
+        {
+          "const": "scenesSelect"
+        },
+        {
+          "const": "scenesEdit"
+        },
+        {
+          "const": "performanceRead"
+        },
+        {
+          "const": "performanceWrite"
+        },
+        {
+          "const": "presetsRead"
+        },
+        {
+          "const": "presetsLoad"
+        },
+        {
+          "const": "presetsSave"
+        },
+        {
+          "const": "gridRead"
+        },
+        {
+          "const": "gridEdit"
+        },
+        {
+          "const": "libraryRead"
+        },
+        {
+          "const": "libraryEdit"
+        },
+        {
+          "const": "metersRead"
+        },
+        {
+          "const": "mappingsRead"
+        },
+        {
+          "const": "mappingsEdit"
+        },
+        {
+          "const": "inputsRead"
+        }
+      ]
+    },
+    "Category": {
+      "oneOf": [
+        {
+          "const": "guitar_overdrive"
+        },
+        {
+          "const": "guitar_amplifier"
+        },
+        {
+          "const": "bass_amplifier"
+        },
+        {
+          "const": "bass_overdrive"
+        },
+        {
+          "const": "equalizer"
+        },
+        {
+          "const": "compressor"
+        },
+        {
+          "const": "delay"
+        },
+        {
+          "const": "modulation"
+        },
+        {
+          "const": "reverb"
+        },
+        {
+          "const": "wah"
+        },
+        {
+          "const": "utility"
+        },
+        {
+          "const": "pitch"
+        },
+        {
+          "const": "filter"
+        },
+        {
+          "const": "synth"
+        }
+      ]
+    },
+    "ChoiceOption": {
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "description": "A JSON scalar: string, number or boolean."
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ],
+      "type": "object"
+    },
+    "Colors": {
+      "additionalProperties": false,
+      "description": "The roles a theme sets, by their camelCase names. Missing roles come from the theme's base.",
+      "properties": {
+        "accent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accentFill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "background": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "canvas": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "danger": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "divider": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "faint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "muted": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onAccent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "panel": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rowSelected": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scrollbar": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "section": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "surface": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "warning": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "CommandSpec": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "FootswitchModeSpec": {
+      "additionalProperties": false,
+      "description": "A footswitch mode next to Preset, Scene and Stomp: `pages` pages of ten switches (A–D, Down, E–H, Tap) whose actions the user chooses on the unit.",
+      "properties": {
+        "name": {
+          "description": "1..=[`MAX_MODE_NAME`] characters, such as \"Custom\".",
+          "type": "string"
+        },
+        "pages": {
+          "description": "1..=[`MAX_MODE_PAGES`].",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "pages"
+      ],
+      "type": "object"
+    },
+    "Manifest": {
+      "additionalProperties": false,
+      "properties": {
+        "api": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "app": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AppSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A native program. The package holds its files; the extension's page starts it."
+        },
+        "blocks": {
+          "description": "Static graphs and generated block providers.",
+          "items": {
+            "$ref": "#/$defs/BlockSpec"
+          },
+          "type": "array"
+        },
+        "capabilities": {
+          "items": {
+            "$ref": "#/$defs/Capability"
+          },
+          "type": "array"
+        },
+        "commands": {
+          "description": "Buttons with matching handlers in the module.",
+          "items": {
+            "$ref": "#/$defs/CommandSpec"
+          },
+          "type": "array"
+        },
+        "description": {
+          "type": "string"
+        },
+        "footswitchMode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FootswitchModeSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A footswitch mode. Data only: Tetrad runs its switches; the extension declares its name and page count."
+        },
+        "id": {
+          "type": "string"
+        },
+        "modelNames": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Display names for catalog models, by model ID. Data only: the UI shows them in place of the stock names; presets, Cortex Control and support files keep the stock names. Each name is 1..=[`MAX_LABEL`] characters.",
+          "propertyNames": {
+            "pattern": "^[0-9]+$"
+          },
+          "type": "object"
+        },
+        "name": {
+          "type": "string"
+        },
+        "remote": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RemoteSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A tab on the Remote page. Needs the `remote` capability, and the package holds the page."
+        },
+        "settings": {
+          "items": {
+            "$ref": "#/$defs/SettingSpec"
+          },
+          "type": "array"
+        },
+        "targets": {
+          "description": "Per-preset assignments. Each one needs a separate choice on the device.",
+          "items": {
+            "$ref": "#/$defs/TargetSpec"
+          },
+          "type": "array"
+        },
+        "themes": {
+          "description": "Colour themes for Settings → Appearance. Data only: the host reads them from the manifest and runs no code for them.",
+          "items": {
+            "$ref": "#/$defs/ThemeSpec"
+          },
+          "type": "array"
+        },
+        "triggers": {
+          "description": "IDs a runner may register with the mapping engine.",
+          "items": {
+            "$ref": "#/$defs/TriggerSpec"
+          },
+          "type": "array"
+        },
+        "version": {
+          "description": "A semantic version, such as 1.2.0.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "version",
+        "api"
+      ],
+      "type": "object"
+    },
+    "RemoteSpec": {
+      "additionalProperties": false,
+      "description": "The tab of an extension on the Remote page.",
+      "properties": {
+        "title": {
+          "description": "1..=[`MAX_TAB_TITLE`] characters: the name on the tab.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "type": "object"
+    },
+    "Rgb": {
+      "description": "Opaque RGB colour. Theme files write it as `#rrggbb`.",
+      "type": "string"
+    },
+    "SettingKind": {
+      "description": "What the device can render. The config value of a choice is its option's `value`.",
+      "oneOf": [
+        {
+          "description": "`default` indexes `options`.",
+          "properties": {
+            "default": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "choice"
+            },
+            "options": {
+              "items": {
+                "$ref": "#/$defs/ChoiceOption"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "options",
+            "default"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "default": {
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "toggle"
+            }
+          },
+          "required": [
+            "kind",
+            "default"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "default": {
+              "type": "integer"
+            },
+            "kind": {
+              "const": "number"
+            },
+            "max": {
+              "type": "integer"
+            },
+            "min": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "min",
+            "max",
+            "default"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SettingSpec": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/SettingKind"
+        }
+      ],
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label"
+      ],
+      "type": "object"
+    },
+    "TargetKind": {
+      "oneOf": [
+        {
+          "const": "parameter"
+        },
+        {
+          "const": "bypass"
+        }
+      ]
+    },
+    "TargetSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/TargetKind"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "ThemeSpec": {
+      "additionalProperties": false,
+      "description": "A theme as theme files and extension manifests write it.\n\n```json { \"id\": \"midnight\", \"name\": \"Midnight\", \"base\": \"stock\", \"colors\": { \"accent\": \"#7aa2f7\", \"panel\": \"#1f2335\" } } ```",
+      "properties": {
+        "base": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The built-in theme that gives every role `colors` does not set; Stock when absent."
+        },
+        "colors": {
+          "$ref": "#/$defs/Colors"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "colors"
+      ],
+      "type": "object"
+    },
+    "TriggerSpec": {
+      "description": "One trigger from `triggers`. Mappings show it as \"`<extension name> · <label>`\".",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    }
+  },
+  "$ref": "#/$defs/Manifest",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Tetrad extension manifest"
+}

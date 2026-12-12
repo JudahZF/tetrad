@@ -58,7 +58,7 @@ fn blocks_only_extension_builds_packages_and_previews() {
     fs::create_dir_all(tmp.0.join("ext/blocks")).unwrap();
     fs::write(
         tmp.0.join("ext/tetrad-extension.json"),
-        r#"{"id": "test.kit", "name": "Kit", "version": "1.0.0", "api": 2,
+        r#"{"id": "test.kit", "name": "Kit", "version": "1.0.0", "api": 10,
             "blocks": [{"id": "gain", "name": "Gain", "category": "utility"}]}"#,
     )
     .unwrap();

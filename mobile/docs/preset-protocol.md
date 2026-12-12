@@ -1,77 +1,69 @@
-# Preset editing over the Tetrad Link (protocol 2)
+# Preset editing over the Tetrad Link
 
-**Status: proposed. The app speaks it; the unit does not yet.** The app turns Grid editing on
-when the unit's `hello` reply says `protocol: 2` or higher (`src/lib/unit/link.ts`,
-`PRESET_PROTOCOL`). Until then the Rig tab says that Grid editing needs a newer Tetrad. The demo
-unit (`src/lib/unit/demo.ts`) answers these ops, and it is the reference for the expected
-behaviour.
+The app and unit implement preset protocol 2 over Bluetooth (O). Tests use a simulated
+unit and phone transport. Physical Bluetooth performance remains unverified.
 
-The messages use the Link format of docs/bluetooth.md: a JSON header with `id` and `op`, the
-same `id` in the reply, and `{"error": "..."}` for a refusal.
+## Start a session
 
-## The preset
+Use the [Link message format](../../docs/bluetooth.md#the-tetrad-app-link). Each request
+has an `id` and an `op`. The unit sends the same ID with the result or an `error`.
 
-The JSON shape is `Preset` in `src/lib/preset/model.ts`:
+1. Send `{"id":1,"op":"hello","presetProtocol":2}`.
+2. Check that `protocol` is at least 2 and `presetProtocol` is exactly 2 in the reply.
+   The unit returns `null` for an absent or unsupported preset version. The other
+   Link operations work without preset support.
+3. Authenticate with the App PIN if the connection is not already authorized.
+4. Read `preset` before editing or saving. This also starts change notifications.
 
-| Field | Meaning |
-| --- | --- |
-| `loadId` | A new value at each load of a preset and after each change, from any source (the unit's screen, a footswitch, MIDI, the app). |
-| `name`, `place` | `"Plexi Crunch"`, `"12B"` |
-| `scenes` | 8 × `{ name, colour }` (`#rrggbb`) |
-| `scene` | The current scene, 0–7 |
-| `grid` | 4 rows × 8 columns of `Block` or `null`. Row and column are as in `tetrad-preset::edit::Slot`. |
-| `edited` | Changes since the last save |
+A new connection or another `hello` clears the previous preset session. A paired phone
+must still negotiate the protocol on each connection. Wi-Fi Remote has no preset editor.
 
-`Block` has `model`, `name`, `category` (the keys of `CATEGORIES`), optional `description` and
-`extension`, `bypass`, optional `sceneBypass` (8 booleans), and `params`. Each param has `id`,
-`name`, `value`, `min`, `max`, `step`, `unit`, and optional `scenes` (8 values).
+## Requests
 
-## Ops
-
-| `op` | Fields | Reply |
+| Operation | Request fields | Reply |
 | --- | --- | --- |
-| `preset` | | `preset`: the loaded preset |
-| `preset-edit` | `loadId`, `edit` | `preset`: the preset after the edit. Refused when `loadId` is not the current one ("The preset changed on the unit: try again"); the app then reads `preset` again. |
-| `preset-save` | | `preset`, with `edited: false` |
-| `blocks` | | `blocks`: what the unit can add (`BlockModel` in `src/lib/preset/edit.ts`: `model`, `name`, `category`, `description`, `extension`, and `params` with a `default`) |
+| `preset` | | `preset` holds the live preset. |
+| `preset-edit` | `loadId`, `edit` | `preset` holds the result of the native edit. |
+| `preset-save` | `loadId` | `preset` holds the saved preset. This saves an existing user preset in place. |
+| `blocks` | Optional numeric `cursor`, initially 0 | `blocks` contains up to 32 available models. Pass `nextCursor` to the next call until it is `null`. |
 
-`edit` is one of (`Edit` in `src/lib/preset/model.ts`):
+Use the latest `loadId` unchanged. It is a safe integer and can skip numbers. The unit checks
+it against the last snapshot sent to this connection and the current working preset.
+If another change intervenes, read `preset` again. The unit can refuse writes while it
+loads a preset, runs a program, restores a backup or installs an update.
 
-| `kind` | Fields | Effect |
+The block picker transfers model IDs as strings, names, categories and optional extension
+keys. The unit checks availability and plugin licences again when it applies an add or
+replace. The actual parameter controls arrive with the edited preset.
+
+## Preset data
+
+The [model types](../src/lib/preset/model.ts) describe the 4 × 8 grid, scene labels and colours,
+bank position, name and unsaved changes. Row, column and scene numbers start at zero.
+Empty slots are `null`. Text, meter, disabled, hidden and dynamic parameters stay off the phone.
+The phone exposes editable numeric controls in the first 128 parameter positions of each
+block. Values use normalized percentages, including for controls with nonlinear scales.
+A control with scene mode has eight values. Bypass works the same way.
+
+| Edit kind | Fields | Effect |
 | --- | --- | --- |
-| `move` | `from`, `to` | A drop on another block swaps the two. |
-| `copy` | `from`, `to` | `to` must be empty. |
-| `add` | `to`, `model` | Replaces a block that is there. |
-| `remove` | `at` | |
-| `bypass` | `at`, `bypass` | In the current scene when the block has `sceneBypass`. |
-| `bypass-scenes` | `at`, `on` | Bypass per scene on or off. |
-| `param` | `at`, `param`, `value` | Clamped to the range and step; in the current scene when the parameter has `scenes`. |
-| `param-scenes` | `at`, `param`, `on` | Values per scene on or off. |
-| `scene` | `scene` | Changes the scene; it is not an edit of the preset (`edited` does not change). |
+| `move` | `from`, `to` | Moves the block or swaps two occupied slots. |
+| `copy` | `from`, `to` | Copies a block to an empty slot. |
+| `add` | `to`, `model` | Adds a block or replaces the block in that slot. |
+| `remove` | `at` | Removes a block. |
+| `bypass` | `at`, `bypass` | Sets bypass with the unit's scene and commit rules. |
+| `bypass-scenes` | `at`, `on` | Enables or disables per-scene bypass. Finish temporary bypass changes first. |
+| `param` | `at`, `param`, `value` | Sets the percentage, clamped and rounded to the control's step. |
+| `param-scenes` | `at`, `param`, `on` | Changes scene mode using the unit's linked parameter rules. |
+| `scene` | `scene` | Selects scene 0 through 7. |
 
-`src/lib/preset/edit.ts` (`applyEdit`) is the reference for each rule, with its tests in
-`edit.test.ts`.
+## Changes made on the unit
 
-## Events
+The unit sends `{"event":"preset","value":<preset>}` to an authorized, listening phone
+after a change outside the phone. It combines changes between transmissions. It waits at
+least 250 ms between events and allows more time for large snapshots at an estimated
+8 KB/s. An edit reply already includes the new preset.
 
-When the preset changes on the unit (by any source), the unit pushes
-`{"event": "preset", "value": <preset>}`. The app shows it at once, so the app and the unit can
-edit at the same time. The reply to the app's own edit comes before the event of that edit. A
-pushed preset with a newer `loadId` than the last reply is a change made elsewhere: the app drops
-the edits it has not sent yet, as they were made on the old preset. A pushed preset with an older
-`loadId` than the one the app has is ignored.
-
-## Load on the link
-
-A knob drag sends many `param` edits. The app sends one edit at a time and, while one is on its
-way, keeps only the newest value of each parameter (`src/lib/preset/queue.ts`). At the Link's
-rate of about 8 KB/s, a `preset-edit` and its reply (a few KB of preset JSON) take a fraction of
-a second. A later protocol could reply with only the changed block, if a full preset turns out
-too slow on the unit.
-
-## What the unit needs
-
-- `tetrad-preset::edit` has the Grid, scene and stomp edits on the typed preset; the device side
-  maps `Edit` to them and keeps `loadId`.
-- The same ops could serve Remote over Wi-Fi as `GET /api/preset` and
-  `POST /api/preset/edit`, with the pushed event replaced by a poll.
+The [edit queue](../src/lib/preset/queue.ts) sends one change at a time. It keeps the latest
+value during a knob drag. A newer snapshot from the unit cancels queued edits to the old
+preset. A refused edit causes the app to reload the working preset.
