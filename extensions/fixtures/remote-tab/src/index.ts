@@ -1,21 +1,28 @@
 // Example: a tab on the Remote page. `remote.html` sends messages with `tetrad.send(...)`; the
-// handler below answers them. This one keeps a note in the extension's storage.
+// request handler below answers them. This one keeps a note in the extension's storage.
 
-import type { ExtensionDefinition, JsonValue } from "@tetrad/extensions";
+import { defineExtension } from "@tetrad/extensions";
 
-const extension: ExtensionDefinition = {
-  activate(ctx) {
-    ctx.remote.onMessage(async (message, scope) => {
-      const request = message as { readonly op?: string; readonly text?: string };
-      if (request.op === "save") {
-        await scope.storage.set("note", request.text ?? "");
-      } else if (request.op !== "load") {
-        throw new Error(`unknown request ${String(request.op)}`);
+export default defineExtension({
+  id: "tetrad.remote-tab",
+  name: "Remote Tab",
+  version: "0.2.0",
+  description:
+    "Example of a tab on the Remote page: a note that the unit keeps. The page is remote.html; the handler is in src/index.ts.",
+  permissions: ["remote", "storage"],
+  remote: {
+    title: "Notes",
+    async request({ message, storage }) {
+      if (message === null || typeof message !== "object" || !("op" in message)) {
+        throw new Error("expected a note request");
       }
-      const note: JsonValue = await scope.storage.get("note");
+      if (message.op === "save") {
+        await storage.set("note", typeof message.text === "string" ? message.text : "");
+      } else if (message.op !== "load") {
+        throw new Error(`unknown request ${String(message.op)}`);
+      }
+      const note = await storage.get("note");
       return { text: typeof note === "string" ? note : "" };
-    });
+    },
   },
-};
-
-export default extension;
+});

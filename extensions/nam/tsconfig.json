@@ -13,8 +13,7 @@
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
     "skipLibCheck": false,
-    "types": [],
-    "paths": { "@tetrad/extensions": ["./tetrad.d.ts"] }
+    "types": []
   },
   "include": ["src"]
 }

@@ -49,10 +49,15 @@ pub struct UiLeds {
     pub standby: bool,
 }
 
+/// (O) Optional colours for unused Custom switches A–H, in logical order.
+pub(super) type Hints = [Option<[u8; 3]>; 8];
+
 /// The last LED state sent; `None` sends everything on the next pass (boot).
 #[derive(Debug, Default)]
 pub struct Leds {
     footswitches: Option<[Led; 11]>,
+    // A Hold view keeps the last native frame, without any extension colours.
+    before_hints: Option<[Led; 11]>,
     tempo_colour: Option<ElementLed>,
     tempo_blink: Option<TempoConfig>,
     /// When the bank overlay opened. C: a bank step does not restart the blink
@@ -64,6 +69,10 @@ impl Leds {
     /// The HAL writes for one present pass: changed footswitch LEDs below
     /// `led_count(product)`, then the tempo LED colour and blink when they changed.
     pub fn update(&mut self, state: &State) -> Vec<Effect> {
+        self.update_with_hints(state, [None; 8])
+    }
+
+    pub(super) fn update_with_hints(&mut self, state: &State, hints: Hints) -> Vec<Effect> {
         let product = product(state);
         let overlay = state.performance.footswitch.overlay.is_some();
         self.overlay_since = overlay.then(|| self.overlay_since.unwrap_or(state.now));
@@ -72,7 +81,27 @@ impl Leds {
             (state.now.saturating_sub(since).as_millis() / BLINK_PHASE.as_millis()) % 2 == 1
         });
         let mut effects = Vec::new();
-        if let Some(frame) = footswitch_frame(state, product, blink_on) {
+        let view = view(state);
+        let held = self.before_hints.take();
+        if let Some(mut frame) = footswitch_frame(state, product, blink_on, view).or(held) {
+            if product == Product::QuadCortex
+                && let LedView::Custom { slots, .. } = view
+            {
+                for (logical, hint) in hints.into_iter().enumerate() {
+                    if let Some(rgb) = hint
+                        && slots[logical].is_none()
+                        && rgb != [0; 3]
+                    {
+                        self.before_hints.get_or_insert(frame);
+                        frame[usize::from(LOGICAL_TO_LED[logical])] = Led {
+                            rgb,
+                            brightness: state.settings.settings().display.led_brightness.get()
+                                as f32
+                                / 100.0,
+                        };
+                    }
+                }
+            }
             let changed: Vec<(u8, Led)> = match &self.footswitches {
                 Some(last) => leds::diff(last, &frame).collect(),
                 None => (0..).zip(frame).collect(),
@@ -250,7 +279,12 @@ fn element_led(index: u8, rgb: [u8; 3], brightness: f32) -> ElementLed {
     }
 }
 
-fn footswitch_frame(state: &State, product: Product, blink_on: bool) -> Option<[Led; 11]> {
+fn footswitch_frame(
+    state: &State,
+    product: Product,
+    blink_on: bool,
+    view: LedView,
+) -> Option<[Led; 11]> {
     let footswitch = &state.performance.footswitch;
     let mode = footswitch.mode;
     let switches = std::array::from_fn(|letter| {
@@ -322,7 +356,7 @@ fn footswitch_frame(state: &State, product: Product, blink_on: bool) -> Option<[
         stomps,
         overlay: footswitch.overlay,
         blink_on,
-        view: view(state),
+        view,
         settings: LedSettings {
             led_brightness: display.led_brightness.get(),
             dimmed_led_brightness: display.dimmed_led_brightness.get(),

@@ -11,10 +11,52 @@ pub struct ExtensionsView {
     pub sources: Vec<ExtensionSource>,
     /// A repository waiting for the user to trust its signing key.
     pub pending_trust: Option<PendingTrust>,
+    /// Only the unit can approve new access, for the exact package shown here.
+    pub pending_review: Option<ExtensionReview>,
+    /// A host action that needs consent on the unit.
+    pub pending_confirm: Option<ExtensionConfirmation>,
+    /// Eligible blocks in the working preset, shared by all extension pickers.
+    pub target_blocks: Vec<ExtensionTargetBlock>,
     /// The running job or the last result, such as "Installing MIDI Mapper…".
     pub status: Option<String>,
     /// A repository job (refresh, install, update, trust) is running.
     pub busy: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtensionConfirmation {
+    pub key: String,
+    pub name: String,
+    pub message: String,
+    pub request: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtensionReview {
+    pub key: String,
+    pub name: String,
+    pub version: String,
+    pub permissions: Vec<String>,
+    pub digest: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtensionTargetBlock {
+    /// Opaque host handle for the current site and model.
+    pub id: String,
+    pub name: String,
+    pub location: String,
+    pub bypass: bool,
+    pub parameters: Vec<crate::MappingParameter>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtensionTarget {
+    pub id: String,
+    pub label: String,
+    /// True for a bypass target. Otherwise the player chooses a parameter.
+    pub bypass: bool,
+    pub assigned: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -35,8 +77,11 @@ pub struct InstalledExtension {
     pub duplicates: Vec<String>,
     /// Command buttons the extension registered.
     pub commands: Vec<ExtensionButton>,
+    pub widgets: Vec<ExtensionWidget>,
+    pub permissions: Vec<String>,
+    pub targets: Vec<ExtensionTarget>,
     pub settings: Vec<ExtensionSetting>,
-    /// Bounded text lines the extension set with `scope.ui.setStatus`.
+    /// Bounded text lines the extension set with `ui.status`.
     pub status_lines: Vec<String>,
     /// The DSP blocks of the package and whether each one is ready to play.
     pub blocks: Vec<ExtensionBlock>,
@@ -73,6 +118,8 @@ pub struct ExtensionBlock {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExtensionState {
+    /// This version cannot run on the current host.
+    UpdateRequired,
     Disabled,
     Starting,
     Running,
@@ -84,6 +131,21 @@ pub enum ExtensionState {
 pub struct ExtensionButton {
     pub id: String,
     pub label: String,
+}
+
+/// A small, host-rendered control on the extension detail page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExtensionWidget {
+    Label(String),
+    Button {
+        id: String,
+        label: String,
+    },
+    Slider {
+        id: String,
+        label: String,
+        value: u8,
+    },
 }
 
 /// One manifest-declared setting with its current value.
@@ -155,6 +217,29 @@ pub enum ExtensionCommand {
     },
     Update {
         key: String,
+    },
+    UpdateAll,
+    Review {
+        key: String,
+        digest: String,
+        approve: bool,
+    },
+    Confirm {
+        key: String,
+        request: u64,
+        accept: bool,
+    },
+    Widget {
+        key: String,
+        id: String,
+        /// Slider percent on release or 100 for a button press.
+        value: u8,
+    },
+    SetTarget {
+        key: String,
+        target: String,
+        /// Opaque block handle and control. None clears this assignment.
+        binding: Option<(String, crate::BlockTarget)>,
     },
     SetEnabled {
         key: String,

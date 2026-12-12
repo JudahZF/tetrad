@@ -2,7 +2,7 @@
 //! host. Synthetic LSTM, WaveNet and A2 `.nam` files go in as assets; the graph the extension
 //! publishes must do what NeuralAmpModelerCore's `nam::lstm::LSTM` and `nam::wavenet::WaveNet`
 //! do (ported below with exact activations), within the error of qcdsp's approximations. The
-//! packages are the published ones in `TETRAD_EXTENSIONS_DIR` (`scripts/fetch-extensions.sh`);
+//! packages are the staged ones in `TETRAD_EXTENSIONS_DIR` (`scripts/stage-extensions.sh`);
 //! skips without it.
 
 use std::collections::VecDeque;
@@ -21,7 +21,7 @@ use tetrad_extensions::runner::{self, Limits};
 const A1: &str = "tetrad.nam";
 const A2: &str = "tetrad.nam-a2";
 
-/// The newest published package of extension `id`; `None` without `TETRAD_EXTENSIONS_DIR`. A
+/// The newest staged package of extension `id`; `None` without `TETRAD_EXTENSIONS_DIR`. A
 /// folder without the package fails the test.
 fn package(id: &str) -> Option<Package> {
     let dir = Path::new(&std::env::var_os("TETRAD_EXTENSIONS_DIR")?).join("packages");
@@ -49,7 +49,7 @@ impl Host {
     /// The newest package of `id`, activated in the runner; `None` without the packages.
     fn start(id: &str) -> Option<Self> {
         let Some(package) = package(id) else {
-            eprintln!("skipped: set TETRAD_EXTENSIONS_DIR (scripts/fetch-extensions.sh)");
+            eprintln!("skipped: set TETRAD_EXTENSIONS_DIR (scripts/stage-extensions.sh)");
             return None;
         };
         let (input, to_runner) = std::io::pipe().unwrap();
@@ -75,6 +75,7 @@ impl Host {
                 version: package.manifest.version.to_string(),
             },
             config: package.manifest.default_config(),
+            targets: vec![],
         });
         let RunnerMessage::Activated { registrations } = host.recv() else {
             panic!("not activated")

@@ -81,6 +81,9 @@ pub const TETRAD_BLOCKS_FIELD: u32 = 7002;
 /// field when it saves.
 pub const TETRAD_FOOTSWITCH_FIELD: u32 = 7003;
 
+/// (O) Per-preset extension target assignments. Access grants live on the unit.
+pub const TETRAD_TARGETS_FIELD: u32 = 7004;
+
 /// A protobuf map that keeps stored entry order. A repeated key keeps its
 /// first position and its last value, as the stock map parser keeps one entry.
 #[derive(Debug, Clone, PartialEq, Eq)]

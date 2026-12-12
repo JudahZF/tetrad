@@ -1,9 +1,9 @@
 {
   "id": "tetrad.theme-pack",
   "name": "Theme Pack",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Test fixture and example: two themes, no code. Package it with `tetrad-ext package`; there is nothing to build.",
-  "api": 1,
+  "api": 10,
   "themes": [
     {
       "id": "dusk",

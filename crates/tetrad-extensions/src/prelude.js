@@ -1,74 +1,25 @@
-// Runner glue: builds the SDK objects over the runner's native transport.
-// Evaluated once as a script before the extension module. The runner calls the two globals
-// it leaves (`__tetrad_activate`, `__tetrad_dispatch`) and deletes nothing else from scope.
+// SDK v2. The host checks every call, including calls from hand-written modules.
 (() => {
   "use strict";
   const native = globalThis.__tetrad_native;
   delete globalThis.__tetrad_native;
-
-  const handlers = {
-    midi: [],
-    commands: new Map(),
-    running: [],
-    controlChanged: [],
-    presetLoaded: [],
-    blocks: new Map(),
-    usb: undefined,
-    remote: undefined,
-    ble: undefined,
-  };
-  const registrations = {
-    midiChannels: [],
-    commands: [],
-    controlChanges: false,
-    triggers: [],
-    blocks: [],
-    usb: false,
-    remote: false,
-    ble: false,
-  };
-  let activating = true;
-  let disposer;
-
-  const call = (method, scope, params) =>
-    native.call(method, scope, JSON.stringify(params === undefined ? null : params)).then(
-      (json) => JSON.parse(json),
-    );
-
-  const text = (args) => args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ");
-  const fn = (name, value) => {
-    if (typeof value !== "function") throw new TypeError(`${name} must be a function`);
-    return value;
-  };
-  const duringActivation = (name) => {
-    if (!activating) throw new Error(`${name} is only allowed during activate()`);
-  };
+  const call = (method, scope, params = {}) =>
+    native.call(method, scope, JSON.stringify(params)).then(JSON.parse);
   const message = (e) => (e instanceof Error ? e.message : String(e)).slice(0, 1024);
-
-  // Mutating APIs exist only on a scope. A scope closes when its handler settles; the host
-  // then refuses its calls with ScopeClosed, so a detached promise cannot write later.
-  const makeScope = (id) => {
-    const c = (method, params) => call(method, id, params);
-    return Object.freeze({
-      id,
-      controls: Object.freeze({
-        list: () => c("controls.list"),
-        set: (binding, value) => c("controls.set", { binding, value }),
-        setBypass: (binding, bypassed) => c("controls.setBypass", { binding, bypassed }),
-        toggleBypass: (binding) => c("controls.toggleBypass", { binding }),
-      }),
-      midi: Object.freeze({ send: (message) => c("midi.send", message) }),
-      storage: Object.freeze({
-        get: (key) => c("storage.get", { key }),
-        set: (key, value) => c("storage.set", { key, value }),
-        delete: (key) => c("storage.delete", { key }),
-      }),
-      ui: Object.freeze({ setStatus: (lines) => c("ui.setStatus", { lines }) }),
-      triggers: Object.freeze({ fire: (firing) => c("triggers.fire", firing) }),
-      ble: Object.freeze({ notify: (value) => c("ble.notify", { value }) }),
-    });
+  const text = (args) => args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ");
+  const logs = {
+    log: (...args) => native.log("info", text(args)),
+    warn: (...args) => native.log("warn", text(args)),
+    error: (...args) => native.log("error", text(args)),
   };
-
+  let settings, disposer, targetSpecs, triggers;
+  const handlers = new Map();
+  const providers = new Map();
+  const commands = new Map();
+  const checked = (name, fn) => {
+    if (typeof fn !== "function") throw new TypeError(name + " must be a function");
+    return fn;
+  };
   // The IR builder mirrors qcdsp's BlockBuilder and emits its JSON IR (qcdsp graph.rs). Nodes
   // live in flat arrays. A signal is the number `graph * NODE_SPAN + node`, so a signal from
   // another builder fails the range check. Limits are qcdsp's; Tetrad validates again.
@@ -79,8 +30,25 @@
   const NODE_SPAN = 2 * MAX_NODES;
   // Op codes index OPS: 0 input, 1 constant, 2..4 indexed reads, 5..10 binary, 11..15 unary,
   // 16 the network output.
-  const OPS = ["input", "constant", "parameter", "state", "delay", "add", "sub", "mul", "min",
-    "max", "div", "neg", "abs", "recip", "tanh", "sigmoid", "network"];
+  const OPS = [
+    "input",
+    "constant",
+    "parameter",
+    "state",
+    "delay",
+    "add",
+    "sub",
+    "mul",
+    "min",
+    "max",
+    "div",
+    "neg",
+    "abs",
+    "recip",
+    "tanh",
+    "sigmoid",
+    "network",
+  ];
   const OP_DIV = 10;
   const OP_RECIP = 13;
   const OP_NETWORK = 16;
@@ -270,8 +238,14 @@
           conv: (input, output, options) => {
             open();
             const { kernel = 1, dilation = 1, weights, bias, accumulate = false } = options ?? {};
-            if (!Number.isInteger(kernel) || kernel < 1 || kernel > MAX_KERNEL ||
-              !Number.isInteger(dilation) || dilation < 1 || dilation > MAX_DILATION) {
+            if (
+              !Number.isInteger(kernel) ||
+              kernel < 1 ||
+              kernel > MAX_KERNEL ||
+              !Number.isInteger(dilation) ||
+              dilation < 1 ||
+              dilation > MAX_DILATION
+            ) {
               throw new RangeError(`kernel 1 to ${MAX_KERNEL}, dilation 1 to ${MAX_DILATION}`);
             }
             const [from, to] = [buffer(input), buffer(output)];
@@ -286,7 +260,8 @@
             const op = { op: "conv", input: from, output: to, kernel, dilation, weights: w };
             if (bias !== undefined) {
               op.bias = floats("bias", bias);
-              if (op.bias.length !== buffers[to]) throw new RangeError("bias needs one value per output channel");
+              if (op.bias.length !== buffers[to])
+                throw new RangeError("bias needs one value per output channel");
             }
             if (accumulate) op.accumulate = true;
             netOps.push(op);
@@ -302,7 +277,9 @@
               }
               fnIr = { leaky_relu: { negative_slope: slope } };
             } else if (!ACTIVATIONS.includes(fn)) {
-              throw new TypeError(`activation is one of ${ACTIVATIONS.join(", ")}, or { leakyRelu: slope }`);
+              throw new TypeError(
+                `activation is one of ${ACTIVATIONS.join(", ")}, or { leakyRelu: slope }`,
+              );
             }
             netOps.push({ op: "activation", buffer: buffer(target), function: fnIr });
           },
@@ -344,198 +321,240 @@
     });
   };
 
-  const makeContext = (extension, config) =>
-    Object.freeze({
-      extension: Object.freeze(extension),
-      config: Object.freeze(config),
-      log: (...args) => native.log("info", text(args)),
-      warn: (...args) => native.log("warn", text(args)),
-      error: (...args) => native.log("error", text(args)),
-      midi: Object.freeze({
-        reserveChannel(channel) {
-          duringActivation("midi.reserveChannel");
-          if (!Number.isInteger(channel) || channel < 1 || channel > 16) {
-            throw new RangeError("MIDI channel must be an integer 1..16");
-          }
-          if (!registrations.midiChannels.includes(channel)) registrations.midiChannels.push(channel);
-        },
-        onMessage(handler) {
-          duringActivation("midi.onMessage");
-          handlers.midi.push(fn("handler", handler));
-        },
-      }),
-      commands: Object.freeze({
-        register(id, handler) {
-          duringActivation("commands.register");
-          if (typeof id !== "string" || id.length === 0 || id.length > 64) {
-            throw new TypeError("command id must be a non-empty string of at most 64 characters");
-          }
-          if (handlers.commands.has(id)) throw new Error(`command ${id} is already registered`);
-          handlers.commands.set(id, fn("handler", handler));
-          registrations.commands.push(id);
-        },
-      }),
-      controls: Object.freeze({
-        list: () => call("controls.list", null),
-        onChange(handler) {
-          duringActivation("controls.onChange");
-          handlers.controlChanged.push(fn("handler", handler));
-          registrations.controlChanges = true;
-        },
-      }),
-      lifecycle: Object.freeze({
-        onRunning(handler) {
-          duringActivation("lifecycle.onRunning");
-          handlers.running.push(fn("handler", handler));
-        },
-        onPresetLoaded(handler) {
-          duringActivation("lifecycle.onPresetLoaded");
-          handlers.presetLoaded.push(fn("handler", handler));
-        },
-      }),
-      storage: Object.freeze({ get: (key) => call("storage.get", null, { key }) }),
-      usb: Object.freeze({
-        onMessage(handler) {
-          duringActivation("usb.onMessage");
-          if (handlers.usb) throw new Error("usb.onMessage is already registered");
-          handlers.usb = fn("handler", handler);
-          registrations.usb = true;
-        },
-      }),
-      remote: Object.freeze({
-        onMessage(handler) {
-          duringActivation("remote.onMessage");
-          if (handlers.remote) throw new Error("remote.onMessage is already registered");
-          handlers.remote = fn("handler", handler);
-          registrations.remote = true;
-        },
-      }),
-      ble: Object.freeze({
-        onMessage(handler) {
-          duringActivation("ble.onMessage");
-          if (handlers.ble) throw new Error("ble.onMessage is already registered");
-          handlers.ble = fn("handler", handler);
-          registrations.ble = true;
-        },
-      }),
-      // The host checks the same rules again (`TriggerSpec::is_valid`).
-      triggers: Object.freeze({
-        declare(trigger) {
-          duringActivation("triggers.declare");
-          const { id, label } = trigger ?? {};
-          if (typeof id !== "string" || !/^[a-z0-9-]{1,32}$/.test(id)) {
-            throw new TypeError("trigger id must be 1 to 32 characters of [a-z0-9-]");
-          }
-          if (typeof label !== "string" || label.length === 0 || label.length > 48) {
-            throw new TypeError("trigger label must be 1 to 48 characters");
-          }
-          if (registrations.triggers.some((t) => t.id === id)) {
-            throw new Error(`trigger ${id} is already declared`);
-          }
-          if (registrations.triggers.length >= 8) throw new RangeError("at most 8 triggers");
-          registrations.triggers.push({ id, label });
-        },
-      }),
-      // The host checks the capability and that the manifest declares a generated block.
-      blocks: Object.freeze({
-        provide(block, provider) {
-          duringActivation("blocks.provide");
-          if (typeof block !== "string" || !/^[a-z0-9-]{1,32}$/.test(block)) {
-            throw new TypeError("block id must be 1 to 32 characters of [a-z0-9-]");
-          }
-          if (handlers.blocks.has(block)) throw new Error(`block ${block} already has a provider`);
-          handlers.blocks.set(block, fn("provider", provider));
-          registrations.blocks.push(block);
-        },
-        builder: makeBuilder,
-      }),
-    });
-
-  globalThis.__tetrad_activate = async (definition, extensionJson, configJson) => {
-    if (definition === null || typeof definition !== "object" || typeof definition.activate !== "function") {
-      throw new TypeError("the module's default export must be an object with activate(ctx)");
+  globalThis.__tetrad_activate = async (definition, extensionJson, configJson, targetsJson) => {
+    if (!definition || typeof definition !== "object" || "activate" in definition) {
+      throw new TypeError("expected an SDK v2 extension definition");
     }
-    const ctx = makeContext(JSON.parse(extensionJson), JSON.parse(configJson));
+    const extension = JSON.parse(extensionJson);
+    if (
+      (definition.id !== undefined && definition.id !== extension.id) ||
+      (definition.version !== undefined && definition.version !== extension.version)
+    ) {
+      throw new TypeError("the module does not match its manifest");
+    }
+    settings = Object.freeze(JSON.parse(configJson));
+    targetSpecs = JSON.parse(targetsJson);
+    const channels = [];
+    let starting = true;
+    const reserveChannel = (channel) => {
+      if (!starting) throw new Error("reserveChannel is only allowed during setup");
+      if (!Number.isInteger(channel) || channel < 1 || channel > 16)
+        throw new RangeError("MIDI channel must be an integer 1..16");
+      if (!channels.includes(channel)) channels.push(channel);
+    };
     try {
-      const result = await definition.activate(ctx);
-      if (typeof result === "function") disposer = result;
+      if (definition.setup)
+        disposer = await definition.setup({ ...logs, settings, midi: { reserveChannel } });
     } finally {
-      activating = false;
+      starting = false;
     }
-    return JSON.stringify(registrations);
+    for (const [id, command] of Object.entries(definition.commands ?? {})) {
+      if (!/^[a-z0-9-]{1,32}$/.test(id)) throw new TypeError("invalid command id");
+      commands.set(id, checked(id, command.run));
+    }
+    for (const [id, block] of Object.entries(definition.blocks ?? {})) {
+      if (block.build !== undefined) providers.set(id, checked(id, block.build));
+    }
+    triggers = Object.entries(definition.triggers ?? {}).map(([id, { label }]) => {
+      if (!/^[a-z0-9-]{1,32}$/.test(id))
+        throw new TypeError("trigger id must be 1 to 32 characters of [a-z0-9-]");
+      if (typeof label !== "string" || !label.length || [...label].length > 48)
+        throw new TypeError("trigger label must be 1 to 48 characters");
+      label = label.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (token, key) => String(settings[key] ?? token));
+      return { id, label };
+    });
+    if (triggers.length > 8) throw new RangeError("at most 8 triggers");
+    const subscriptions = [];
+    const events = {
+      ready: "running",
+      midiMessage: "midi",
+      controlChanged: "controlChanged",
+      presetLoaded: "presetLoaded",
+    };
+    for (const [name, fn] of Object.entries(definition.on ?? {})) {
+      if (!Object.prototype.hasOwnProperty.call(events, name)) subscriptions.push(name);
+      handlers.set(events[name] ?? name, checked(name, fn));
+    }
+    for (const channel of ["remote", "usb", "ble"]) {
+      const request = definition[channel]?.request;
+      if (request !== undefined) handlers.set(channel, checked(channel, request));
+    }
+    return JSON.stringify({
+      midiChannels: channels,
+      commands: [...commands.keys()],
+      triggers,
+      subscriptions,
+      blocks: [...providers.keys()],
+      controlChanges: handlers.has("controlChanged"),
+      usb: handlers.has("usb"),
+      remote: handlers.has("remote"),
+      ble: handlers.has("ble"),
+    });
   };
 
-  globalThis.__tetrad_dispatch = (scopeId, eventJson) => {
-    const event = JSON.parse(eventJson);
-    const scope = makeScope(scopeId);
-    // The JSON text of a USB, Remote or Bluetooth handler's return value: the reply.
-    let result = null;
-    let run;
-    switch (event.kind) {
-      case "running":
-        run = handlers.running.map((h) => () => h(scope));
-        break;
-      case "midi":
-        run = handlers.midi.map((h) => () => h(Object.freeze(event.message), scope));
-        break;
-      case "command": {
-        const h = handlers.commands.get(event.id);
-        run = h ? [() => h(scope)] : [];
-        break;
+  // Reconstruct only the wire binding. Display fields are never part of a write.
+  function controlBlock(block, c) {
+    const { parameters, name, bypassed, revision, ...at } = block;
+    const binding = { ...at, control: { kind: "bypass" } };
+    return {
+      ...block,
+      setBypassed: (value) => c("controls.setBypass", { binding, bypassed: value, revision }),
+      toggleBypass: () => c("controls.toggleBypass", { binding, revision }),
+      parameters: parameters.map((p) => ({
+        ...p,
+        block: name,
+        normalized: p.value,
+        setNormalized: (value) =>
+          c("controls.set", {
+            binding: { ...at, control: { kind: "parameter", index: p.index } },
+            value,
+            revision,
+          }),
+      })),
+    };
+  }
+
+  async function context(id) {
+    const c = (method, params) => call(method, id, params);
+    const targets = Object.create(null);
+    if (targetSpecs.length) {
+      const assigned = await c("targets.assigned");
+      for (const t of targetSpecs) {
+        const write = (value) => c("targets.set", { id: t.id, value });
+        targets[t.id] = !assigned.includes(t.id)
+          ? null
+          : t.kind === "bypass"
+            ? { setBypassed: write }
+            : { setNormalized: write };
       }
-      case "controlChanged":
-        run = handlers.controlChanged.map((h) => () => h(Object.freeze(event.change), scope));
-        break;
-      case "presetLoaded":
-        run = handlers.presetLoaded.map((h) => () => h(scope));
-        break;
-      case "buildBlock":
-        run = [() => buildBlock(event, scope)];
-        break;
-      case "usb": {
-        const h = handlers.usb;
-        run = h
-          ? [
-              async () => {
-                const reply = await h(Object.freeze(event.message), scope);
-                result = JSON.stringify(reply === undefined ? null : reply);
-              },
-            ]
-          : [];
-        break;
-      }
-      case "remote":
-      case "ble": {
-        const h = handlers[event.kind];
-        run = h
-          ? [
-              async () => {
-                const reply = await h(Object.freeze(event.message), scope);
-                result = JSON.stringify(reply === undefined ? null : reply);
-              },
-            ]
-          : [];
-        break;
-      }
-      default:
-        run = [];
     }
-    (async () => {
-      for (const h of run) await h();
-    })().then(
-      () => native.done(scopeId, null, result),
-      (e) => native.done(scopeId, String(e && e.stack ? `${e}\n${e.stack}` : e), null),
+    const blocks = async (options) => (await c("controls.list", options)).map((b) => controlBlock(b, c));
+    const scene = (info) => ({
+      ...info,
+      rename: (name) => c("scenes.rename", { scene: info.letter, revision: info.revision, name }),
+      setColor: (color) => c("scenes.setColor", { scene: info.letter, revision: info.revision, color }),
+    });
+    return {
+      ...logs,
+      settings,
+      targets,
+      controls: {
+        blocks,
+        parameters: async (options = {}) => {
+          const list = await blocks({ ...options, parameters: true });
+          return list.flatMap((b) => b.parameters).slice(0, options.limit ?? 64);
+        },
+      },
+      triggers: Object.fromEntries(
+        triggers.map(({ id }) => [
+          id,
+          { fire: (event) => c("triggers.fire", { ...event, trigger: id }) },
+        ]),
+      ),
+      ui: {
+        status: (text) => c("ui.setStatus", { lines: [text] }),
+        setStatus: (lines) => c("ui.setStatus", { lines }),
+        notice: (text) => c("ui.notice", { text }),
+        page: (widgets) => c("ui.page", { widgets }),
+        confirm: (message) => c("ui.confirm", { message }),
+      },
+      midi: { send: (message) => c("midi.send", message) },
+      storage: {
+        get: (key) => c("storage.get", { key }),
+        set: (key, value) => c("storage.set", { key, value }),
+        delete: (key) => c("storage.delete", { key }),
+      },
+      ble: { notify: (value) => c("ble.notify", { value }) },
+      scenes: {
+        current: async () => scene(await c("scenes.current")),
+        list: async () => (await c("scenes.list")).map(scene),
+        values: (query) => c("scenes.values", query),
+        setParameterMode: (query) => c("scenes.setParameterMode", query),
+        setBypassMode: (query) => c("scenes.setBypassMode", query),
+        select: (scene) => c("scenes.select", { scene }),
+      },
+      tempo: {
+        current: () => c("tempo.current"),
+        set: (bpm) => c("tempo.set", { bpm }),
+        tap: () => c("tempo.tap"),
+      },
+      metronome: { setEnabled: (enabled) => c("metronome.setEnabled", { enabled }) },
+      tuner: {
+        current: () => c("tuner.current"),
+        open: () => c("tuner.open"),
+        close: () => c("tuner.close"),
+      },
+      looper: { current: () => c("looper.current"), press: (button) => c("looper.press", { button }) },
+      performance: {
+        current: () => c("performance.current"),
+        status: () => c("performance.status"),
+        setMode: (mode) => c("performance.setMode", { mode }),
+        setPage: (page) => c("performance.setPage", { page }),
+        setGigView: (open) => c("performance.setGigView", { open }),
+        setLed: (options) => c("performance.setLed", options),
+      },
+      presets: {
+        current: () => c("presets.current"),
+        load: (p) => c("presets.load", p),
+        step: (step) => c("presets.step", { step }),
+        save: (p) => c("presets.save", p),
+      },
+      grid: Object.fromEntries(
+        [
+          "current",
+          "add",
+          "replace",
+          "remove",
+          "move",
+          "copy",
+          "swap",
+          "split",
+          "mix",
+          "input",
+          "output",
+        ].map((key) => [key, (p) => c("grid." + key, p)]),
+      ),
+      library: Object.fromEntries(
+        ["setlists", "presets", "captures", "irs", "renamePreset", "copyPreset"].map((key) => [
+          key,
+          (p) => c("library." + key, p),
+        ]),
+      ),
+      meters: { current: () => c("meters.current") },
+      mappings: { list: () => c("mappings.list"), assignScene: (p) => c("mappings.assignScene", p) },
+      custom: { page: (p) => c("custom.page", p), assignScene: (p) => c("custom.assignScene", p) },
+    };
+  }
+
+  async function dispatch(id, event) {
+    if (event.kind === "buildBlock") return buildBlock(event, id);
+    const handler =
+      event.kind === "command"
+        ? commands.get(event.id)
+        : handlers.get(event.kind === "change" ? event.subscription : event.kind);
+    if (!handler) return null;
+    const ctx = await context(id);
+    if (["usb", "remote", "ble"].includes(event.kind)) {
+      const reply = await handler({ ...ctx, message: event.message });
+      return JSON.stringify(reply === undefined ? null : reply);
+    }
+    await handler({ ...ctx, event: event.change ?? event.message ?? event.value });
+    return null;
+  }
+  globalThis.__tetrad_dispatch = (id, json) => {
+    dispatch(id, JSON.parse(json)).then(
+      (result) => native.done(id, null, result ?? null),
+      (e) => native.done(id, String(e?.stack ? e + "\n" + e.stack : e), null),
     );
   };
-
   // Runs a block provider and sends its IR, or what it threw, to the host in the event's scope.
-  const buildBlock = async ({ block, variant, asset }, scope) => {
-    const publish = (result) => call("blocks.publish", scope.id, { block, variant, ...result });
+  const buildBlock = async ({ block, variant, asset }, id) => {
+    const publish = (result) => call("blocks.publish", id, { block, variant, ...result });
     let ir;
     try {
-      const provider = handlers.blocks.get(block);
+      const provider = providers.get(block);
       if (!provider) throw new Error(`no provider for block ${block}`);
-      ir = await provider(Object.freeze({ name: asset.name, text: asset.text }), scope);
+      ir = await provider({ asset: Object.freeze(asset), builder: makeBuilder() });
       if (ir === null || typeof ir !== "object" || Array.isArray(ir)) {
         throw new TypeError("a block provider must return a BlockIr object");
       }
@@ -552,6 +571,6 @@
   };
 
   globalThis.__tetrad_dispose = () => {
-    if (disposer) disposer();
+    if (typeof disposer === "function") disposer();
   };
 })();

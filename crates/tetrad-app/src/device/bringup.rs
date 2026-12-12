@@ -400,6 +400,7 @@ impl RunOptions {
             return None;
         }
         match effect {
+            Effect::ExtensionAction(action) => self.refusal(&Effect::Action(action.clone())),
             Effect::ResetSteps(_) | Effect::Action(Action::Reset(_)) => Some("a reset"),
             Effect::Service(
                 ServiceJob::Download(_) | ServiceJob::Install | ServiceJob::TetradInstall(_),

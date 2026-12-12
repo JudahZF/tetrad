@@ -25,6 +25,7 @@ const STATE: Record<InstalledExtension["state"], [string, "ok" | "wait" | "bad" 
   starting: ["Starting", "wait"],
   off: ["Off", "plain"],
   faulted: ["Faulted", "bad"],
+  updateRequired: ["Update required", "wait"],
 };
 
 export default function Extensions() {
@@ -32,8 +33,10 @@ export default function Extensions() {
   const toast = useToast();
   const list = useLoad(() => client.extensions(), client);
   const [open, setOpen] = useState<string | null>(null);
-  // A repository job or a starting extension: ask again until it settles, as the Remote page does.
-  const working = list.data?.busy === true || list.data?.installed.some((e) => e.state === "starting") === true;
+  // Keep polling while the unit waits for approval, runs a job or starts an extension.
+  const working = !!list.data && (
+    !!list.data.pendingReview || !!list.data.pendingConfirmation || list.data.busy || list.data.installed.some((e) => e.state === "starting")
+  );
   const { reload } = list;
   useEffect(() => {
     if (!working) return;
@@ -52,12 +55,31 @@ export default function Extensions() {
   const close = <Button icon="close" kind="ghost" accessibilityLabel="Close" onPress={() => router.back()} />;
   if (!list.data) return <Screen title="Extensions" right={close}>{list.error ? <Empty title={list.error} /> : <Spinner />}</Screen>;
   const data = list.data;
+  const review = data.pendingReview;
+
+  if (review) {
+    return (
+      <Screen title="Extensions" right={close}>
+        <Card style={{ padding: 12, gap: 6 }}>
+          <T size={14} weight="semibold">{`Review ${review.name} ${review.version} on the unit`}</T>
+          <T size={12.5} tone="muted">{review.key}</T>
+          <T size={12.5}>{review.permissions.join(", ")}</T>
+          <T size={12.5} tone="warning">Open Settings → Tetrad → Extensions to allow or decline.</T>
+        </Card>
+      </Screen>
+    );
+  }
 
   return (
     <Screen title="Extensions" right={close}>
       {data.status && (
         <Card style={{ padding: 12 }}>
           <T size={12.5}>{data.status}</T>
+        </Card>
+      )}
+      {data.pendingConfirmation && (
+        <Card style={{ padding: 12 }}>
+          <T size={12.5} tone="warning">{`${data.pendingConfirmation} is waiting for confirmation on the unit in Settings → Tetrad → Extensions.`}</T>
         </Card>
       )}
       <Section>Installed</Section>
@@ -81,10 +103,14 @@ export default function Extensions() {
                 {e.fault && <T size={12.5} tone="danger">{e.fault}</T>}
                 {e.status.map((s) => <T key={s} size={12.5}>{s}</T>)}
                 {e.duplicates.length > 0 && <T size={12} tone="warning">{`Also on from: ${e.duplicates.join(", ")}`}</T>}
-                <View style={{ flexDirection: "row", alignItems: "center" }}>
+                {e.permissions.length > 0 && <T size={12.5}>{`Permissions: ${e.permissions.join(", ")}`}</T>}
+                {e.targets.map((target) => <T key={target.id} size={12.5}>{`${target.label} · ${target.assigned ?? "Unassigned"}`}</T>)}
+                {e.targets.length > 0 && <T size={12} tone="muted">Choose controls on the unit for this preset.</T>}
+                {e.state === "updateRequired" && !e.update && <T size={12.5} tone="warning">No compatible release. Refresh the repositories.</T>}
+                {e.state !== "updateRequired" && <View style={{ flexDirection: "row", alignItems: "center" }}>
                   <T size={14} weight="semibold" style={{ flex: 1 }}>On</T>
                   <Toggle value={e.enabled} disabled={data.busy} onChange={(on) => void send({ op: on ? "enable" : "disable", key: e.key })} />
-                </View>
+                </View>}
                 {e.settings.map((s) => (
                   <View key={s.key} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                     <T size={14} style={{ flex: 1 }}>{s.label}</T>
@@ -128,7 +154,7 @@ export default function Extensions() {
               icon="plugin"
               title={a.name}
               detail={`${a.version} · ${a.description}`}
-              right={<Button label="Install" kind="accent" disabled={data.busy} onPress={() => (a.app ? ask(`Install ${a.name}?`, "It brings a program with full access to the unit while it runs.", "Install", () => void send({ op: "install", source: a.source, id: a.id })) : void send({ op: "install", source: a.source, id: a.id }))} />}
+              right={<Button label="Install" kind="accent" disabled={data.busy} onPress={() => (a.app ? ask(`Install ${a.name}?`, "It runs a program that can read the unit's files.", "Install", () => void send({ op: "install", source: a.source, id: a.id })) : void send({ op: "install", source: a.source, id: a.id }))} />}
             />
           ))}
         </Rows>

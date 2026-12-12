@@ -15,16 +15,31 @@ use crate::paths;
 /// The user an extension runner switches to when it starts as root: `nobody`.
 const RUNNER_ID: libc::uid_t = 65534;
 
+/// Linux counts all threads of a real UID against this process limit. A desktop
+/// account may already have more than 64. Start the trusted pipe reader first on
+/// that account, then enforce the same limit before any module is evaluated.
+pub fn limit_runner_processes() -> io::Result<()> {
+    let limit = libc::rlimit {
+        rlim_cur: 64,
+        rlim_max: 64,
+    };
+    // SAFETY: setrlimit reads the initialized limit during this call.
+    check(unsafe { libc::setrlimit(libc::RLIMIT_NPROC, &limit) })
+}
+
 /// Confines the calling process, an extension runner: limits on address space, open files,
 /// processes and core dumps, a lower scheduling priority (nice 10), a raised OOM-kill
 /// preference (the kernel picks the runner before the device program), no new privileges,
 /// and, when it runs as root, the unprivileged user `nobody`. Call once at start, after the
 /// module is read and before the engine allocates.
 pub fn confine_extension_runner(address_space: usize) -> io::Result<()> {
+    // On the unit keep the cap even during startup under the shared runner UID.
+    if is_root() {
+        limit_runner_processes()?;
+    }
     for (resource, value) in [
         (libc::RLIMIT_AS, address_space as libc::rlim_t),
         (libc::RLIMIT_NOFILE, 32),
-        (libc::RLIMIT_NPROC, 64),
         (libc::RLIMIT_CORE, 0),
     ] {
         let limit = libc::rlimit {
