@@ -27,23 +27,16 @@ fn tetrad_ext(args: &[&str]) {
     );
 }
 
-/// A TypeScript project as `tetrad-ext build` leaves it: the definition and its bundle.
-/// Packaging reads the manifest from the definition, so no Node is needed here.
+/// Use a real data package so the catalog round trip needs no Node installation.
+/// The source staging job builds and packages the TypeScript projects.
 fn extension(dir: &Path, version: &str) {
-    fs::create_dir_all(dir.join("src")).unwrap();
-    fs::create_dir_all(dir.join("dist")).unwrap();
+    fs::create_dir_all(dir).unwrap();
     fs::write(
-        dir.join("src/index.ts"),
+        dir.join("tetrad-extension.json"),
         format!(
-            r#"import {{ defineExtension }} from "@tetrad/extensions";
-export default defineExtension({{ id: "test.ext", name: "Test", version: "{version}" }});
-"#
+            r#"{{"id":"test.ext","name":"Test","version":"{version}","api":10,
+                "modelNames":{{"1001":"Example Amp"}}}}"#
         ),
-    )
-    .unwrap();
-    fs::write(
-        dir.join("dist/index.mjs"),
-        format!(r#"export default {{ id: "test.ext", name: "Test", version: "{version}" }};"#),
     )
     .unwrap();
 }
