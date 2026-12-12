@@ -909,8 +909,9 @@ impl State {
                 gig_view_access: stored.general.gig_view_stomp_access,
                 bank_size: input::bank_size(platform, &stored.mode),
                 custom: custom::plays_custom(stored.mode.mode()),
-                // From `custom::ACTIVE_FILE`; on for a new unit ([`Device::load_custom`]).
+                // From `custom::ACTIVE_FILE` ([`Device::load_custom`]).
                 invert_up_down: false,
+                // Enabled for new setups by [`Device::load_custom`].
                 custom_fixed: false,
             },
             tap: TapTempo::default(),
@@ -3436,9 +3437,8 @@ impl<P: Platform> Device<P> {
     /// switches ([`custom::ACTIVE_FILE`]) and
     /// the ALL PRESETS layout ([`custom::LAYOUT_FILE`]). Without the layout file, the layout of
     /// the extension that added the mode before (Tetrad 0.1.0-alpha.10 and earlier) moves to it.
-    /// Without [`custom::ACTIVE_FILE`], a unit with a Custom layout keeps Fixed Controls off (its
-    /// Down, Tap and Up stay Custom switches) and a new unit turns them on (the stock controls).
-    /// The file then keeps the choice.
+    /// Without [`custom::ACTIVE_FILE`], only an ALL PRESETS layout keeps Fixed Controls off.
+    /// Per-preset layouts do not affect this default. The file then keeps the choice.
     fn load_custom(&mut self) {
         use tetrad_services::exec::Files;
         let files = self.platform.services().files();

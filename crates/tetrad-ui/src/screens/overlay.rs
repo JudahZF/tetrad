@@ -1704,13 +1704,23 @@ fn modes(ui: &UiState, l: &mut Layout) {
     // (O) Only Preset and Scene merge; a stock Stomp hybrid stays as it is.
     let stomp_row = cycle.modes.contains(&FootswitchMode::Hybrid)
         && [cycle.hybrid.upper, cycle.hybrid.lower].contains(&FootswitchMode::Stomp);
-    let help = if stomp_row {
+    let dragging = match ui.gesture {
+        Gesture::DragMode { from } => Some(usize::from(from)),
+        _ => None,
+    };
+    let help = if dragging.is_some() {
+        "Only Preset and Scene can form a hybrid."
+    } else if stomp_row {
         "The Stomp row plays the preset's Stomp switches, as stock.\nUse a long press to break a Hybrid Mode apart."
     } else {
         "Drag Preset and Scene on top of each other to create a\nHybrid Mode. Use a long press to break a Hybrid Mode apart."
     };
     l.push(
-        Rect::new(120, 82, 560, 48),
+        if dragging.is_some() {
+            Rect::new(8, 82, 544, 48)
+        } else {
+            Rect::new(120, 82, 560, 48)
+        },
         help,
         Look::Paragraph {
             font: BODY,
@@ -1727,10 +1737,6 @@ fn modes(ui: &UiState, l: &mut Layout) {
     triangle(l, CYCLE_TRACK.x, 190, true);
     triangle(l, CYCLE_TRACK.right(), 190, false);
 
-    let dragging = match ui.gesture {
-        Gesture::DragMode { from } => Some(usize::from(from)),
-        _ => None,
-    };
     let (slots, add) = cycle_row(&cycle);
     for (index, (mode, rect)) in cycle.modes.iter().zip(&slots).enumerate() {
         if dragging == Some(index) {

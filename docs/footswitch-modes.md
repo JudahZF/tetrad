@@ -33,10 +33,12 @@ The unit stores the mode as Stomp mode, so stock CorOS and Cortex Control show S
 mode starts on page 1.
 
 Custom has no hybrid mode. On the Modes page, only Preset and Scene make a hybrid: drag one onto
-the other. A dragged mode that cannot make a hybrid shows an amber frame, and a message says
-why when you drop it. A Stomp hybrid that stock CorOS stored (such as Scene over Stomp) stays as
-it is and plays as stock: its Stomp row plays the preset's Stomp-mode switches, with the stock
-tiles and LEDs. A long press on it breaks it apart, and its Stomp row becomes Custom.
+the other. During a drag, the tip stays to the left of **REMOVE**. A mode that cannot
+make a hybrid shows an amber frame. A message says why when you drop it.
+
+A Stomp hybrid saved by stock CorOS (such as Scene over Stomp) keeps both rows. Its Stomp row
+plays the preset's Stomp switches with the stock tiles and LEDs. A long press breaks the hybrid
+apart and turns its Stomp row into Custom.
 
 You do not need the Custom Footswitch Mode extension of Tetrad 0.1.0-alpha.10 and earlier. Its
 switches move to Tetrad the first time Tetrad starts, and you can remove the extension.
@@ -163,14 +165,15 @@ shorter one makes the press of the switch come sooner.
 When you hold a switch that waits, its press runs at the end of the wait and stays on until you
 release the switch, so Momentary still works.
 
-Only the footswitches do double presses and combos. When **Fixed Controls in Custom Mode** is
-on, the Down and Tap footswitches keep their stock controls, so the double presses and combos of
-the Down and Tap switches do not run. MIDI CC#35 to 42 press the switches too: two
-messages for one switch within the double press time are a double press. They cannot make a
-combo, because each message presses and releases its switch at once. One exception: on page
-1, a switch that plays the preset's Stomp-mode data in Momentary gets the press from one
-message and the release from the next, as in Stomp mode. A Gig View tap and the **Press**
-actions of Mappings run the press at once. A page change drops a press that waits.
+Use the footswitches for double presses and combos. When **Fixed Controls in Custom Mode** is
+on, Down and Tap keep their stock controls. Their Custom double presses and combos do not run.
+Gig View and the editor show **Touch only** in place of a double press.
+
+MIDI CC#35 to 42 press the switches too. Two messages for one switch within the double press
+time are a double press. Each message presses and releases its switch at once, so two messages
+cannot make a combo. On page 1, a Momentary switch that plays the preset's Stomp data gets the
+press from one message and the release from the next, as in Stomp mode. A Gig View tap and the
+**Press** actions of Mappings run the press at once. A page change drops a press that waits.
 
 The trash button clears the action that shows. In PRESS, it clears the whole switch, its double
 press too. COPY and MOVE take the whole switch (its press, double press and colour); combos
@@ -297,6 +300,8 @@ Settings → Device → **Up and Down Switches** has two settings.
 - **Fixed Controls in Custom Mode**: in the Custom mode, Down, Tap and Up work as in the other
   modes. It is on for a new unit. A unit that already had an ALL PRESETS layout or a saved Custom
   setting (such as the double press time) keeps it off, so its Down, Tap and Up work as before.
+  If you only saved THIS PRESET layouts and never saved a Custom setting, it starts on.
+  Turn it off to use Down and Tap for your assigned actions.
   When it is on:
   - A short press of Up or Down loads the next or previous preset. A hold opens the bank.
     While the bank shows, A–H choose a preset from it, as in Preset mode.

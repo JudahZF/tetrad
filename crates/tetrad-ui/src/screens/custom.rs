@@ -61,13 +61,13 @@ fn tile_bounds(index: usize, top: i32, (width, height): (u32, u32), pitch: i32) 
 }
 
 /// One slot tile: the fill in the slot's colour (full when engaged), the switch name, the
-/// label, a `note` line ([`gig_note`], [`edit_note`]) and, at Gig View size, the detail line.
+/// label, a note line and, at Gig View size, the detail line.
 /// An unavailable target is dimmed.
 fn tile(
     l: &mut Layout,
     bounds: Rect,
     slot: &CustomSlotView,
-    (name, note): (&str, &str),
+    (name, note, touch_only): (&str, &str, bool),
     large: bool,
     selected: bool,
 ) {
@@ -100,17 +100,18 @@ fn tile(
         marks,
         if large { Align::Left } else { Align::Right },
     );
-    if !large && slot.double.is_some() {
-        let mark = Rect::new(bounds.x + 10, bounds.y + 6, 40, 24);
-        l.text(mark, "2×", SMALL_BOLD, marks, Align::Left);
+    // Fixed Down and Tap slots never receive a physical double press.
+    let double = slot.double.as_deref().filter(|_| !touch_only);
+    if !large && (touch_only || double.is_some()) {
+        let mark = Rect::new(bounds.x + 10, bounds.y + 6, 88, 24);
+        let text = if touch_only { "Touch only" } else { "2×" };
+        l.text(mark, text, SMALL_BOLD, marks, Align::Left);
     }
-    // Gig View names the double press, also on a switch without a press: only the footswitch
-    // does it.
-    let detail = match &slot.double {
-        Some(double) => format!("Foot 2×: {}", double.label),
-        None => slot.detail.clone(),
-    };
-    if large && (assigned || slot.double.is_some()) {
+    if large && (assigned || double.is_some()) {
+        let detail = match double {
+            Some(double) => format!("Foot 2×: {}", double.label),
+            None => slot.detail.clone(),
+        };
         l.text(
             Rect::new(bounds.x + 12, bounds.y + 32, bounds.width - 24, 22),
             fit(&detail, CAPTION, (bounds.width - 24) as f32),
@@ -130,7 +131,9 @@ fn tile(
         );
     }
     if !assigned {
-        l.text(bounds, "-", MEDIUM, p.faint, Align::Center);
+        if large || note.is_empty() {
+            l.text(bounds, "-", MEDIUM, p.faint, Align::Center);
+        }
         return;
     }
     let color = if slot.available { ink } else { p.muted };
@@ -174,8 +177,22 @@ pub(super) fn gig(ui: &UiState, l: &mut Layout, custom: &CustomModeView) {
     let blocked = ui.snapshot.bank_preview_active;
     for (index, slot) in page.slots.iter().enumerate() {
         let bounds = tile_bounds(index, 76, GIG_TILE, 202);
-        let note = gig_note(custom, index, slot);
-        tile(l, bounds, slot, (SLOT_NAMES[index], note), true, false);
+        let touch = touch_only(custom, index);
+        let note = if touch {
+            "Touch only"
+        } else if slot.action.is_none() && slot.double.is_some() {
+            "Tap does nothing"
+        } else {
+            ""
+        };
+        tile(
+            l,
+            bounds,
+            slot,
+            (SLOT_NAMES[index], note, touch),
+            true,
+            false,
+        );
         let control = Control::Custom(CustomControl::Tap(index as u8));
         let enabled = slot.action.is_some() && !blocked;
         l.control(bounds, control, enabled, slot.label.clone(), Look::Area);
@@ -188,29 +205,9 @@ fn touch_only(custom: &CustomModeView, index: usize) -> bool {
     custom.fixed_controls && index >= 8
 }
 
-/// A Gig View tile's note: a Down or Tap slot that only touch plays, and a double press without
-/// a press: only the footswitch runs it, so a tap does nothing.
-fn gig_note(custom: &CustomModeView, index: usize, slot: &CustomSlotView) -> &'static str {
-    match (&slot.action, &slot.double) {
-        _ if touch_only(custom, index) => "Touch only",
-        (None, Some(_)) => "Tap does nothing",
-        _ => "",
-    }
-}
-
-/// An editor tile's note, most important first: a Down or Tap slot that only touch plays, a
-/// THIS PRESET switch that plays the ALL PRESETS one (`inherited`) or nothing, and the actions
-/// after the first, which the tile names.
-fn edit_note(
-    custom: &CustomModeView,
-    index: usize,
-    slot: &CustomSlotView,
-    inherited: bool,
-) -> String {
+/// Show an inherited or disabled assignment and the number of additional actions.
+fn edit_note(slot: &CustomSlotView, inherited: bool) -> String {
     let mut parts = Vec::new();
-    if touch_only(custom, index) {
-        parts.push("Touch only".to_owned());
-    }
     if inherited && slot.action.is_some() {
         parts.push("Inherited".to_owned());
     }
@@ -493,19 +490,19 @@ pub(super) fn layout(ui: &UiState, l: &mut Layout) {
             .map(|global| &global.slots[index])
             .filter(|_| slot.action.is_none() && slot.double.is_none());
         let shown = inherited.unwrap_or(slot);
-        let note = edit_note(custom, index, shown, inherited.is_some());
+        let note = edit_note(shown, inherited.is_some());
         tile(
             l,
             bounds(index),
             shown,
-            (SLOT_NAMES[index], &note),
+            (SLOT_NAMES[index], &note, touch_only(custom, index)),
             false,
             current,
         );
         if inherited.is_some_and(|global| global.action.is_some()) {
             let veil = Look::Veil {
                 color: p.canvas,
-                alpha: 150,
+                alpha: 56,
             };
             l.push(bounds(index), "", veil);
         }
@@ -530,7 +527,7 @@ pub(super) fn layout(ui: &UiState, l: &mut Layout) {
         } else {
             (a.x + a.width as i32 / 2, (a.bottom() + b.y) / 2)
         };
-        let link = Rect::new(x - 14, y - 8, 28, 16);
+        let link = Rect::new(x - 9, y - 8, 18, 16);
         l.panel(link, p.accent, 8.0, Some(p.canvas));
         l.text(link, "+", SMALL_BOLD, p.on_accent, Align::Center);
     }
@@ -1534,10 +1531,14 @@ pub(crate) mod tests {
         let mut ui = open(Screen::CustomMode, true);
         assert!(says(&ui, "Hold Up: next mode"));
         assert!(!says(&ui, "Touch only"));
-        let fixed = CustomModeView {
+        let mut fixed = CustomModeView {
             fixed_controls: true,
             ..view(true)
         };
+        fixed.playing[0].slots[8].double = Some(Box::new(CustomSlotView {
+            label: "Test".into(),
+            ..Default::default()
+        }));
         let snapshot = UiSnapshot {
             custom: Some(std::sync::Arc::new(fixed)),
             ..ui.snapshot().clone()
@@ -1558,6 +1559,7 @@ pub(crate) mod tests {
         ));
         ui.show(Screen::Gig);
         assert!(says(&ui, "Touch only"));
+        assert!(!says(&ui, "Foot 2×: Test"));
     }
 
     /// Add action opens the action editor with the shared menu over it; the pick is the new
