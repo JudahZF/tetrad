@@ -7,6 +7,7 @@
  */
 
 import { z } from "zod";
+import { CATEGORIES, COLUMNS, ROWS, SCENES, type Category, type Preset } from "@/lib/preset/model";
 import type { Hello as HelloReply } from "./link";
 import type * as T from "./types";
 
@@ -74,6 +75,13 @@ const ExtensionSettingView: z.ZodType<T.ExtensionSettingView> = z.discriminatedU
 ]);
 
 export const ExtensionsList: z.ZodType<T.ExtensionsList> = z.object({
+  pendingConfirmation: z.string().nullable().default(null),
+  pendingReview: z.object({
+    key: z.string(),
+    name: z.string(),
+    version: z.string(),
+    permissions: z.array(z.string()),
+  }).nullable().default(null),
   installed: z.array(
     z.object({
       key: z.string(),
@@ -82,7 +90,9 @@ export const ExtensionsList: z.ZodType<T.ExtensionsList> = z.object({
       description: z.string(),
       source: z.string(),
       enabled: z.boolean(),
-      state: z.enum(["off", "starting", "running", "faulted"]),
+      state: z.enum(["off", "starting", "running", "faulted", "updateRequired"]),
+      permissions: z.array(z.string()).default([]),
+      targets: z.array(z.object({ id: z.string(), label: z.string(), bypass: z.boolean(), assigned: z.string().nullable() })).default([]),
       fault: z.string().nullable(),
       update: z.string().nullable(),
       duplicates: z.array(z.string()),
@@ -305,6 +315,38 @@ export const FootswitchView: z.ZodType<T.FootswitchView> = z.object({
 export const Hello: z.ZodType<HelloReply> = z.object({
   tetrad: z.string(),
   protocol: z.number(),
+  presetProtocol: z.number().nullish(),
   name: z.string(),
   authorized: z.boolean(),
+});
+
+const LinkModel = z.object({
+  model: z.string(),
+  name: z.string(),
+  category: z.custom<Category>((v) => typeof v === "string" && Object.hasOwn(CATEGORIES, v)),
+  extension: z.string().optional(),
+});
+
+const LinkParameter = z.object({
+  id: z.string(), name: z.string(), value: z.number(), min: z.number(), max: z.number(),
+  step: z.number().positive(), unit: z.string(), scenes: z.array(z.number()).length(SCENES).optional(),
+});
+
+const LinkBlock = LinkModel.extend({
+  bypass: z.boolean(),
+  sceneBypass: z.array(z.boolean()).length(SCENES).optional(),
+  params: z.array(LinkParameter).max(128),
+});
+
+export const LinkPreset: z.ZodType<Preset> = z.object({
+  loadId: z.int().nonnegative(),
+  name: z.string(), place: z.string(), edited: z.boolean(),
+  scenes: z.array(z.object({ name: z.string(), colour: z.string().regex(/^#[0-9a-f]{6}$/i) })).length(SCENES),
+  scene: z.int().min(0).max(SCENES - 1),
+  grid: z.array(z.array(LinkBlock.nullable()).length(COLUMNS)).length(ROWS),
+});
+
+export const LinkBlocks = z.object({
+  blocks: z.array(LinkModel).max(32),
+  nextCursor: z.int().nonnegative().nullable(),
 });

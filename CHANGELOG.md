@@ -7,12 +7,34 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Added
 
-- Extension API 9: `modelNames` in the manifest. An extension can give catalog models other
+- The phone app can read and edit the current preset over Bluetooth Link 2. The unit checks
+  the PIN, protocol and preset revision before edits and saves
+  ([preset protocol](mobile/docs/preset-protocol.md)).
+- Extensions can show buttons, sliders and questions on the unit. They can watch physical
+  inputs with permission and suggest colours for unused Custom switches.
+
+- Extension SDK v2: the npm package `@tetrad/extensions` 2.0.0, for extension API 10. An
+  extension is one `defineExtension({ ... })`, and `tetrad-ext build` writes its manifest from
+  it. Extensions can read and select scenes, read and load presets, use the tempo, tuner,
+  looper and meters, edit the Grid, read the library, and make a mapping or a Custom switch
+  select a scene. Each needs a permission
+  ([docs/extensions.md](docs/extensions.md#write-an-extension)).
+- Extensions: **Review permissions**. When an install or an update asks for access, you allow it
+  on the unit first. The Remote page shows what waits, but only the unit can allow it
+  ([docs/extensions.md](docs/extensions.md#review-access)).
+- Extensions: **Controls in this preset**. An extension can ask for a parameter or a bypass to
+  control. You choose the block on the unit, for each preset
+  ([docs/extensions.md](docs/extensions.md#controls-for-a-preset)).
+- Custom Footswitch 0.2.0 adds four commands to select a page in Custom mode. Tetrad
+  keeps the layouts when you disable the extension.
+- Extensions: **UPDATE ALL** updates every extension that has an update.
+- `tetrad-ext stage --offline` puts the catalog and packages on a unit for review, without
+  installing them ([docs/extensions.md](docs/extensions.md#try-it-on-a-unit)).
+- `modelNames` in the manifest. An extension can give catalog models other
   names, such as the names of the real amps and pedals. The Grid, the block list, Mappings and
   the Custom mode show them, and search finds a model by either name. Presets, Cortex Control
   and the support file keep the stock names. A package with only names is data only: it runs
-  no code. Hosts before API 9 skip these packages
-  ([docs/extensions.md](docs/extensions.md#ship-model-names)).
+  no code ([docs/extensions.md](docs/extensions.md#ship-model-names)).
 - Settings → Device → **Up and Down Switches** has two settings
   ([docs/footswitch-modes.md](docs/footswitch-modes.md#up-and-down-switches)):
   - **Invert Up and Down**: Up goes to the previous bank or preset, and Down goes to the next.
@@ -24,6 +46,17 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Changed
 
+- When an enabled extension crashes, Tetrad keeps its MIDI channel reserved until you
+  retry or disable it. Selecting the channel as the QC's own channel still takes it back.
+
+- **Breaking:** Tetrad runs extensions of extension API 10 (SDK v2) only, in package format 4.
+  An installed extension of an older API stays on the unit with its settings and data, but it
+  shows **Update required** and does not run until you update it to an API 10 release. You
+  cannot roll back to a release of an older API. Tetrad 0.1.3 and older skip API 10 packages.
+  Authors: see [Move to SDK v2](docs/extensions.md#move-to-sdk-v2).
+- `tetrad-ext catalog` keeps the entries of the existing catalog as they were signed, and does
+  not read their packages again. A new file with the name of a published package but other
+  bytes stops it.
 - Device blocks now use original Tetrad vector icons on a 24 px grid instead of stock-matched
   redraws.
 - `tetrad-usb bootstrap` (first-time stock CorOS USB install) is now behind the optional

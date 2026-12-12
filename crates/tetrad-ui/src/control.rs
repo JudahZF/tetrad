@@ -817,6 +817,15 @@ pub enum WifiControl {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExtensionControl {
     Refresh,
+    UpdateAll,
+    Review(bool),
+    Confirm(bool),
+    Widget(u16),
+    Slider(u16),
+    Target(u16),
+    TargetBlock(u16),
+    TargetParameter(u16),
+    ClearTarget,
     /// REPOSITORIES: the source list.
     Sources,
     /// An installed row: its detail page.

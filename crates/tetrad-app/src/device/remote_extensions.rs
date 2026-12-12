@@ -2,7 +2,7 @@
 //! settings, updates and installs. A command takes the path of a touch on Settings → Tetrad →
 //! Extensions ([`Handoff::Extensions`]), so the pages of the unit stay in step. (O) The page
 //! installs only from the repositories that the unit already trusts: adding, trusting and
-//! removing repositories stays on the unit.
+//! removing repositories, granting new access and assigning targets stay on the unit.
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -63,7 +63,7 @@ impl<P: Platform> Device<P> {
         {
             return Reply::Refused(reason);
         }
-        Reply::Json(listed(&self.bridges.extensions.view(&self.state.community)))
+        Reply::Json(listed(&self.bridges.extensions.view(&self.state)))
     }
 
     fn remote_extension_command(&mut self, json: &[u8]) -> Result<(), String> {
@@ -72,10 +72,7 @@ impl<P: Platform> Device<P> {
         }
         let command = serde_json::from_slice::<Command>(json)
             .map_err(|error| format!("Not a command: {error}"))?;
-        let command = checked(
-            &self.bridges.extensions.view(&self.state.community),
-            command,
-        )?;
+        let command = checked(&self.bridges.extensions.view(&self.state), command)?;
         self.notice(
             Subsystem::Remote,
             format!("Remote: extensions: {command:?}"),
@@ -92,10 +89,20 @@ impl<P: Platform> Device<P> {
 /// The touch command for `command`, when the view offers it. The bridge ignores what it does
 /// not know; the page gets the reason instead.
 fn checked(view: &ExtensionsView, command: Command) -> Result<ExtensionCommand, String> {
+    if view.pending_review.is_some() {
+        return Err("Review permissions on the unit first".into());
+    }
     let installed = |key: &str| {
         (view.installed.iter())
             .find(|extension| extension.key == key)
             .ok_or_else(|| format!("{key} is not installed"))
+    };
+    let supported = |key: &str| {
+        let extension = installed(key)?;
+        if extension.state == ExtensionState::UpdateRequired {
+            return Err(format!("{key} needs an update"));
+        }
+        Ok(extension)
     };
     Ok(match command {
         Command::Refresh => ExtensionCommand::Refresh,
@@ -113,11 +120,11 @@ fn checked(view: &ExtensionsView, command: Command) -> Result<ExtensionCommand, 
             ExtensionCommand::Update { key }
         }
         Command::Enable { key } => {
-            installed(&key)?;
+            supported(&key)?;
             ExtensionCommand::SetEnabled { key, enabled: true }
         }
         Command::Disable { key } => {
-            installed(&key)?;
+            supported(&key)?;
             ExtensionCommand::SetEnabled {
                 key,
                 enabled: false,
@@ -134,7 +141,7 @@ fn checked(view: &ExtensionsView, command: Command) -> Result<ExtensionCommand, 
             ExtensionCommand::Remove { key }
         }
         Command::Run { key, command } => {
-            if !(installed(&key)?.commands.iter()).any(|button| button.id == command) {
+            if !(supported(&key)?.commands.iter()).any(|button| button.id == command) {
                 return Err(format!("{key} has no command {command} now"));
             }
             ExtensionCommand::Run { key, command }
@@ -144,7 +151,7 @@ fn checked(view: &ExtensionsView, command: Command) -> Result<ExtensionCommand, 
             setting,
             value,
         } => {
-            let extension = installed(&key)?;
+            let extension = supported(&key)?;
             let spec = (extension.settings.iter())
                 .find(|spec| spec.key == setting)
                 .ok_or_else(|| format!("{key} has no setting {setting}"))?;
@@ -196,6 +203,11 @@ fn listed(view: &ExtensionsView) -> Value {
         })
         .collect();
     json!({
+        "pendingConfirmation": view.pending_confirm.as_ref().map(|prompt| &prompt.name),
+        "pendingReview": view.pending_review.as_ref().map(|review| json!({
+            "key": review.key, "name": review.name, "version": review.version,
+            "permissions": review.permissions,
+        })),
         "installed": view.installed.iter().map(installed).collect::<Vec<_>>(),
         "available": available,
         "sources": sources,
@@ -206,6 +218,7 @@ fn listed(view: &ExtensionsView) -> Value {
 
 fn installed(extension: &InstalledExtension) -> Value {
     let (state, fault) = match &extension.state {
+        ExtensionState::UpdateRequired => ("updateRequired", None),
         ExtensionState::Disabled => ("off", None),
         ExtensionState::Starting => ("starting", None),
         ExtensionState::Running => ("running", None),
@@ -243,6 +256,11 @@ fn installed(extension: &InstalledExtension) -> Value {
         "source": extension.source,
         "enabled": extension.enabled,
         "state": state,
+        "permissions": extension.permissions,
+        "targets": extension.targets.iter().map(|target| json!({
+            "id": target.id, "label": target.label, "bypass": target.bypass,
+            "assigned": target.assigned,
+        })).collect::<Vec<_>>(),
         "fault": fault,
         "update": extension.update,
         "duplicates": extension.duplicates,

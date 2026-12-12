@@ -1,16 +1,5 @@
-//! The extension manifest: identity, API level, capabilities, settings, command labels, DSP
-//! blocks, themes, model names and a footswitch mode.
-//!
-//! A manifest is authored as `tetrad-extension.json` and travels inside every package. The
-//! host trusts nothing in it until [`Manifest::validate`] passes. API 2 adds `blocks`; an API 1
-//! manifest cannot use them. API 3 adds `pressed` on trigger firings (a release of a press); a
-//! host before API 3 would take a release for a press, so it skips API 3 packages. API 4 adds
-//! `footswitchMode`; a manifest of an older API cannot use it. API 5 adds the leaky ReLU network
-//! activation; a host before API 5 refuses it, so it skips API 5 packages. API 6 adds the `remote`
-//! capability: a tab on the Remote page. API 7 adds `app`: a native program that the package
-//! brings and that takes the screen and the footswitches while it runs. API 8 adds the `ble`
-//! capability: messages from the Tetrad app over Bluetooth, and events pushed to it. API 9 adds
-//! `modelNames`: display names for catalog models.
+//! SDK v2 extension metadata. All package kinds use the same API level.
+//! Authoring tools can generate a manifest, but only the host grants permissions.
 
 use std::collections::BTreeMap;
 
@@ -20,9 +9,9 @@ use serde_json::{Map, Value};
 use tetrad_theme::ThemeSpec;
 
 /// The newest extension API level this host runs.
-pub const API_VERSION: u32 = 9;
+pub const API_VERSION: u32 = 10;
 /// The oldest extension API level this host still runs.
-pub const MIN_API_VERSION: u32 = 1;
+pub const MIN_API_VERSION: u32 = API_VERSION;
 
 pub const MAX_ID: usize = 64;
 pub const MAX_NAME: usize = 48;
@@ -70,32 +59,36 @@ pub struct Manifest {
     pub capabilities: Vec<Capability>,
     #[serde(default)]
     pub settings: Vec<SettingSpec>,
-    /// Labels for the command buttons. The extension registers handlers by the same IDs; a
-    /// registered ID without an entry here shows its ID as the label.
+    /// Per-preset assignments. Each one needs a separate choice on the device.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<TargetSpec>,
+    /// IDs a runner may register with the mapping engine.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<crate::protocol::TriggerSpec>,
+    /// Buttons with matching handlers in the module.
     #[serde(default)]
     pub commands: Vec<CommandSpec>,
-    /// DSP blocks (API 2). Skipped when empty, so an API 1 manifest stays readable by older
-    /// hosts.
+    /// Static graphs and generated block providers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<BlockSpec>,
     /// Colour themes for Settings → Appearance. Data only: the host reads them from the
     /// manifest and runs no code for them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub themes: Vec<ThemeSpec>,
-    /// Display names for catalog models, by model ID (API 9). Data only: the UI shows them in
+    /// Display names for catalog models, by model ID. Data only: the UI shows them in
     /// place of the stock names; presets, Cortex Control and support files keep the stock
     /// names. Each name is 1..=[`MAX_LABEL`] characters.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub model_names: BTreeMap<u32, String>,
-    /// A footswitch mode (API 4). Data only: Tetrad runs its switches; the extension declares
+    /// A footswitch mode. Data only: Tetrad runs its switches; the extension declares
     /// its name and page count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub footswitch_mode: Option<FootswitchModeSpec>,
-    /// A tab on the Remote page (API 6). Needs the `remote` capability, and the package holds
+    /// A tab on the Remote page. Needs the `remote` capability, and the package holds
     /// the page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote: Option<RemoteSpec>,
-    /// A native program (API 7). The package holds its files; the extension's page starts it.
+    /// A native program. The package holds its files; the extension's page starts it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<AppSpec>,
 }
@@ -145,16 +138,46 @@ pub enum Capability {
     Storage,
     /// Declare triggers and fire them into Mappings.
     Triggers,
-    /// Provide generated blocks: build qcdsp IR from an asset file at run time (API 2).
+    /// Provide generated blocks: build qcdsp IR from an asset file at run time.
     Blocks,
     /// Answer messages from a computer over the USB cable (`tetrad-usb ext`, docs/usb.md).
     Usb,
-    /// A tab on the Remote page (API 6): a page that the package holds, and a handler for its
+    /// A tab on the Remote page: a page that the package holds, and a handler for its
     /// messages (docs/remote.md, "Extension tabs").
     Remote,
-    /// Messages from the Tetrad app over Bluetooth, and events pushed to it (API 8,
-    /// docs/bluetooth.md).
+    /// Messages from the Tetrad app over Bluetooth, and events pushed to it (docs/bluetooth.md).
     Ble,
+    ScenesRead,
+    ScenesSelect,
+    ScenesEdit,
+    PerformanceRead,
+    PerformanceWrite,
+    PresetsRead,
+    PresetsLoad,
+    PresetsSave,
+    GridRead,
+    GridEdit,
+    LibraryRead,
+    LibraryEdit,
+    MetersRead,
+    MappingsRead,
+    MappingsEdit,
+    InputsRead,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TargetSpec {
+    pub id: String,
+    pub label: String,
+    pub kind: TargetKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TargetKind {
+    Parameter,
+    Bypass,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -244,11 +267,15 @@ pub enum ManifestError {
     Description,
     #[error("API {0} is not supported; this host runs API {MIN_API_VERSION} to {API_VERSION}")]
     Api(u32),
-    #[error("{1} needs API {0}")]
-    NeedsApi(u32, &'static str),
+    #[error("invalid control target {0:?}")]
+    Target(String),
+    #[error("triggers need the triggers capability and at most eight valid, distinct declarations")]
+    Triggers,
     #[error("capability {0:?} is listed twice")]
     DuplicateCapability(Capability),
-    #[error("at most {MAX_SETTINGS} settings, {MAX_COMMANDS} commands and {MAX_BLOCKS} blocks")]
+    #[error(
+        "at most {MAX_SETTINGS} targets, {MAX_SETTINGS} settings, {MAX_COMMANDS} commands and {MAX_BLOCKS} blocks"
+    )]
     TooMany,
     #[error(
         "setting key {0:?} must be 1..={MAX_LABEL} characters of [A-Za-z0-9_], starting with a letter"
@@ -306,25 +333,10 @@ impl Manifest {
         if !(MIN_API_VERSION..=API_VERSION).contains(&self.api) {
             return Err(ManifestError::Api(self.api));
         }
-        if self.api < 2 && (!self.blocks.is_empty() || self.has(Capability::Blocks)) {
-            return Err(ManifestError::NeedsApi(2, "blocks"));
-        }
-        if self.api < 4 && self.footswitch_mode.is_some() {
-            return Err(ManifestError::NeedsApi(4, "footswitchMode"));
-        }
         if let Some(mode) = &self.footswitch_mode
             && (!label_ok(&mode.name, MAX_MODE_NAME) || !(1..=MAX_MODE_PAGES).contains(&mode.pages))
         {
             return Err(ManifestError::FootswitchMode);
-        }
-        if self.api < 6 && (self.remote.is_some() || self.has(Capability::Remote)) {
-            return Err(ManifestError::NeedsApi(6, "remote"));
-        }
-        if self.api < 8 && self.has(Capability::Ble) {
-            return Err(ManifestError::NeedsApi(8, "ble"));
-        }
-        if self.api < 9 && !self.model_names.is_empty() {
-            return Err(ManifestError::NeedsApi(9, "modelNames"));
         }
         if self.model_names.len() > MAX_MODEL_NAMES
             || self.model_names.values().map(String::len).sum::<usize>() > MAX_MODEL_NAME_BYTES
@@ -341,9 +353,6 @@ impl Manifest {
             None if !self.has(Capability::Remote) => {}
             _ => return Err(ManifestError::Remote),
         }
-        if self.api < 7 && self.app.is_some() {
-            return Err(ManifestError::NeedsApi(7, "app"));
-        }
         if let Some(app) = &self.app {
             app.validate()?;
         }
@@ -352,11 +361,30 @@ impl Manifest {
                 return Err(ManifestError::DuplicateCapability(*capability));
             }
         }
-        if self.settings.len() > MAX_SETTINGS
+        if self.triggers.len() > crate::protocol::MAX_TRIGGERS
+            || self.has(Capability::Triggers) == self.triggers.is_empty()
+            || self
+                .triggers
+                .iter()
+                .enumerate()
+                .any(|(i, t)| !t.is_valid() || self.triggers[..i].iter().any(|p| p.id == t.id))
+        {
+            return Err(ManifestError::Triggers);
+        }
+        if self.targets.len() > MAX_SETTINGS
+            || self.settings.len() > MAX_SETTINGS
             || self.commands.len() > MAX_COMMANDS
             || self.blocks.len() > MAX_BLOCKS
         {
             return Err(ManifestError::TooMany);
+        }
+        for (i, target) in self.targets.iter().enumerate() {
+            if !short_id_ok(&target.id) || !label_ok(&target.label, MAX_LABEL) {
+                return Err(ManifestError::Target(target.id.clone()));
+            }
+            if self.targets[..i].iter().any(|t| t.id == target.id) {
+                return Err(ManifestError::Duplicate(target.id.clone()));
+            }
         }
         for (i, setting) in self.settings.iter().enumerate() {
             setting.validate()?;
@@ -420,6 +448,7 @@ impl Manifest {
     /// Capabilities, settings, commands and generated blocks work through the module.
     fn needs_module(&self) -> bool {
         !self.capabilities.is_empty()
+            || !self.targets.is_empty()
             || !self.settings.is_empty()
             || !self.commands.is_empty()
             || self.blocks.iter().any(|b| b.generated)
@@ -457,13 +486,16 @@ impl Manifest {
     }
 }
 
+fn key_ok(name: &str) -> bool {
+    let mut key = name.bytes();
+    name.len() <= MAX_LABEL
+        && key.next().is_some_and(|b| b.is_ascii_alphabetic())
+        && key.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
 impl SettingSpec {
     fn validate(&self) -> Result<(), ManifestError> {
-        let mut key = self.key.bytes();
-        let key_ok = self.key.len() <= MAX_LABEL
-            && key.next().is_some_and(|b| b.is_ascii_alphabetic())
-            && key.all(|b| b.is_ascii_alphanumeric() || b == b'_');
-        if !key_ok {
+        if !key_ok(&self.key) {
             return Err(ManifestError::SettingKey(self.key.clone()));
         }
         if !label_ok(&self.label, MAX_LABEL) {
@@ -627,7 +659,7 @@ mod tests {
 
     fn manifest() -> Manifest {
         serde_json::from_value(json!({
-            "id": "tetrad.test", "name": "Test", "version": "1.2.3", "api": 1,
+            "id": "tetrad.test", "name": "Test", "version": "1.2.3", "api": API_VERSION,
             "capabilities": ["midiReceive", "storage"],
             "settings": [
                 {"key": "channel", "label": "Channel", "kind": "choice", "default": 1,
@@ -707,10 +739,10 @@ mod tests {
     }
 
     #[test]
-    fn model_names_need_api_9_short_names_and_are_data_only() {
+    fn model_names_need_short_names_and_are_data_only() {
         let pack: Manifest = serde_json::from_value(json!({
             "id": "tetrad.model-names", "name": "Model Names", "version": "0.1.0",
-            "api": 9, "modelNames": {"1": "Plexi", "4096": "Clean Twin"}
+            "api": API_VERSION, "modelNames": {"1": "Plexi", "4096": "Clean Twin"}
         }))
         .unwrap();
         assert_eq!(pack.validate(), Ok(()));
@@ -718,10 +750,7 @@ mod tests {
         assert_eq!(pack.model_names[&4096], "Clean Twin");
         let mut old = pack.clone();
         old.api = 8;
-        assert_eq!(
-            old.validate(),
-            Err(ManifestError::NeedsApi(9, "modelNames"))
-        );
+        assert_eq!(old.validate(), Err(ManifestError::Api(8)));
         for bad in ["", "Thirty-three characters is long!!", "a\nb"] {
             let mut m = pack.clone();
             m.model_names.insert(7, bad.into());
@@ -739,20 +768,17 @@ mod tests {
     }
 
     #[test]
-    fn a_footswitch_mode_needs_api_4_and_is_data_only() {
+    fn a_footswitch_mode_is_data_only() {
         let mode: Manifest = serde_json::from_value(json!({
             "id": "tetrad.custom-footswitch", "name": "Custom Footswitch", "version": "0.1.0",
-            "api": 4, "footswitchMode": {"name": "Custom", "pages": 4}
+            "api": API_VERSION, "footswitchMode": {"name": "Custom", "pages": 4}
         }))
         .unwrap();
         assert_eq!(mode.validate(), Ok(()));
         assert!(mode.data_only());
         let mut old = mode.clone();
         old.api = 3;
-        assert_eq!(
-            old.validate(),
-            Err(ManifestError::NeedsApi(4, "footswitchMode"))
-        );
+        assert_eq!(old.validate(), Err(ManifestError::Api(3)));
         for (name, pages) in [
             ("", 4),
             ("Seventeen chars!!", 4),
@@ -783,7 +809,7 @@ mod tests {
     #[test]
     fn block_rules() {
         let mut m = manifest();
-        m.api = 2;
+        m.api = API_VERSION;
         m.capabilities.push(Capability::Blocks);
         let asset = json!({"label": "NAM model", "extensions": [".nam"]});
         m.blocks = vec![
@@ -794,7 +820,7 @@ mod tests {
 
         let mut api1 = m.clone();
         api1.api = 1;
-        assert_eq!(api1.validate(), Err(ManifestError::NeedsApi(2, "blocks")));
+        assert_eq!(api1.validate(), Err(ManifestError::Api(1)));
         let mut duplicate = m.clone();
         duplicate.blocks[1].id = "amp".into();
         assert!(matches!(
@@ -838,10 +864,10 @@ mod tests {
     }
 
     #[test]
-    fn a_remote_tab_needs_the_capability_the_title_and_api_6() {
+    fn a_remote_tab_requires_both_title_and_permission() {
         let base = |extra: serde_json::Value| -> Result<(), ManifestError> {
             let mut value = serde_json::json!({
-                "id": "tetrad.tabbed", "name": "Tabbed", "version": "1.0.0", "api": 6,
+                "id": "tetrad.tabbed", "name": "Tabbed", "version": "1.0.0", "api": API_VERSION,
             });
             value
                 .as_object_mut()
@@ -866,7 +892,7 @@ mod tests {
             let tab = serde_json::json!({"capabilities": ["remote"], "remote": {"title": title}});
             assert_eq!(base(tab), Err(ManifestError::Remote), "{title:?}");
         }
-        // API 5 hosts know nothing of tabs, so an API 5 manifest cannot have one.
+        // Reject pre-v2 packages even with a valid tab.
         let mut old = serde_json::json!({
             "id": "tetrad.tabbed", "name": "Tabbed", "version": "1.0.0", "api": 5,
             "capabilities": ["remote"], "remote": {"title": "Models"}
@@ -875,12 +901,12 @@ mod tests {
             serde_json::from_value::<Manifest>(old.take())
                 .unwrap()
                 .validate(),
-            Err(ManifestError::NeedsApi(6, "remote"))
+            Err(ManifestError::Api(5))
         );
     }
 
     #[test]
-    fn a_program_needs_api_7_a_label_and_a_file_name() {
+    fn a_program_requires_a_label_and_file_name() {
         let app = |api: u32, app: serde_json::Value| {
             serde_json::from_value::<Manifest>(json!({
                 "id": "tetrad.doom", "name": "DOOM", "version": "0.1.0", "api": api, "app": app
@@ -889,16 +915,13 @@ mod tests {
         };
         let doom =
             json!({"label": "Play DOOM", "exec": "qcdoom", "args": ["-iwad", "{app}/doom1.wad"]});
-        let m = app(7, doom.clone());
+        let m = app(API_VERSION, doom.clone());
         assert_eq!(m.validate(), Ok(()));
         assert!(
             m.app_only() && !m.data_only(),
             "a program is code, not data"
         );
-        assert_eq!(
-            app(6, doom).validate(),
-            Err(ManifestError::NeedsApi(7, "app"))
-        );
+        assert_eq!(app(6, doom).validate(), Err(ManifestError::Api(6)));
         for bad in [
             json!({"label": "", "exec": "qcdoom"}),
             json!({"label": "Play", "exec": "../qcdoom"}),
@@ -908,7 +931,10 @@ mod tests {
             json!({"label": "Play", "exec": "qcdoom", "args": vec!["x"; MAX_APP_ARGS + 1]}),
         ] {
             assert!(
-                matches!(app(7, bad.clone()).validate(), Err(ManifestError::App(_))),
+                matches!(
+                    app(API_VERSION, bad.clone()).validate(),
+                    Err(ManifestError::App(_))
+                ),
                 "{bad}"
             );
         }
@@ -919,7 +945,7 @@ mod tests {
     #[test]
     fn api_version_pins_manifest_fields_and_capabilities() {
         assert_eq!(
-            API_VERSION, 9,
+            API_VERSION, 10,
             "update the pinned manifest fields and capability list when bumping API_VERSION"
         );
         // Exhaustive match fails to compile if a new Capability variant is added without
@@ -935,6 +961,22 @@ mod tests {
             Capability::Usb,
             Capability::Remote,
             Capability::Ble,
+            Capability::ScenesRead,
+            Capability::ScenesSelect,
+            Capability::ScenesEdit,
+            Capability::PerformanceRead,
+            Capability::PerformanceWrite,
+            Capability::PresetsRead,
+            Capability::PresetsLoad,
+            Capability::PresetsSave,
+            Capability::GridRead,
+            Capability::GridEdit,
+            Capability::LibraryRead,
+            Capability::LibraryEdit,
+            Capability::MetersRead,
+            Capability::MappingsRead,
+            Capability::MappingsEdit,
+            Capability::InputsRead,
         ];
         for cap in all_caps {
             let tag = match cap {
@@ -948,6 +990,22 @@ mod tests {
                 Capability::Usb => "usb",
                 Capability::Remote => "remote",
                 Capability::Ble => "ble",
+                Capability::ScenesRead => "scenesRead",
+                Capability::ScenesSelect => "scenesSelect",
+                Capability::ScenesEdit => "scenesEdit",
+                Capability::PerformanceRead => "performanceRead",
+                Capability::PerformanceWrite => "performanceWrite",
+                Capability::PresetsRead => "presetsRead",
+                Capability::PresetsLoad => "presetsLoad",
+                Capability::PresetsSave => "presetsSave",
+                Capability::GridRead => "gridRead",
+                Capability::GridEdit => "gridEdit",
+                Capability::LibraryRead => "libraryRead",
+                Capability::LibraryEdit => "libraryEdit",
+                Capability::MetersRead => "metersRead",
+                Capability::MappingsRead => "mappingsRead",
+                Capability::MappingsEdit => "mappingsEdit",
+                Capability::InputsRead => "inputsRead",
             };
             assert_eq!(serde_json::to_value(cap).unwrap(), json!(tag));
         }
@@ -961,6 +1019,8 @@ mod tests {
             description: String::new(),
             api: API_VERSION,
             capabilities: Vec::new(),
+            targets: Vec::new(),
+            triggers: Vec::new(),
             settings: Vec::new(),
             commands: Vec::new(),
             blocks: Vec::new(),
@@ -977,6 +1037,8 @@ mod tests {
             description: _,
             api: _,
             capabilities: _,
+            targets: _,
+            triggers: _,
             settings: _,
             commands: _,
             blocks: _,

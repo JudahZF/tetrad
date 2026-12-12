@@ -67,7 +67,8 @@ Your presets sound the same. At every boot you choose Tetrad or stock CorOS.
   [docs/themes.md](docs/themes.md).
 - **Extensions.** Install extensions from signed GitHub repositories
   (Settings → Tetrad → Extensions). A TypeScript program, such as MIDI Mapper, adds a second
-  MIDI channel. A native program, such as DOOM, can take the screen. See
+  MIDI channel. A native program, such as DOOM, can take the screen. You allow the access of
+  each extension on the unit. Extensions use SDK v2 (extension API 10). See
   [docs/extensions.md](docs/extensions.md).
 - **DSP blocks (experimental).** Extensions can add DSP blocks that Tetrad compiles for the
   DSP, such as Neural Amp Modeler A1 for NAM LSTM and WaveNet models (up to the trainer's lite

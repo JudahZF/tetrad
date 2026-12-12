@@ -1685,6 +1685,8 @@ pub enum PresetEdit {
         index: u32,
         enabled: bool,
     },
+    /// (O) Link can enable or disable per-scene bypass on a grid block.
+    BlockBypassMode { slot: Slot, enabled: bool },
     /// The range of a block parameter's expression link (`0x170110`).
     ExpressionRange {
         slot: Slot,
@@ -1695,6 +1697,8 @@ pub enum PresetEdit {
     /// Owned (Tetrad): the per-preset mappings as stored JSON
     /// (`tetrad_preset::model::TETRAD_MAPPINGS_FIELD`), or none.
     Mappings(Option<Vec<u8>>),
+    /// (O) SDK v2 target bindings for this preset.
+    ExtensionTargets(Option<Vec<u8>>),
     /// Owned (Tetrad): the preset's own Custom footswitch layout as stored JSON
     /// (`tetrad_preset::model::TETRAD_FOOTSWITCH_FIELD`), or none.
     CustomLayout(Option<Vec<u8>>),
@@ -1750,6 +1754,9 @@ pub fn apply_edit(
     let preset = &mut current.preset;
     match edit {
         PresetEdit::Tags(tags) => preset.tags = tags,
+        PresetEdit::ExtensionTargets(json) => preset
+            .unknown
+            .set_bytes_field(tetrad_preset::model::TETRAD_TARGETS_FIELD, json)?,
         PresetEdit::Mappings(json) => preset
             .unknown
             .set_bytes_field(tetrad_preset::model::TETRAD_MAPPINGS_FIELD, json)?,
@@ -1788,6 +1795,37 @@ pub fn apply_edit(
                     ..Default::default()
                 });
             }
+        }
+        PresetEdit::BlockBypassMode { slot, enabled } => {
+            let scene = current.deployment.scene();
+            let site = Site::Slot(slot);
+            let mut preset = preset.clone();
+            let stored = preset.block_bypass_mut(stored_slot(slot))?;
+            // Preserve the unknown fields of each scene when copying the playing value.
+            if !enabled {
+                let value = stored
+                    .bypassed(scene.index())
+                    .ok_or(PresetError::Unsupported("missing scene bypass"))?;
+                for entry in &mut stored.scene_bypass {
+                    entry.bypass = value;
+                }
+            }
+            stored.scene_mode = Some(enabled);
+            let mut deployment = current.deployment.clone();
+            let update = deployment.edit(specs, |layout| {
+                let block = layout.instance_mut(site).ok_or(EditError::Empty(site))?;
+                block.bypass_scene_mode = enabled;
+                if !enabled {
+                    block.bypass = tetrad_engine::Scened::Fixed(block.bypass.at(scene));
+                }
+                Ok(())
+            })?;
+            return Ok(Some(LayoutChange {
+                update,
+                preset: Box::new(preset),
+                deployment: Box::new(deployment),
+                undo: None,
+            }));
         }
         PresetEdit::SceneMode {
             site,

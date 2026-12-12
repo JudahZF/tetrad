@@ -4,12 +4,14 @@
 //! Layout under the root:
 //!
 //! ```text
+//! grants.json                                  local target approval hashes
 //! sources.json                                 [{ source, key, default, enabled }]
 //! catalogs/<source>.json, <source>.sig         verified catalog bytes, re-verified on load
 //! packages/<source>/<id>/<version>.tetradext   immutable package
 //! packages/<source>/<id>/<version>.mjs         its module, the file the runner starts
 //!                                              (a blocks-only package has none)
 //! packages/<source>/<id>/<version>.app/<file>  program files of a package with `app`
+//! pending/<source>~<id>/                      unapproved files and a ready marker
 //! installed/<source>~<id>.json                 installation record
 //! config/<source>~<id>.json                    settings object
 //! kv/<source>~<id>.json                        extension storage object
@@ -22,13 +24,14 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 
 use crate::catalog::{Catalog, CatalogEntry, PublicKey, sha256_hex};
 use crate::manifest::{self, Manifest};
@@ -43,11 +46,20 @@ pub const MAX_KV_BYTES: usize = 256 * 1024;
 pub const MAX_KV_KEY: usize = 128;
 /// Largest config file; a config is at most 16 small settings.
 const MAX_CONFIG_BYTES: usize = 16 * 1024;
+/// SHA-256 hashes of target grants approved locally. An imported preset
+/// carries the target, but cannot add its hash to this file.
+pub const MAX_GRANTS: usize = 1024;
+const MAX_GRANT_BYTES: usize = MAX_GRANTS * 67 + 1;
 /// Largest installation record. It holds the current and the previous manifest: two
 /// manifests with the most model names fit ([`crate::manifest::MAX_MODEL_NAME_BYTES`]).
 const MAX_RECORD_BYTES: usize = 128 * 1024;
 /// Largest generated IR file. The IR arrives in one protocol frame.
 const MAX_IR_BYTES: usize = crate::protocol::MAX_FRAME;
+/// Generated variants retained on a cold load. A rescan rebuilds missing entries.
+pub const MAX_GENERATED_BUILDS: usize = 64;
+const MAX_CACHE_BYTES: usize = 8 * 1024 * 1024;
+/// Maximum number of paths held before sorting an asset or cache directory.
+pub const MAX_DIRECTORY_ENTRIES: usize = 1024;
 /// Longest variant name of generated IR.
 pub const MAX_VARIANT: usize = 48;
 const TEMP_SUFFIX: &str = ".tmp";
@@ -118,12 +130,21 @@ pub struct Release {
     pub signer: String,
     pub manifest: Manifest,
     /// The package has a module to run. A data-only package has none.
-    #[serde(default = "records_before_blocks_have_a_module")]
     pub has_module: bool,
 }
 
-fn records_before_blocks_have_a_module() -> bool {
-    true
+/// An IR cache hit requires both the provider package and the original asset bytes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BuildInputs {
+    pub provider_sha256: String,
+    pub asset_name: String,
+    pub asset_sha256: String,
+}
+
+#[derive(Deserialize)]
+struct CacheEntry {
+    inputs: BuildInputs,
+    ir: qcdsp::Block,
 }
 
 /// One cached result of a generated block.
@@ -143,9 +164,41 @@ pub struct Installed {
     pub previous: Option<Release>,
 }
 
+/// Read only identity and display metadata for an unsupported release. Do not
+/// interpret its grants, settings, commands or executable paths.
+#[derive(Deserialize)]
+struct RecordHeader {
+    key: InstallKey,
+    enabled: bool,
+    current: ReleaseHeader,
+}
+
+#[derive(Deserialize)]
+struct ReleaseHeader {
+    version: Version,
+    signer: String,
+    sha256: String,
+    manifest: ManifestHeader,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ManifestHeader {
+    id: String,
+    name: String,
+    version: Version,
+    api: u32,
+}
+
+impl Installed {
+    pub fn update_required(&self) -> bool {
+        self.current.manifest.api != manifest::API_VERSION
+    }
+}
+
 /// Everything the store holds, as read by [`Store::load`].
 #[derive(Debug, Default)]
 pub struct StoreState {
+    pub grants: Vec<String>,
     pub sources: Vec<Source>,
     pub installed: Vec<Installed>,
     /// The checked package of each installation, so a caller decodes it only once.
@@ -166,6 +219,10 @@ pub enum StoreError {
     Corrupt { path: PathBuf, reason: String },
     #[error("{0:?} is not an installation key (owner/repo:id)")]
     BadKey(String),
+    #[error("update required for extension API {0}")]
+    UpdateRequired(u32),
+    #[error("review the package again: {0}")]
+    Review(&'static str),
     #[error("package: {0}")]
     Package(#[from] PackageError),
     #[error("package does not match the signed catalog: {0}")]
@@ -218,6 +275,26 @@ impl Store {
         &self.root
     }
 
+    fn grants(&self) -> Result<Vec<String>> {
+        let path = self.root.join("grants.json");
+        let Some(bytes) = read_bounded(&path, MAX_GRANT_BYTES)? else {
+            return Ok(Vec::new());
+        };
+        let grants: Vec<String> =
+            serde_json::from_slice(&bytes).map_err(|e| StoreError::Corrupt {
+                path,
+                reason: e.to_string(),
+            })?;
+        check_grants(&grants)?;
+        Ok(grants)
+    }
+
+    pub fn save_grants(&self, grants: &[String]) -> Result<()> {
+        check_grants(grants)?;
+        let bytes = serde_json::to_vec(grants).expect("hashes serialize");
+        write_atomic(&self.root.join("grants.json"), &bytes)
+    }
+
     fn sources_path(&self) -> PathBuf {
         self.root.join("sources.json")
     }
@@ -253,7 +330,7 @@ impl Store {
     /// The folder of the program files of the current version; `None` without `app`.
     pub fn app_dir(&self, installed: &Installed) -> Option<PathBuf> {
         let release = &installed.current;
-        (release.manifest.app.is_some())
+        (!installed.update_required() && release.manifest.app.is_some())
             .then(|| self.app_files_dir(&installed.key, &release.version))
     }
 
@@ -279,14 +356,11 @@ impl Store {
         self.root.join("blocks").join(key.file_stem())
     }
 
-    /// The module file to start the runner with; `None` for a data-only package (themes and
-    /// static DSP blocks). A theme-only package installed before `has_module` left an empty
-    /// module file, which also counts as none.
+    /// Only a supported package can supply an executable module.
     pub fn module_path(&self, installed: &Installed) -> Option<PathBuf> {
         let release = &installed.current;
-        let path = self.module_file(&installed.key, &release.version);
-        let empty = fs::metadata(&path).is_ok_and(|meta| meta.len() == 0);
-        (release.has_module && !empty).then_some(path)
+        (!installed.update_required() && release.has_module)
+            .then(|| self.module_file(&installed.key, &release.version))
     }
 
     /// Reads everything, re-verifying cached catalogs against pinned keys and installed
@@ -298,6 +372,12 @@ impl Store {
         let mut state = StoreState::default();
         remove_temp_files(&self.root, 4, &mut state.problems);
 
+        match self.grants() {
+            Ok(grants) => state.grants = grants,
+            Err(e) => state
+                .problems
+                .push(format!("target approvals disabled: {e}")),
+        }
         state.sources = match read_bounded(&self.sources_path(), 64 * 1024) {
             Ok(None) => vec![Source::default_source()],
             Ok(Some(bytes)) => match serde_json::from_slice(&bytes) {
@@ -348,14 +428,10 @@ impl Store {
 
         for path in json_files(&self.root.join("installed"), &mut state.problems) {
             match self.load_installed(&path) {
-                Ok((installed, _)) if repository::is_revoked_signer(&installed.current.signer) => {
-                    let error = StoreError::Revoked(installed.key.source.clone());
-                    state
-                        .problems
-                        .push(format!("{}: {error}", installed.key.id));
-                }
                 Ok((installed, package)) => {
-                    state.packages.insert(installed.key.clone(), package);
+                    if let Some(package) = package {
+                        state.packages.insert(installed.key.clone(), package);
+                    }
                     state.installed.push(installed);
                 }
                 Err(e) => state.problems.push(format!("installation skipped: {e}")),
@@ -363,6 +439,9 @@ impl Store {
         }
 
         for installed in &state.installed {
+            if installed.update_required() {
+                continue;
+            }
             let key = &installed.key;
             match self.config(key, &installed.current.manifest) {
                 Ok(config) => {
@@ -388,32 +467,68 @@ impl Store {
         state
     }
 
-    /// Reads a record and checks its package. A missing or changed module file is
-    /// rewritten from the package.
-    fn load_installed(&self, path: &Path) -> Result<(Installed, Package)> {
+    fn decode_record(&self, path: &Path, bytes: &[u8]) -> Result<Installed> {
+        let corrupt = |reason| StoreError::Corrupt {
+            path: path.to_owned(),
+            reason,
+        };
+        let invalid = |error: serde_json::Error| corrupt(error.to_string());
+        let RecordHeader {
+            key,
+            enabled,
+            current,
+        } = serde_json::from_slice(bytes).map_err(invalid)?;
+        if manifest::validate_id(&key.id).is_err()
+            || self.record_path(&key) != path
+            || current.manifest.id != key.id
+            || current.manifest.version != current.version
+            || current.manifest.name.chars().count() > manifest::MAX_NAME
+        {
+            return Err(corrupt("record does not match its key or version".into()));
+        }
+        if current.manifest.api == manifest::API_VERSION {
+            return serde_json::from_slice(bytes).map_err(invalid);
+        }
+        let manifest =
+            serde_json::from_value(serde_json::to_value(current.manifest).map_err(invalid)?)
+                .map_err(invalid)?;
+        Ok(Installed {
+            key,
+            enabled,
+            current: Release {
+                version: current.version,
+                signer: current.signer,
+                sha256: current.sha256,
+                manifest,
+                has_module: false,
+            },
+            previous: None,
+        })
+    }
+
+    fn load_installed(&self, path: &Path) -> Result<(Installed, Option<Package>)> {
         let bytes = read_bounded(path, MAX_RECORD_BYTES)?.ok_or_else(|| StoreError::Corrupt {
             path: path.to_owned(),
             reason: "vanished".into(),
         })?;
-        let installed: Installed =
-            serde_json::from_slice(&bytes).map_err(|e| StoreError::Corrupt {
-                path: path.to_owned(),
-                reason: e.to_string(),
-            })?;
-        if self.record_path(&installed.key) != path {
-            return Err(StoreError::Corrupt {
-                path: path.to_owned(),
-                reason: "record name does not match its key".into(),
-            });
+        let mut installed = self.decode_record(path, &bytes)?;
+        if repository::is_revoked_signer(&installed.current.signer) {
+            return Err(StoreError::Revoked(installed.key.source));
+        }
+        if installed.update_required() {
+            // Keep the saved enabled flag untouched for a replacement.
+            installed.enabled = false;
+            return Ok((installed, None));
         }
         let package = self.check_release(&installed.key, &installed.current)?;
-        Ok((installed, package))
+        Ok((installed, Some(package)))
     }
 
     /// The package of `release` ([`Self::package`]). A missing or changed module file is
     /// rewritten from it.
     fn check_release(&self, key: &InstallKey, release: &Release) -> Result<Package> {
         let package = self.package(key, release)?;
+        check_program_files(&self.app_files_dir(key, &release.version), &package)?;
         if let Some(module) = &package.module {
             self.write_module(key, &release.version, module)?;
         }
@@ -440,14 +555,22 @@ impl Store {
                 reason: "package SHA-256 does not match the record".into(),
             });
         }
-        Ok(Package::decode(&bytes)?)
+        let package = Package::decode(&bytes)?;
+        if package.manifest != release.manifest
+            || package.manifest.id != key.id
+            || package.manifest.version != release.version
+            || package.module.is_some() != release.has_module
+        {
+            return Err(StoreError::Mismatch("installed manifest"));
+        }
+        Ok(package)
     }
 
     /// Writes the module file unless it already holds `module`.
     fn write_module(&self, key: &InstallKey, version: &Version, module: &str) -> Result<()> {
         let path = self.module_file(key, version);
-        match fs::read(&path) {
-            Ok(existing) if existing == module.as_bytes() => Ok(()),
+        match read_bounded(&path, crate::package::MAX_PACKAGE) {
+            Ok(Some(existing)) if existing == module.as_bytes() => Ok(()),
             _ => write_atomic(&path, module.as_bytes()),
         }
     }
@@ -485,12 +608,12 @@ impl Store {
         let Some(bytes) = read_bounded(&path, MAX_RECORD_BYTES)? else {
             return Ok(None);
         };
-        serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|e| StoreError::Corrupt {
-                path,
-                reason: e.to_string(),
-            })
+        self.decode_record(&path, &bytes).map(Some)
+    }
+
+    /// Used as an optimistic lock across the user confirmation.
+    pub fn record_hash(&self, key: &InstallKey) -> Result<Option<String>> {
+        Ok(read_bounded(&self.record_path(key), MAX_RECORD_BYTES)?.map(|bytes| sha256_hex(&bytes)))
     }
 
     fn require(&self, key: &InstallKey) -> Result<Installed> {
@@ -500,6 +623,9 @@ impl Store {
 
     /// Refuses a record that [`Self::load`] could not read back.
     fn save_record(&self, installed: &Installed) -> Result<()> {
+        if installed.update_required() {
+            return Err(StoreError::UpdateRequired(installed.current.manifest.api));
+        }
         let json = serde_json::to_vec_pretty(installed).expect("record serializes");
         if json.len() > MAX_RECORD_BYTES {
             return Err(StoreError::Limit("the installation record is over 128 KiB"));
@@ -507,18 +633,12 @@ impl Store {
         write_atomic(&self.record_path(&installed.key), &json)
     }
 
-    /// Installs or updates to the package of `entry`, verified against that signed entry, with
-    /// the program files that the package pins (`files`; empty without `app`). An update keeps
-    /// the replaced version as `previous`; the version before that is deleted. A fresh install
-    /// is enabled; an update keeps the enabled flag.
-    pub fn install(
-        &self,
+    fn verify_package(
         source: &SourceId,
         signer: &PublicKey,
         entry: &CatalogEntry,
         package_bytes: &[u8],
-        files: &AppFiles,
-    ) -> Result<Installed> {
+    ) -> Result<Package> {
         if repository::is_revoked(signer) {
             return Err(StoreError::Revoked(source.clone()));
         }
@@ -537,6 +657,10 @@ impl Store {
         if manifest.app.is_some() != entry.app {
             return Err(StoreError::Mismatch("program"));
         }
+        Ok(package)
+    }
+
+    fn verify_program(package: &Package, files: &AppFiles) -> Result<()> {
         for file in &package.app_files {
             let bytes = files
                 .get(&file.name)
@@ -548,21 +672,153 @@ impl Store {
                 })
             })?;
         }
+        Ok(())
+    }
+
+    fn pending_dir(&self, key: &InstallKey) -> PathBuf {
+        self.root.join("pending").join(key.file_stem())
+    }
+
+    /// An interrupted batch is a set of separately recoverable reviews. The
+    /// package is written last and acts as the ready marker for its files.
+    pub fn stage(
+        &self,
+        source: &SourceId,
+        signer: &PublicKey,
+        entry: &CatalogEntry,
+        bytes: &[u8],
+        files: &AppFiles,
+    ) -> Result<Manifest> {
+        let package = Self::verify_package(source, signer, entry, bytes)?;
+        Self::verify_program(&package, files)?;
         let key = InstallKey {
             source: source.clone(),
             id: entry.id.clone(),
         };
-        // An older catalog (replayed, or changed between view and tap) never downgrades.
-        if let Some(old) = self.installed(&key)?
-            && entry.version < old.current.version
-        {
-            return Err(StoreError::Downgrade {
-                installed: old.current.version,
-                offered: entry.version.clone(),
-            });
+        let dir = self.pending_dir(&key);
+        for file in &package.app_files {
+            write_atomic(&dir.join("files").join(&file.name), &files[&file.name])?;
         }
+        write_atomic(&dir.join("package.tetradext"), bytes)?;
+        Ok(package.manifest)
+    }
 
+    /// Read an unapproved package only through the matching verified catalog.
+    pub fn pending(&self, source: &Source, entry: &CatalogEntry) -> Result<Option<Manifest>> {
+        let key = InstallKey {
+            source: source.source.clone(),
+            id: entry.id.clone(),
+        };
+        let path = self.pending_dir(&key).join("package.tetradext");
+        let Some(bytes) = read_bounded(&path, crate::package::MAX_PACKAGE)? else {
+            return Ok(None);
+        };
+        if self
+            .installed(&key)?
+            .is_some_and(|old| old.current.version >= entry.version)
+        {
+            return Ok(None);
+        }
+        let package = Self::verify_package(&source.source, &source.key, entry, &bytes)?;
+        check_program_files(&self.pending_dir(&key).join("files"), &package)?;
+        Ok(Some(package.manifest))
+    }
+
+    /// Only the source and the exact package the player reviewed can commit.
+    /// Trust, catalog and installation may have changed during the prompt.
+    pub fn approve(
+        &self,
+        source: &Source,
+        entry: &CatalogEntry,
+        previous: Option<&str>,
+    ) -> Result<Installed> {
+        let key = InstallKey {
+            source: source.source.clone(),
+            id: entry.id.clone(),
+        };
+        let sources: Vec<Source> = match read_bounded(&self.sources_path(), 64 * 1024)? {
+            Some(json) => {
+                serde_json::from_slice(&json).map_err(|_| StoreError::Review("invalid sources"))?
+            }
+            None => vec![Source::default_source()],
+        };
+        if !sources
+            .iter()
+            .any(|s| s.enabled && s.source == source.source && s.key == source.key)
+        {
+            return Err(StoreError::Review("source trust changed"));
+        }
+        let (json, signature) = self.catalog_paths(&source.source);
+        let changed = || StoreError::Review("catalog changed");
+        let catalog = Catalog::verify(
+            &read_bounded(&json, crate::catalog::MAX_CATALOG)?.ok_or_else(changed)?,
+            &read_bounded(&signature, crate::catalog::MAX_KEY_FILE)?.ok_or_else(changed)?,
+            &source.key,
+        )
+        .map_err(|_| changed())?;
+        if catalog.latest(&entry.id) != Some(entry) {
+            return Err(changed());
+        }
+        if self.record_hash(&key)?.as_deref() != previous {
+            return Err(StoreError::Review("installation changed"));
+        }
+        let dir = self.pending_dir(&key);
+        let bytes = read_bounded(&dir.join("package.tetradext"), crate::package::MAX_PACKAGE)?
+            .ok_or(StoreError::Review("package missing"))?;
+        let package = Self::verify_package(&source.source, &source.key, entry, &bytes)?;
+        let mut files = AppFiles::new();
+        for file in &package.app_files {
+            // Package::decode caps each program file at 32 MiB, including on armv7.
+            let data = read_bounded(&dir.join("files").join(&file.name), file.size as usize)?
+                .ok_or(StoreError::Mismatch("missing program file"))?;
+            files.insert(file.name.clone(), data);
+        }
+        drop(package);
+        let installed = self.install(&source.source, &source.key, entry, &bytes, &files)?;
+        // The record has committed. An interrupted cleanup is harmless: pending()
+        // ignores an already-installed version.
+        let _ = self.discard(&key);
+        Ok(installed)
+    }
+
+    pub fn discard(&self, key: &InstallKey) -> Result<()> {
+        remove_dir(&self.pending_dir(key))
+    }
+
+    /// Installs or updates to the package of `entry`, verified against that signed entry, with
+    /// the program files that the package pins (`files`; empty without `app`). An update keeps
+    /// a replaced v2 version as `previous`; the version before that is deleted. A fresh install
+    /// is enabled; an update keeps the enabled flag.
+    pub fn install(
+        &self,
+        source: &SourceId,
+        signer: &PublicKey,
+        entry: &CatalogEntry,
+        package_bytes: &[u8],
+        files: &AppFiles,
+    ) -> Result<Installed> {
+        let package = Self::verify_package(source, signer, entry, package_bytes)?;
+        Self::verify_program(&package, files)?;
+        let manifest = &package.manifest;
+        let key = InstallKey {
+            source: source.clone(),
+            id: entry.id.clone(),
+        };
         let path = self.package_path(&key, &entry.version);
+        let old = self.installed(&key)?;
+        if let Some(installed) = &old {
+            if entry.version < installed.current.version {
+                return Err(StoreError::Downgrade {
+                    installed: installed.current.version.clone(),
+                    offered: entry.version.clone(),
+                });
+            }
+            if entry.version == installed.current.version
+                && entry.asset.sha256 != installed.current.sha256
+            {
+                return Err(StoreError::Conflict(path));
+            }
+        }
         match read_bounded(&path, crate::package::MAX_PACKAGE)? {
             Some(existing) if existing != package_bytes => return Err(StoreError::Conflict(path)),
             Some(_) => {}
@@ -587,10 +843,16 @@ impl Store {
             has_module: package.module.is_some(),
             manifest: package.manifest,
         };
-        let installed = match self.installed(&key)? {
+        let installed = match old {
             None => Installed {
                 key,
                 enabled: true,
+                current: release,
+                previous: None,
+            },
+            Some(old) if old.update_required() => Installed {
+                key,
+                enabled: old.enabled,
                 current: release,
                 previous: None,
             },
@@ -623,11 +885,17 @@ impl Store {
     /// Swaps the current and previous versions.
     pub fn rollback(&self, key: &InstallKey) -> Result<Installed> {
         let old = self.require(key)?;
+        if old.update_required() {
+            return Err(StoreError::UpdateRequired(old.current.manifest.api));
+        }
         let previous = old
             .previous
             .ok_or_else(|| StoreError::NoPrevious(key.clone()))?;
         if repository::is_revoked_signer(&previous.signer) {
             return Err(StoreError::Revoked(key.source.clone()));
+        }
+        if previous.manifest.api != manifest::API_VERSION {
+            return Err(StoreError::UpdateRequired(previous.manifest.api));
         }
         self.check_release(key, &previous)?;
         let installed = Installed {
@@ -656,6 +924,7 @@ impl Store {
         if !record.exists() {
             return Err(StoreError::NotInstalled(key.clone()));
         }
+        self.discard(key)?;
         remove_file(&record)?;
         remove_dir(&self.package_dir(key))?;
         remove_dir(&self.generated_dir(key))
@@ -681,25 +950,40 @@ impl Store {
         block: &str,
         variant: &str,
         ir: &qcdsp::Block,
+        inputs: &BuildInputs,
     ) -> Result<()> {
+        #[derive(Serialize)]
+        struct Entry<'a> {
+            inputs: &'a BuildInputs,
+            ir: &'a qcdsp::Block,
+        }
         let path = self.generated_path(key, block, variant)?;
-        let json = ir.to_json()?;
+        ir.validate()?;
+        let json = serde_json::to_vec(&Entry { inputs, ir }).expect("valid IR is JSON");
         if json.len() > MAX_IR_BYTES {
             return Err(StoreError::Limit("block IR is over 4 MiB"));
         }
-        write_atomic(&path, json.as_bytes())
+        write_atomic(&path, &json)
     }
 
-    /// Every cached IR of the installation, sorted by block and variant. An entry that does
-    /// not read or validate is skipped: build it again from its asset.
-    pub fn generated(&self, key: &InstallKey) -> Result<Vec<GeneratedIr>> {
+    /// Read at most 8 MiB of valid cached IR per installation in block and
+    /// variant order. A missed cache entry can be built again from its asset.
+    pub fn generated(
+        &self,
+        key: &InstallKey,
+        mut current: impl FnMut(&str, &str, &BuildInputs) -> bool,
+    ) -> Result<Vec<GeneratedIr>> {
         let mut entries = Vec::new();
+        let mut remaining = MAX_CACHE_BYTES;
         for block_dir in sorted_entries(&self.generated_dir(key))? {
             let block = block_dir.file_name().and_then(|n| n.to_str());
             let Some(block) = block.filter(|b| manifest::short_id_ok(b)) else {
                 continue;
             };
             for path in sorted_entries(&block_dir)? {
+                if entries.len() == MAX_GENERATED_BUILDS || remaining == 0 {
+                    return Ok(entries);
+                }
                 let variant = path
                     .file_name()
                     .and_then(|n| n.to_str())
@@ -708,12 +992,12 @@ impl Store {
                 let Some(variant) = variant else {
                     continue;
                 };
-                let ir = read_bounded(&path, MAX_IR_BYTES)
-                    .ok()
-                    .flatten()
-                    .and_then(|bytes| String::from_utf8(bytes).ok())
-                    .and_then(|json| qcdsp::Block::from_json(&json).ok());
-                if let Some(ir) = ir {
+                if let Ok(Some(bytes)) = read_bounded(&path, MAX_IR_BYTES.min(remaining))
+                    && let Ok(CacheEntry { inputs, ir }) = serde_json::from_slice(&bytes)
+                    && current(block, variant, &inputs)
+                    && ir.validate().is_ok()
+                {
+                    remaining -= bytes.len();
                     entries.push(GeneratedIr {
                         block: block.to_owned(),
                         variant: variant.to_owned(),
@@ -755,7 +1039,22 @@ impl Store {
 
     /// Writes a config; validate it with [`Manifest::validate_config`] first.
     pub fn save_config(&self, key: &InstallKey, config: &Value) -> Result<()> {
-        let json = serde_json::to_vec(config).expect("JSON value serializes");
+        // A v2 update may know only a subset of the settings stored on this unit.
+        let mut config = config.clone();
+        let path = self.config_path(key);
+        if let Some(bytes) = read_bounded(&path, MAX_CONFIG_BYTES)?
+            && let Some(settings) = config.as_object_mut()
+        {
+            let saved: Map<String, Value> =
+                serde_json::from_slice(&bytes).map_err(|e| StoreError::Corrupt {
+                    path,
+                    reason: e.to_string(),
+                })?;
+            for (name, value) in saved {
+                settings.entry(name).or_insert(value);
+            }
+        }
+        let json = serde_json::to_vec(&config).expect("JSON value serializes");
         if json.len() > MAX_CONFIG_BYTES {
             return Err(StoreError::Limit("config"));
         }
@@ -786,6 +1085,41 @@ impl Store {
         }
         write_atomic(&self.kv_path(key), &json)
     }
+}
+
+/// Hash installed and offline program files in chunks. One file can be 32 MiB.
+fn check_program_files(dir: &Path, package: &Package) -> Result<()> {
+    for file in &package.app_files {
+        let path = dir.join(&file.name);
+        let mut input = File::open(&path)
+            .map_err(io_error(&path))?
+            .take(file.size + 1);
+        let mut hash = Sha256::new();
+        let mut chunk = [0; 8192];
+        loop {
+            let n = input.read(&mut chunk).map_err(io_error(&path))?;
+            if n == 0 {
+                break;
+            }
+            hash.update(&chunk[..n]);
+        }
+        // A complete file leaves exactly the one extra byte of oversize allowance.
+        if input.limit() != 1 || crate::catalog::hex(&hash.finalize()) != file.sha256 {
+            return Err(StoreError::Mismatch("program file changed"));
+        }
+    }
+    Ok(())
+}
+
+fn check_grants(grants: &[String]) -> Result<()> {
+    if grants.len() > MAX_GRANTS
+        || grants
+            .iter()
+            .any(|s| s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(StoreError::Limit("at most 1024 SHA-256 target approvals"));
+    }
+    Ok(())
 }
 
 fn check_kv(kv: &Map<String, Value>) -> Result<()> {
@@ -898,14 +1232,21 @@ pub fn variant_ok(variant: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'.' | b'_' | b'-'))
 }
 
-/// The entries of `dir`, sorted; none when it does not exist.
+/// Ignore an absent or oversized cache directory. It holds no user data.
 fn sorted_entries(dir: &Path) -> Result<Vec<PathBuf>> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(io_error(dir)(e)),
     };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    let mut paths: Vec<PathBuf> = entries
+        .take(MAX_DIRECTORY_ENTRIES + 1)
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    if paths.len() > MAX_DIRECTORY_ENTRIES {
+        return Ok(Vec::new());
+    }
     paths.sort();
     Ok(paths)
 }
@@ -991,13 +1332,11 @@ mod tests {
     fn release(version: &str) -> (CatalogEntry, Vec<u8>) {
         entry_for(&Package {
             manifest: serde_json::from_value(json!({
-                "id": "tetrad.test", "name": "Test", "version": version, "api": 1,
+                "id": "tetrad.test", "name": "Test", "version": version, "api": 10,
                 "settings": [{"key": "on", "label": "On", "kind": "toggle", "default": true}]
             }))
             .unwrap(),
-            module: Some(format!(
-                "export default {{ activate() {{}} }}; // {version}"
-            )),
+            module: Some(format!("export default {{}}; // {version}")),
             blocks: BTreeMap::new(),
             remote_page: None,
             app_files: Vec::new(),
@@ -1043,7 +1382,7 @@ mod tests {
                 .collect();
             entry_for(&Package {
                 manifest: serde_json::from_value(json!({
-                    "id": "tetrad.names", "name": "Names", "version": version, "api": 9,
+                    "id": "tetrad.names", "name": "Names", "version": version, "api": 10,
                     "modelNames": names
                 }))
                 .unwrap(),
@@ -1064,6 +1403,135 @@ mod tests {
         let state = store.load();
         assert!(state.problems.is_empty(), "{:?}", state.problems);
         assert_eq!(state.installed.len(), 1);
+    }
+
+    #[test]
+    fn incompatible_records_stay_inert_and_upgrade_preserves_user_data() {
+        let dir = TempDir::new();
+        let store = Store::open(&dir.0).unwrap();
+        let (entry, bytes) = release("1.0.0");
+        let installed = store
+            .install(&source(), &key(), &entry, &bytes, &AppFiles::new())
+            .unwrap();
+        let id = &installed.key;
+        let mut legacy = serde_json::to_value(&installed).unwrap();
+        legacy["enabled"] = json!(false);
+        legacy["current"]["manifest"]["api"] = json!(8);
+        legacy["current"]["manifest"]["capabilities"] = json!(["obsolete"]);
+        let path = store.record_path(id);
+        let original = serde_json::to_vec(&legacy).unwrap();
+        write_atomic(&path, &original).unwrap();
+        fs::remove_file(store.module_path(&installed).unwrap()).unwrap();
+        store
+            .save_config(id, &json!({"on":false, "retired":"saved"}))
+            .unwrap();
+        store
+            .save_kv(id, &Map::from_iter([("note".into(), json!("concert"))]))
+            .unwrap();
+        let state = store.load();
+        assert!(state.problems.is_empty(), "{:?}", state.problems);
+        assert_eq!(state.installed.len(), 1);
+        let inactive = &state.installed[0];
+        assert!(inactive.update_required());
+        assert!(!inactive.enabled && !inactive.current.has_module);
+        assert!(!store.module_file(id, &entry.version).exists());
+        assert!(state.packages.is_empty() && state.configs.is_empty() && state.kv.is_empty());
+        assert!(matches!(
+            store.set_enabled(id, true),
+            Err(StoreError::UpdateRequired(8))
+        ));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        let (entry, bytes) = release("2.0.0");
+        let updated = store
+            .install(&source(), &key(), &entry, &bytes, &AppFiles::new())
+            .unwrap();
+        assert!(!updated.enabled && !updated.update_required());
+        assert!(matches!(store.rollback(id), Err(StoreError::NoPrevious(_))));
+        assert_eq!(store.load().configs[id], json!({"on":false}));
+        assert_eq!(store.load().kv[id]["note"], "concert");
+        store.save_config(id, &json!({"on":true})).unwrap();
+        let config: Value =
+            serde_json::from_slice(&fs::read(store.config_path(id)).unwrap()).unwrap();
+        assert_eq!(config, json!({"on":true, "retired":"saved"}));
+    }
+
+    /// A staging directory may have been copied onto the unit while it was offline.
+    /// It must never activate until the reviewed bytes, trust and prior record agree.
+    #[test]
+    fn approval_rechecks_the_staged_upgrade_after_restart() {
+        use base64::Engine;
+        use ed25519_dalek::{Signer, SigningKey};
+        let dir = TempDir::new();
+        let signing = SigningKey::from_bytes(&[11; 32]);
+        let source = Source {
+            source: source(),
+            key: PublicKey::from_bytes(signing.verifying_key().as_bytes()).unwrap(),
+            enabled: true,
+            default: false,
+        };
+        let store = Store::open(&dir.0).unwrap();
+        let (v1, b1) = release("1.0.0");
+        let (v2, b2) = release("2.0.0");
+        let json = serde_json::to_vec(&Catalog {
+            format: 1,
+            extensions: vec![v1.clone(), v2.clone()],
+        })
+        .unwrap();
+        let signature =
+            base64::engine::general_purpose::STANDARD.encode(signing.sign(&json).to_bytes());
+        store
+            .save_catalog(&source.source, &json, signature.as_bytes())
+            .unwrap();
+        let old = store
+            .install(&source.source, &source.key, &v1, &b1, &AppFiles::new())
+            .unwrap();
+        let prior = store.record_hash(&old.key).unwrap();
+        store
+            .stage(&source.source, &source.key, &v2, &b2, &AppFiles::new())
+            .unwrap();
+        let store = Store::open(&dir.0).unwrap();
+        let pending = store.pending(&source, &v2).unwrap().unwrap();
+        assert_eq!(pending.version, v2.version);
+        let approve = || store.approve(&source, &v2, prior.as_deref());
+        assert!(
+            matches!(approve(), Err(StoreError::Review(_))),
+            "no source trust"
+        );
+        store.save_sources(std::slice::from_ref(&source)).unwrap();
+        store.set_enabled(&old.key, false).unwrap();
+        assert!(
+            matches!(approve(), Err(StoreError::Review(_))),
+            "record changed"
+        );
+        let prior = store.record_hash(&old.key).unwrap();
+        let approve = || store.approve(&source, &v2, prior.as_deref());
+        let path = store.pending_dir(&old.key).join("package.tetradext");
+        write_atomic(&path, b"truncated").unwrap();
+        assert!(matches!(approve(), Err(StoreError::Mismatch(_))));
+        assert_eq!(store.require(&old.key).unwrap().current.version, v1.version);
+        write_atomic(&path, &b2).unwrap();
+        let updated = approve().unwrap();
+        assert_eq!(updated.current.version, v2.version);
+        assert!(!updated.enabled);
+        assert!(!path.exists());
+        assert!(approve().is_err());
+    }
+
+    #[test]
+    fn local_target_grants_are_bounded_and_fail_closed() {
+        let dir = TempDir::new();
+        let store = Store::open(&dir.0).unwrap();
+        let grants = vec![sha256_hex(b"target"); MAX_GRANTS];
+        store.save_grants(&grants).unwrap();
+        assert_eq!(store.load().grants, grants);
+        assert!(
+            store
+                .save_grants(&vec![grants[0].clone(); MAX_GRANTS + 1])
+                .is_err()
+        );
+        fs::write(dir.0.join("grants.json"), br#"["not a grant"]"#).unwrap();
+        let state = store.load();
+        assert!(state.grants.is_empty() && !state.problems.is_empty());
     }
 
     #[test]
@@ -1238,7 +1706,7 @@ mod tests {
         let store = Store::open(&dir.0).unwrap();
         let (entry, bytes) = entry_for(&Package {
             manifest: serde_json::from_value(json!({
-                "id": "tetrad.blocks", "name": "Blocks", "version": "1.0.0", "api": 2,
+                "id": "tetrad.blocks", "name": "Blocks", "version": "1.0.0", "api": 10,
                 "blocks": [{"id": "gain", "name": "Gain", "category": "utility"}]
             }))
             .unwrap(),
@@ -1261,10 +1729,17 @@ mod tests {
 
         let key = &installed.key;
         let ir = qcdsp::examples::saturator().unwrap();
+        let inputs = BuildInputs {
+            provider_sha256: entry.asset.sha256.clone(),
+            asset_name: String::new(),
+            asset_sha256: sha256_hex(b""),
+        };
         store
-            .save_generated(key, "nam", "Plexi Crunch_2.1", &ir)
+            .save_generated(key, "nam", "Plexi Crunch_2.1", &ir, &inputs)
             .unwrap();
-        store.save_generated(key, "nam", "Clean", &ir).unwrap();
+        store
+            .save_generated(key, "nam", "Clean", &ir, &inputs)
+            .unwrap();
         for (block, variant) in [
             ("nam", "../x"),
             ("nam", ".hidden"),
@@ -1273,7 +1748,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    store.save_generated(key, block, variant, &ir),
+                    store.save_generated(key, block, variant, &ir, &inputs),
                     Err(StoreError::BadName(_))
                 ),
                 "{block}/{variant}"
@@ -1282,15 +1757,23 @@ mod tests {
         // An entry that no longer validates is skipped, not fatal.
         fs::write(store.generated_dir(key).join("nam/Broken.json"), b"{").unwrap();
         let names = |store: &Store| -> Vec<String> {
-            let generated = store.generated(key).unwrap();
+            let generated = store.generated(key, |_, _, i| i == &inputs).unwrap();
             generated
                 .iter()
                 .map(|g| format!("{}/{}", g.block, g.variant))
                 .collect()
         };
         assert_eq!(names(&store), ["nam/Clean", "nam/Plexi Crunch_2.1"]);
+        assert!(
+            store
+                .generated(key, |_, _, i| i.provider_sha256 == "stale")
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(
-            store.generated(key).unwrap()[0].ir.channels(),
+            store.generated(key, |_, _, i| i == &inputs).unwrap()[0]
+                .ir
+                .channels(),
             qcdsp::Channels::Mono
         );
 
@@ -1330,7 +1813,7 @@ mod tests {
     fn doom(version: &str, elf: &[u8]) -> (CatalogEntry, Vec<u8>, AppFiles) {
         let package = Package {
             manifest: serde_json::from_value(json!({
-                "id": "tetrad.doom", "name": "DOOM", "version": version, "api": 7,
+                "id": "tetrad.doom", "name": "DOOM", "version": version, "api": 10,
                 "app": {"label": "Play DOOM", "exec": "qcdoom"}
             }))
             .unwrap(),
@@ -1400,6 +1883,10 @@ mod tests {
             None,
             "no runner for a program only"
         );
+
+        assert_eq!(store.load().installed.len(), 1);
+        fs::write(app.join("qcdoom"), b"elf X").unwrap();
+        assert!(store.load().installed.is_empty(), "changed program");
 
         for version in ["0.2.0", "0.3.0"] {
             let (entry, bytes, files) = doom(version, version.as_bytes());

@@ -28,6 +28,7 @@ const HELLO_TRIES = 12;
 export interface Hello {
   tetrad: string;
   protocol: number;
+  presetProtocol?: number | null;
   name: string;
   authorized: boolean;
 }
@@ -73,7 +74,7 @@ export class LinkClient extends RemoteClient {
     super("link", "", remoteOp(session), LINK_TIMEOUT);
     this.version = hello.tetrad;
     const features: Feature[] = ["extension-messages"];
-    if (hello.protocol >= PRESET_PROTOCOL) features.push("preset");
+    if (hello.protocol >= PRESET_PROTOCOL && hello.presetProtocol === PRESET_PROTOCOL) features.push("preset");
     this.features = new Set(features);
     this.offEvents = session.onEvent((event) => this.onLinkEvent(event));
     this.offClosed = session.onClosed((reason) => this.emit({ kind: "closed", reason }));
@@ -92,7 +93,7 @@ export class LinkClient extends RemoteClient {
     try {
       for (let tries = 1; ; tries++) {
         try {
-          const { header } = await session.request("hello", {}, undefined, helloWait);
+          const { header } = await session.request("hello", { presetProtocol: PRESET_PROTOCOL }, undefined, helloWait);
           const hello = S.Hello.safeParse(fields(header));
           if (!hello.success) throw new UnitError("This unit's Tetrad does not match the app. Update the app or Tetrad.", false);
           return new LinkClient(session, hello.data);
@@ -124,8 +125,9 @@ export class LinkClient extends RemoteClient {
   private onLinkEvent(event: LinkEvent) {
     if (event.event === "extension" && event.extension) {
       this.emit({ kind: "extension", extension: event.extension, value: event.value ?? null });
-    } else if (event.event === "preset" && event.value && typeof event.value === "object") {
-      this.emit({ kind: "preset", preset: event.value as unknown as Preset });
+    } else if (event.event === "preset" && this.authorized && this.has("preset")) {
+      const result = S.LinkPreset.safeParse(event.value);
+      if (result.success) this.emit({ kind: "preset", preset: result.data });
     }
   }
 
@@ -139,17 +141,39 @@ export class LinkClient extends RemoteClient {
   override async extensionMessage(extension: string, message: unknown) {
     return (await this.op<{ value: unknown }>("extension", { extension, message: asJson(message) })).value;
   }
-  override async preset() {
-    return (await this.op<{ preset: Preset }>("preset")).preset;
+
+  private async livePreset(op: "preset" | "preset-edit" | "preset-save", fields: Record<string, Json> = {}): Promise<Preset> {
+    if (!this.has("preset")) return this.lacks("preset");
+    const answer = await this.op<{ preset: unknown }>(op, fields, LINK_TIMEOUT);
+    const result = S.LinkPreset.safeParse(answer.preset);
+    if (!result.success) throw new UnitError("The unit returned an invalid preset.", false);
+    return result.data;
   }
-  override async presetEdit(loadId: number, edit: Edit) {
-    return (await this.op<{ preset: Preset }>("preset-edit", { loadId, edit: asJson(edit) })).preset;
+
+  override preset() {
+    return this.livePreset("preset");
   }
-  override async presetSave() {
-    return (await this.op<{ preset: Preset }>("preset-save")).preset;
+  override presetEdit(loadId: number, edit: Edit) {
+    return this.livePreset("preset-edit", { loadId, edit: asJson(edit) });
+  }
+  override presetSave(loadId: number) {
+    return this.livePreset("preset-save", { loadId });
   }
   override async blocks() {
-    return (await this.op<{ blocks: BlockModel[] }>("blocks", {}, 60_000)).blocks;
+    if (!this.has("preset")) return this.lacks("preset");
+    const models: BlockModel[] = [];
+    let cursor = 0;
+    for (;;) {
+      const page = S.LinkBlocks.safeParse(await this.op("blocks", { cursor }, LINK_TIMEOUT));
+      if (!page.success || models.length + page.data.blocks.length > 4096 ||
+          (page.data.nextCursor !== null && (page.data.nextCursor <= cursor || !page.data.blocks.length))) {
+        throw new UnitError("The unit returned an invalid model list.", false);
+      }
+      // The picker needs names only. The device sends the actual controls after adding a block.
+      for (const model of page.data.blocks) models.push({ ...model, params: [] });
+      if (page.data.nextCursor === null) return models;
+      cursor = page.data.nextCursor;
+    }
   }
 }
 

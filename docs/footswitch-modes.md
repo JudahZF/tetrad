@@ -34,6 +34,10 @@ mode starts on page 1. Tetrad has no hybrid mode with Custom: a unit that had a 
 You do not need the Custom Footswitch Mode extension of Tetrad 0.1.0-alpha.10 and earlier. Its
 switches move to Tetrad the first time Tetrad starts, and you can remove the extension.
 
+The optional **Custom Footswitch** extension for SDK v2 adds four commands to select a page.
+You can use them in Mappings when Custom mode is active. A page must be on for the current
+preset. Disabling the extension leaves Custom mode and its layouts in place.
+
 ## Choose the actions
 
 Open the editor with **EDIT** in Gig View, or with the **Footswitches** row of the
@@ -316,3 +320,11 @@ These actions do nothing while the Custom mode is off.
 - The double press and combo times and the Up and Down Switches settings:
   `/media/p4/tetrad/footswitch-mode.json`.
 - The mode: the stock footswitch mode setting (Stomp).
+
+
+## Extension controls
+
+With permission, an [SDK v2 extension](extensions.md#permissions) can select a Custom page
+or change the first press action of a preset switch to select a scene. Save the preset to
+keep the assignment. An extension can suggest a light colour for an empty A–H switch on
+Quad Cortex. Native indicators take priority.

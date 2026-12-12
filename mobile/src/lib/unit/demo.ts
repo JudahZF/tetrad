@@ -219,6 +219,7 @@ export class DemoClient extends BaseClient implements UnitClient {
           this.ext.installed.push({
             key: `${offer.source}:${offer.id}`, name: offer.name, version: offer.version, description: offer.description,
             source: offer.source, enabled: true, state: "starting", fault: null, update: null, duplicates: [], commands: [],
+            permissions: [], targets: [],
             settings: [], status: [], blocks: [], log: [], themes: [], mode: null, app: offer.app ? `Play ${offer.name}` : null,
           });
           // As on the unit, the install is a job: the list is busy, then the extension starts.
@@ -580,8 +581,9 @@ export class DemoClient extends BaseClient implements UnitClient {
     });
   }
 
-  override presetSave() {
+  override presetSave(loadId: number) {
     return this.answer(() => {
+      if (loadId !== this.presetState.loadId) refuse("The preset changed on the unit. Read it again.");
       this.presetState = { ...this.presetState, edited: false, loadId: this.presetState.loadId + 1 };
       return this.presetState;
     });

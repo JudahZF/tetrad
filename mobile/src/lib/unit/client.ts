@@ -110,7 +110,7 @@ export interface UnitClient {
   preset(): Promise<Preset>;
   /** Refused when `loadId` is not the preset's now (someone else edited it first). */
   presetEdit(loadId: number, edit: Edit): Promise<Preset>;
-  presetSave(): Promise<Preset>;
+  presetSave(loadId: number): Promise<Preset>;
   blocks(): Promise<BlockModel[]>;
 
   onEvent(listener: (event: UnitEvent) => void): () => void;

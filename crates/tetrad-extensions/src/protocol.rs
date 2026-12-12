@@ -7,10 +7,147 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Wire version. A runner that sees a different version refuses to start.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Largest frame in bytes, newline excluded. Block IR and asset text can be large.
 pub const MAX_FRAME: usize = 4 * 1024 * 1024;
+
+/// The closed set of SDK v2 operations. Unknown request names receive a typed refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Operation {
+    #[serde(rename = "ble.notify")]
+    BleNotify,
+    #[serde(rename = "blocks.publish")]
+    BlocksPublish,
+    #[serde(rename = "controls.list")]
+    ControlsList,
+    #[serde(rename = "controls.set")]
+    ControlsSet,
+    #[serde(rename = "controls.setBypass")]
+    ControlsSetBypass,
+    #[serde(rename = "controls.toggleBypass")]
+    ControlsToggleBypass,
+    #[serde(rename = "custom.assignScene")]
+    CustomAssignScene,
+    #[serde(rename = "custom.page")]
+    CustomPage,
+    #[serde(rename = "grid.add")]
+    GridAdd,
+    #[serde(rename = "grid.copy")]
+    GridCopy,
+    #[serde(rename = "grid.current")]
+    GridCurrent,
+    #[serde(rename = "grid.input")]
+    GridInput,
+    #[serde(rename = "grid.mix")]
+    GridMix,
+    #[serde(rename = "grid.move")]
+    GridMove,
+    #[serde(rename = "grid.output")]
+    GridOutput,
+    #[serde(rename = "grid.remove")]
+    GridRemove,
+    #[serde(rename = "grid.replace")]
+    GridReplace,
+    #[serde(rename = "grid.split")]
+    GridSplit,
+    #[serde(rename = "grid.swap")]
+    GridSwap,
+    #[serde(rename = "library.captures")]
+    LibraryCaptures,
+    #[serde(rename = "library.copyPreset")]
+    LibraryCopyPreset,
+    #[serde(rename = "library.irs")]
+    LibraryIrs,
+    #[serde(rename = "library.presets")]
+    LibraryPresets,
+    #[serde(rename = "library.renamePreset")]
+    LibraryRenamePreset,
+    #[serde(rename = "library.setlists")]
+    LibrarySetlists,
+    #[serde(rename = "looper.current")]
+    LooperCurrent,
+    #[serde(rename = "looper.press")]
+    LooperPress,
+    #[serde(rename = "mappings.assignScene")]
+    MappingsAssignScene,
+    #[serde(rename = "mappings.list")]
+    MappingsList,
+    #[serde(rename = "meters.current")]
+    MetersCurrent,
+    #[serde(rename = "metronome.setEnabled")]
+    MetronomeSetEnabled,
+    #[serde(rename = "midi.send")]
+    MidiSend,
+    #[serde(rename = "performance.current")]
+    PerformanceCurrent,
+    #[serde(rename = "performance.setGigView")]
+    PerformanceSetGigView,
+    #[serde(rename = "performance.setLed")]
+    PerformanceSetLed,
+    #[serde(rename = "performance.setMode")]
+    PerformanceSetMode,
+    #[serde(rename = "performance.setPage")]
+    PerformanceSetPage,
+    #[serde(rename = "performance.status")]
+    PerformanceStatus,
+    #[serde(rename = "presets.current")]
+    PresetsCurrent,
+    #[serde(rename = "presets.load")]
+    PresetsLoad,
+    #[serde(rename = "presets.save")]
+    PresetsSave,
+    #[serde(rename = "presets.step")]
+    PresetsStep,
+    #[serde(rename = "scenes.current")]
+    ScenesCurrent,
+    #[serde(rename = "scenes.list")]
+    ScenesList,
+    #[serde(rename = "scenes.rename")]
+    ScenesRename,
+    #[serde(rename = "scenes.select")]
+    ScenesSelect,
+    #[serde(rename = "scenes.setBypassMode")]
+    ScenesSetBypassMode,
+    #[serde(rename = "scenes.setColor")]
+    ScenesSetColor,
+    #[serde(rename = "scenes.setParameterMode")]
+    ScenesSetParameterMode,
+    #[serde(rename = "scenes.values")]
+    ScenesValues,
+    #[serde(rename = "storage.delete")]
+    StorageDelete,
+    #[serde(rename = "storage.get")]
+    StorageGet,
+    #[serde(rename = "storage.set")]
+    StorageSet,
+    #[serde(rename = "targets.assigned")]
+    TargetsAssigned,
+    #[serde(rename = "targets.set")]
+    TargetsSet,
+    #[serde(rename = "tempo.current")]
+    TempoCurrent,
+    #[serde(rename = "tempo.set")]
+    TempoSet,
+    #[serde(rename = "tempo.tap")]
+    TempoTap,
+    #[serde(rename = "triggers.fire")]
+    TriggersFire,
+    #[serde(rename = "tuner.close")]
+    TunerClose,
+    #[serde(rename = "tuner.current")]
+    TunerCurrent,
+    #[serde(rename = "tuner.open")]
+    TunerOpen,
+    #[serde(rename = "ui.confirm")]
+    UiConfirm,
+    #[serde(rename = "ui.notice")]
+    UiNotice,
+    #[serde(rename = "ui.page")]
+    UiPage,
+    #[serde(rename = "ui.setStatus")]
+    UiSetStatus,
+}
 
 /// Host → runner.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -21,6 +158,7 @@ pub enum HostMessage {
         protocol: u32,
         extension: ExtensionInfo,
         config: Value,
+        targets: Vec<crate::manifest::TargetSpec>,
     },
     /// One event for one handler scope. The runner dispatches events serially and answers
     /// each with [`RunnerMessage::Done`].
@@ -88,22 +226,39 @@ pub struct Registrations {
     /// The extension wants [`Event::ControlChanged`] for native edits.
     #[serde(default)]
     pub control_changes: bool,
+    /// Only subscribed changes are sent to a running handler.
+    #[serde(default)]
+    pub subscriptions: Vec<Subscription>,
     /// Triggers the extension offers to Mappings, in declaration order.
     #[serde(default)]
     pub triggers: Vec<TriggerSpec>,
-    /// Block IDs with a provider (`ctx.blocks.provide`). The host checks each against the
+    /// Block IDs with a provider (`blocks`). The host checks each against the
     /// manifest's generated blocks and the `blocks` capability.
     #[serde(default)]
     pub blocks: Vec<String>,
-    /// The extension answers [`Event::Usb`] (`ctx.usb.onMessage`).
+    /// The extension answers [`Event::Usb`] (`usb.request`).
     #[serde(default)]
     pub usb: bool,
-    /// The extension answers [`Event::Remote`] (`ctx.remote.onMessage`).
+    /// The extension answers [`Event::Remote`] (`remote.request`).
     #[serde(default)]
     pub remote: bool,
-    /// The extension answers [`Event::Ble`] (`ctx.ble.onMessage`).
+    /// The extension answers [`Event::Ble`] (`ble.request`).
     #[serde(default)]
     pub ble: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Subscription {
+    SceneChanged,
+    TempoChanged,
+    ModeChanged,
+    Meters,
+    Footswitch,
+    Knob,
+    Expression,
+    Widget,
+    Confirmed,
 }
 
 /// Most triggers one extension may declare.
@@ -113,7 +268,7 @@ pub const MAX_TRIGGER_ID: usize = 32;
 /// Longest trigger label, declared or fired.
 pub const MAX_TRIGGER_LABEL: usize = 48;
 
-/// One trigger from `ctx.triggers.declare`. Mappings show it as "`<extension name> · <label>`".
+/// One trigger from `triggers`. Mappings show it as "`<extension name> · <label>`".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TriggerSpec {
     pub id: String,
@@ -159,6 +314,10 @@ pub enum Event {
     },
     /// A different preset is loaded; every target handle from before is stale.
     PresetLoaded,
+    Change {
+        subscription: Subscription,
+        value: Value,
+    },
     /// A message from a computer over USB (`tetrad-usb ext`). The handler's return value,
     /// in [`RunnerMessage::Done`], is the reply.
     Usb {
@@ -295,6 +454,9 @@ pub enum ControlKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ControlChange {
+    pub block: String,
+    pub parameter: Option<String>,
+    pub normalized: f32,
     pub binding: Binding,
     /// Normalized 0..=1 for a parameter; 0 or 1 (bypassed) for bypass.
     pub value: f32,
@@ -324,6 +486,7 @@ pub enum ErrorCode {
     NotRunning,
     ScopeClosed,
     StaleContext,
+    Conflict,
     Unresolved,
     Unsupported,
     LimitExceeded,
