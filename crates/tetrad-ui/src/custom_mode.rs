@@ -1,6 +1,8 @@
 //! Custom footswitch mode contract (owned, Tetrad). An extension declares the mode (its name
 //! and 1..=4 pages); Tetrad runs it. On each page the ten switches A–D, Down (top row) and
 //! E–H, Tap (bottom row) are slots, each with one [`SlotAction`]. Bank Up is the next page switch.
+//! With [`CustomModeView::fixed_controls`], the footswitches Down, Tap and Bank Up keep their
+//! stock controls, and only Gig View and Mappings press the Down and Tap slots.
 //!
 //! A switch can also have a double press, and two [`adjacent`] switches a combo
 //! ([`Gesture`]). Only a switch that has one waits before its press runs: up to the double
@@ -168,8 +170,8 @@ pub struct CustomSlotView {
     pub label: String,
     /// The typed label only: `None` uses the action's name.
     pub custom_label: Option<String>,
-    /// The first action's detail, "Bypass · momentary", "Load 3B", "PC 12 · Ch 1", with "+2"
-    /// for more actions.
+    /// The first action's detail, "Bypass · momentary", "Load 3B", "PC 12 · Ch 1", with
+    /// "+2 more" for more actions.
     pub detail: String,
     /// The LED and tile colour.
     pub colour: [u8; 3],
@@ -252,6 +254,10 @@ pub struct CustomModeView {
     /// The chosen double press and combo times.
     pub double_press: Duration,
     pub combo_press: Duration,
+    /// Settings › Fixed Controls in Custom Mode: the footswitches Down and Tap keep their stock
+    /// controls, so only Gig View and Mappings press the Down and Tap slots, and their double
+    /// presses and combos do not run.
+    pub fixed_controls: bool,
 }
 
 impl CustomModeView {

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use tetrad_ui::*;
 
-const VIEWS: &str = "preset-grid|dir-filter|dir-folder-menu|dir-gain|numeric|params-tabs|params-bypassed|picker-pin|device-info|licences|licence|diagnostics|diag-dsp|diag-fs|diag-usb|send-report|dir-link|dir-media-delete|dir-media-remove|vd-overwrite|vd-delete|dir-category|dir-captures|dir-irs|dir-list|dir-multi|dir-menu|dir-search|dir-recent|favorites|saveas|savedest|copyscene|gigpreset|grid|scenes|gig|presets|draft|params|picker|media|menu|settings|wifi|updates|io|tuner|looper|looper-empty|tempo|capture|keyboard|block|routing|confirm|choice|stomp|diagram|groups|update-ready|update-confirm|update-install|backups|storage|process|ab|picker-amp|vd-presets|vd-menu|expression|media-capture|capture-tab2|capture-save|power|locked|volume|modes|modes-hybrid|modes-add|brightness|bypass|scene-bypass|factory|about|recovery|resetting|io-out|io-usb|io-ret|io-hp|global-eq|midi-out|midi-edit|assign|edit-stomp|notice|gate|exp-range|account|stomp-bar|nc2|nc2-lost|nc2-ab|eq-presets|eq-preset-menu|io-presets|splitter|nc2-saved|pattern|pattern-2|cab|cab-2|cab-missing|restoring|eq|eq-out|eq-type|geq|geq-2|ir|ir-2|nc|nc-missing|dsp-error|synth-filter|parallax-expanded|mini-midi|storage-quarantine|dir-cloud|dir-cloud-empty|cloud-offline|whats-new|backup-name|backup-menu|paste-option|paste-bar|dir-cloud-multi|preset-metadata|upload-overwrite|capture-overwrite|capture-upload-overwrite|upload-failed|upload-done|add-to-grid|dir-media-edit|dir-ir-exists|download-setlist|download-option|upload-status|upload-batch|upload-batch-ask|details|dir-cloud-ir-multi|cpu-status|eq-off|eq-gate-off|extensions|ext-empty|ext-detail|ext-blocks|ext-detail-mid|ext-detail-end|ext-fault|ext-app|ext-settings|ext-remove|ext-sources|ext-trust|map-menu|map-list|map-global|map-detail|map-learn|map-send|map-actions|map-block|map-toggle|map-values|appearance|remote|remote-menu|boot-selector|bluetooth|midi-pedals|midi-pedal-pick|midi-pedal-edit|midi-pedal-list|custom-gig|custom-edit|custom-action|custom-midi-toggle|custom-values|custom-actions|custom-copy|custom-preset|custom-picker|picker-ext";
+const VIEWS: &str = "preset-grid|dir-filter|dir-folder-menu|dir-gain|numeric|params-tabs|params-bypassed|picker-pin|device-info|licences|licence|diagnostics|diag-dsp|diag-fs|diag-usb|send-report|dir-link|dir-media-delete|dir-media-remove|vd-overwrite|vd-delete|dir-category|dir-captures|dir-irs|dir-list|dir-multi|dir-menu|dir-search|dir-recent|favorites|saveas|savedest|copyscene|gigpreset|grid|scenes|gig|presets|draft|params|picker|media|menu|settings|wifi|updates|io|tuner|looper|looper-empty|tempo|capture|keyboard|block|routing|confirm|choice|stomp|diagram|groups|update-ready|update-confirm|update-install|backups|storage|process|ab|picker-amp|vd-presets|vd-menu|expression|media-capture|capture-tab2|capture-save|power|locked|volume|modes|modes-hybrid|modes-stomp|modes-drag|modes-add|up-down|brightness|bypass|scene-bypass|factory|about|recovery|resetting|io-out|io-usb|io-ret|io-hp|global-eq|midi-out|midi-edit|assign|edit-stomp|notice|gate|exp-range|account|stomp-bar|nc2|nc2-lost|nc2-ab|eq-presets|eq-preset-menu|io-presets|splitter|nc2-saved|pattern|pattern-2|cab|cab-2|cab-missing|restoring|eq|eq-out|eq-type|geq|geq-2|ir|ir-2|nc|nc-missing|dsp-error|synth-filter|parallax-expanded|mini-midi|storage-quarantine|dir-cloud|dir-cloud-empty|cloud-offline|whats-new|backup-name|backup-menu|paste-option|paste-bar|dir-cloud-multi|preset-metadata|upload-overwrite|capture-overwrite|capture-upload-overwrite|upload-failed|upload-done|add-to-grid|dir-media-edit|dir-ir-exists|download-setlist|download-option|upload-status|upload-batch|upload-batch-ask|details|dir-cloud-ir-multi|cpu-status|eq-off|eq-gate-off|extensions|ext-empty|ext-detail|ext-blocks|ext-detail-mid|ext-detail-end|ext-fault|ext-app|ext-settings|ext-remove|ext-sources|ext-trust|map-menu|map-list|map-global|map-detail|map-learn|map-send|map-actions|map-block|map-toggle|map-values|appearance|remote|remote-menu|boot-selector|bluetooth|midi-pedals|midi-pedal-pick|midi-pedal-edit|midi-pedal-list|custom-gig|custom-gig-fixed|custom-edit|custom-edit-fixed|custom-inherited|custom-action|custom-midi-toggle|custom-values|custom-actions|custom-copy|custom-preset|custom-picker|picker-ext";
 
 fn fixture() -> Result<UiSnapshot, UiError> {
     let mut s = UiSnapshot {
@@ -762,7 +762,18 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
         }
         view if view.starts_with("custom-") => {
             snapshot.mappings = mappings_fixture()?;
-            snapshot.custom = Some(std::sync::Arc::new(custom_fixture()?));
+            let mut custom = custom_fixture()?;
+            // Fixed Controls on: Down and Tap are touch only; H has only a double press.
+            if view.ends_with("-fixed") {
+                custom.fixed_controls = true;
+                let h = &mut custom.playing[0].slots[7];
+                let double = std::mem::take(h);
+                *h = CustomSlotView {
+                    double: Some(Box::new(double)),
+                    ..CustomSlotView::default()
+                };
+            }
+            snapshot.custom = Some(std::sync::Arc::new(custom));
             snapshot.footswitch_mode = Some(FootswitchMode::Custom);
         }
         view if view.starts_with("map-") => {
@@ -1111,7 +1122,7 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
         }
         view if view.starts_with("custom-") => {
             ui.show(Screen::Gig);
-            if view != "custom-gig" {
+            if !view.starts_with("custom-gig") {
                 activate(&mut ui, Control::Custom(CustomControl::Edit));
                 activate(&mut ui, Control::Custom(CustomControl::Select(3)));
             }
@@ -1144,11 +1155,23 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
                     let combo = Control::Custom(CustomControl::Gesture(Gesture::Combo(2)));
                     activate(&mut ui, combo);
                 }
-                "custom-preset" => {
+                "custom-preset" | "custom-inherited" => {
                     activate(
                         &mut ui,
                         Control::Custom(CustomControl::Scope(LayoutScope::Preset)),
                     );
+                    if view == "custom-inherited" {
+                        activate(&mut ui, Control::Custom(CustomControl::Select(1)));
+                    }
+                }
+                // Switch D's label, colour and actions are in the ALL PRESETS layout.
+                "custom-edit" => {
+                    let all = CustomControl::Scope(tetrad_ui::LayoutScope::Global);
+                    activate(&mut ui, Control::Custom(all));
+                    activate(&mut ui, Control::Custom(CustomControl::Select(3)));
+                }
+                "custom-edit-fixed" => {
+                    activate(&mut ui, Control::Custom(CustomControl::Select(8)));
                 }
                 _ => {}
             }
@@ -2232,19 +2255,25 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
             ui.set_snapshot(snapshot)?;
             ui.handle_input(InputEvent::MasterVolume { percent: 75 });
         }
-        "modes" | "modes-hybrid" | "modes-add" => {
+        "modes" | "modes-hybrid" | "modes-stomp" | "modes-drag" | "modes-add" => {
             let mut snapshot = ui.snapshot().clone();
             snapshot.allowed_modes = match view {
-                "modes" => vec![
+                "modes" | "modes-drag" => vec![
                     FootswitchMode::Preset,
                     FootswitchMode::Scene,
                     FootswitchMode::Custom,
                 ],
-                "modes-hybrid" => vec![FootswitchMode::Preset, FootswitchMode::Hybrid],
+                "modes-hybrid" | "modes-stomp" => {
+                    vec![FootswitchMode::Preset, FootswitchMode::Hybrid]
+                }
                 _ => vec![FootswitchMode::Scene],
             };
+            // A stock Stomp hybrid (stored by stock CorOS) keeps its Stomp row.
             snapshot.hybrid = HybridRows {
-                upper: FootswitchMode::Scene,
+                upper: match view {
+                    "modes-stomp" => FootswitchMode::Stomp,
+                    _ => FootswitchMode::Scene,
+                },
                 lower: FootswitchMode::Preset,
             };
             ui.set_snapshot(snapshot)?;
@@ -2252,6 +2281,29 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
             menu_item(&mut ui, MenuAction::ModesConfiguration);
             if view == "modes-add" {
                 activate(&mut ui, Control::Mode(ModeControl::Add));
+            }
+            // Custom dragged over Preset: no hybrid, so the slot shows amber.
+            if view == "modes-drag" {
+                let hit = |ui: &UiState, index| {
+                    let control = Control::Mode(ModeControl::Slot(index));
+                    (ui.hit_regions().into_iter())
+                        .find(|region| region.control == control)
+                        .map(|region| region.bounds.center())
+                        .ok_or("no mode slot")
+                };
+                let (from, onto) = (hit(&ui, 2)?, hit(&ui, 0)?);
+                ui.handle_input(InputEvent::PointerDown {
+                    x: from.0,
+                    y: from.1,
+                });
+                ui.handle_input(InputEvent::PointerMove {
+                    x: from.0 - 60,
+                    y: from.1,
+                });
+                ui.handle_input(InputEvent::PointerMove {
+                    x: onto.0,
+                    y: onto.1,
+                });
             }
         }
         "double-press" => {
@@ -2265,8 +2317,10 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
             ui.set_snapshot(snapshot)?;
             ui.show(Screen::Settings(SettingsPage::DoublePressCombo));
         }
-        "brightness" | "bypass" | "scene-bypass" | "factory" | "about" | "appearance" => {
+        "brightness" | "bypass" | "scene-bypass" | "up-down" | "factory" | "about"
+        | "appearance" => {
             let page = match view {
+                "up-down" => SettingsPage::UpDownSwitches,
                 "brightness" => SettingsPage::Brightness,
                 "appearance" => SettingsPage::Appearance,
                 "bypass" => SettingsPage::GlobalBypass,
@@ -3380,7 +3434,7 @@ fn custom_fixture() -> Result<CustomModeView, UiError> {
     ];
     first[5].detail = "PC 12 · Ch 1 · Toggle".into();
     first[5].engaged = true;
-    first[3].detail = "Bypass · Momentary · +1".into();
+    first[3].detail = "Bypass · Momentary · +1 more".into();
     first[3].custom_label = Some("Delay".into());
     first[3].swatch = Some(4);
     let tuner = SlotAction::System(SystemAction::Tuner);
@@ -3459,5 +3513,6 @@ fn custom_fixture() -> Result<CustomModeView, UiError> {
         notice: None,
         double_press: DOUBLE_PRESS,
         combo_press: COMBO_PRESS,
+        fixed_controls: false,
     })
 }

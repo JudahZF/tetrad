@@ -18,20 +18,39 @@ All notable changes to Tetrad are in this file. The version numbers follow
   - **Invert Up and Down**: Up goes to the previous bank or preset, and Down goes to the next.
     Use it when Up and Down move the wrong way on your unit (#96).
   - **Fixed Controls in Custom Mode**: in the Custom mode, Down, Tap and Up work as in the other
-    modes, so Up and Down change the preset (#97). Only A–H are switches of the page.
-  - Both are off by default, so Up, Down and Tap work as before. Turn a setting on to change
-    them.
+    modes: Up and Down change the preset (#97), Tap is tap tempo and the tuner, and Down + Tap
+    changes the mode. Only A–H are switches of the page; the Down and Tap tiles show
+    **Touch only**.
+  - Invert Up and Down is off at first. Fixed Controls is on for a new unit. A unit that already
+    has an ALL PRESETS layout or a saved Custom setting keeps it off, so its Down, Tap and Up
+    work as before.
+- Custom mode: the editor shows how to leave the mode under its name (hold Up, or Down + Tap).
+  Its tiles show **Inherited**, **Off in preset**, **Touch only** and **+2 more** (more actions
+  after the one that the tile names). Double press and combo hints say that only the footswitch
+  does them, and mark an unchanged time **(default)**. Gig View shows a double press as
+  **Foot 2×** ([docs/footswitch-modes.md](docs/footswitch-modes.md)).
 
 ### Changed
 
 - Device blocks now use original Tetrad vector icons on a 24 px grid instead of stock-matched
   redraws.
+- Modes configuration: the help text says that only Preset and Scene make a Hybrid Mode. A drop
+  that makes no hybrid (such as Custom onto Preset) shows an amber frame and a message that says
+  why.
+- Settings → Scene Bypass Behavior and Stomp Mode Bypass say where the Stomp switches play in
+  Tetrad: A–H on page 1 of the Custom mode, the Stomp row of a Hybrid Mode, and MIDI CC#35 to
+  42.
 - `tetrad-usb bootstrap` (first-time stock CorOS USB install) is now behind the optional
   `stock-bootstrap` Cargo feature. `--features host` builds only the Tetrad USB link (`hello`,
   `screenshot`, `log`, `install`, `ext`).
 
 ### Fixed
 
+- A Stomp Hybrid Mode that stock CorOS stored (such as Scene over Stomp) plays its two rows as
+  stock again, with the stock tiles and LEDs. Before, it played the Custom mode on every switch.
+  An edit of the Modes page keeps it. To play the Custom mode instead, break it apart with a
+  long press on the Modes page: its Stomp row becomes Custom
+  ([docs/footswitch-modes.md](docs/footswitch-modes.md#turn-it-on)).
 - A fast run of preset changes no longer hangs the unit. Before, each footswitch press loaded
   its preset in turn, and the unit stopped until it had loaded all of them. Now, when presses
   come in faster than a preset loads, only the last preset loads.

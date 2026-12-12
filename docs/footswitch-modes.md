@@ -24,12 +24,19 @@ they did in Stomp mode ([Stomp-mode data on page 1](#stomp-mode-data-on-page-1))
 
 Go to the next mode until the mode button shows **CUSTOM**: tap the mode button of the Grid or
 Gig View, or press **Down** and **Tap** together. The cycle is Preset → Scene → Custom → Preset
-(Settings › Modes changes it, as in stock). In the Custom mode, hold **Bank Up** to go to the
-next mode.
+(Settings › Modes changes it, as in stock). To leave the Custom mode with your feet, press
+**Down** and **Tap** together. When **Fixed Controls in Custom Mode** is off, hold **Bank Up**
+instead ([Up and Down switches](#up-and-down-switches)). While the mode is on, the editor shows
+which one applies under the mode's name.
 
 The unit stores the mode as Stomp mode, so stock CorOS and Cortex Control show Stomp mode. The
-mode starts on page 1. Tetrad has no hybrid mode with Custom: a unit that had a Stomp hybrid
-(such as Scene over Stomp) plays the Custom mode instead. Hybrids of Preset and Scene stay.
+mode starts on page 1.
+
+Custom has no hybrid mode. On the Modes page, only Preset and Scene make a hybrid: drag one onto
+the other. A dragged mode that cannot make a hybrid shows an amber frame, and a message says
+why when you drop it. A Stomp hybrid that stock CorOS stored (such as Scene over Stomp) stays as
+it is and plays as stock: its Stomp row plays the preset's Stomp-mode switches, with the stock
+tiles and LEDs. A long press on it breaks it apart, and its Stomp row becomes Custom.
 
 You do not need the Custom Footswitch Mode extension of Tetrad 0.1.0-alpha.10 and earlier. Its
 switches move to Tetrad the first time Tetrad starts, and you can remove the extension.
@@ -136,7 +143,9 @@ other can do a third action when you press them together. **PRESS**, **DOUBLE** 
 as you set the press: its actions and its label. The colour belongs to the switch.
 
 - **DOUBLE**: runs when you press the switch two times within the double press time (300 ms
-  unless you change it). Its press does not run. The tile shows **2×**.
+  unless you change it). Its press does not run. The tile shows **2×**, and Gig View shows
+  **Foot 2×** and the action's name. When the switch has no press, its Gig View tile shows
+  **Tap does nothing**.
 - **COMBO**: runs when you press two adjacent switches within the combo time of each other
   (80 ms unless you change it): side by side
   in a row (such as C and D, or D and Down) or one above the other (such as D and H). Their
@@ -145,7 +154,8 @@ as you set the press: its actions and its label. The colour belongs to the switc
 
 A switch with a double press waits up to the double press time before its press runs, so that
 a second press can come. A switch in a combo waits up to the combo time. A switch with neither
-runs at once, as before.
+runs at once, as before. The editor shows the time, with **(default)** when you did not change
+it.
 
 To change the times, open Settings → Device → **Double Press & Combo**. Double Press is 200,
 250, 300, 400 or 500 ms; Combo is 50, 80, 120 or 160 ms. A longer time is easier to hit, and a
@@ -153,7 +163,9 @@ shorter one makes the press of the switch come sooner.
 When you hold a switch that waits, its press runs at the end of the wait and stays on until you
 release the switch, so Momentary still works.
 
-Only the footswitches do double presses and combos. MIDI CC#35 to 42 press the switches too: two
+Only the footswitches do double presses and combos. When **Fixed Controls in Custom Mode** is
+on, the Down and Tap footswitches keep their stock controls, so the double presses and combos of
+the Down and Tap switches do not run. MIDI CC#35 to 42 press the switches too: two
 messages for one switch within the double press time are a double press. They cannot make a
 combo, because each message presses and releases its switch at once. One exception: on page
 1, a switch that plays the preset's Stomp-mode data in Momentary gets the press from one
@@ -180,9 +192,9 @@ The **ALL PRESETS** layout plays in every preset. **THIS PRESET** holds the load
 switches, and they play instead, switch by switch:
 
 - A switch of THIS PRESET with actions plays them. A switch without actions plays the ALL
-  PRESETS switch. The editor shows that one dimmed.
+  PRESETS switch. The editor shows that one dimmed, with **Inherited** on the tile.
 - To make a switch play nothing in this preset, give it the **Nothing** action (THIS PRESET in
-  the action menu).
+  the action menu). Its tile shows **Off in preset**.
 - The same rule applies to a double press and to a combo.
 
 Save the preset to keep its switches, as for any other edit of the preset. Stock CorOS ignores
@@ -246,47 +258,57 @@ moves them from the Mappings data to the preset's switches.
 ### LEDs and Gig View
 
 Gig View shows the ten switches of the current page, the page number and **EDIT**. Tap a tile to
-press its switch. Tap the page number to go to the next page.
+press its switch. Tap the page number to go to the next page. A tile names its first action;
+**+2 more** in its detail line means that two more actions run after it. When **Fixed Controls
+in Custom Mode** is on, the Down and Tap tiles show **Touch only**: a tap and the Mappings
+page (also from MIDI) press them, but their footswitches keep the stock controls.
 
 The LED of a switch is at full brightness when its first action is on: its scene is the active scene,
 its block is on, its parameter Toggle is away from A, the tuner or Gig View shows, or the
 switch is held. It is dimmed when the
-action is off, and off when the switch has no action. Bank Up is dimmed white.
+action is off, and off when the switch has no action. Bank Up is dimmed white when **Fixed
+Controls in Custom Mode** is off.
 
 ## Bank Up and the other switches
 
-- **Bank Up** belongs to Tetrad in the Custom mode. A short press goes to the next page (after
-  page 4, page 1). A long press goes to the next mode. While the tuner or the tempo page shows,
-  Bank Up closes it.
-- **Down** and **Tap** are switches of the mode. The Down + Tap mode chord, tap tempo on Tap and
-  the tuner on a Tap hold do not work in the Custom mode. Hold Bank Up for the next mode. Use a
-  switch action or the screen for tap tempo and the tuner.
+**Fixed Controls in Custom Mode** decides what Down, Tap and Bank Up do
+([Up and Down switches](#up-and-down-switches)). It is on for a new unit.
+
+- **On**: Down, Tap and Bank Up work as in the other modes. Only A–H are switches of the page.
+  Press Down and Tap together for the next mode. Use a **Page** action on a switch, or tap the
+  page number in Gig View, to change the page.
+- **Off**: **Bank Up** belongs to Tetrad. A short press goes to the next page (after page 4,
+  page 1). A long press goes to the next mode. While the tuner or the tempo page shows, Bank Up
+  closes it. **Down** and **Tap** are switches of the page: the Down + Tap mode chord, tap tempo
+  on Tap and the tuner on a Tap hold do not work. Use a switch action or the screen for tap
+  tempo and the tuner.
 - A switch that you hold while the page changes stays on its action: its release ends what its
   press started. When the mode ends, Tetrad releases the switches that are held.
 - MIDI CC#35 to 42 press switches A to H of the current page, as in the other modes.
-- To keep Down, Tap and Up as they are in the other modes, turn on **Fixed Controls in Custom
-  Mode** ([Up and Down switches](#up-and-down-switches)).
 
 ## Up and Down switches
 
-Settings → Device → **Up and Down Switches** has two settings. Both are off at first, so Up,
-Down and Tap work as before. Turn a setting on to change them.
+Settings → Device → **Up and Down Switches** has two settings.
 
 - **Invert Up and Down**: Up goes to the previous bank or preset, and Down goes to the next.
   This applies to a short press and to a hold. In the Custom mode, Up and Down step presets
   only when **Fixed Controls in Custom Mode** is on. When it is off, Bank Up changes the page
   and the mode, and Down is a switch of the page, so the setting does not change them.
 - **Fixed Controls in Custom Mode**: in the Custom mode, Down, Tap and Up work as in the other
-  modes:
+  modes. It is on for a new unit. A unit that already had an ALL PRESETS layout or a saved Custom
+  setting (such as the double press time) keeps it off, so its Down, Tap and Up work as before.
+  When it is on:
   - A short press of Up or Down loads the next or previous preset. A hold opens the bank.
     While the bank shows, A–H choose a preset from it, as in Preset mode.
-  - Tap is tap tempo, and a hold of Tap opens the tuner.
+  - Tap is tap tempo and the tuner, as in the other modes (Settings › Swap Tempo and Tuner
+    applies).
   - Press **Down** and **Tap** together to go to the next mode.
   - Bank Up no longer changes the page. Use a **Page** action on a switch, or tap the page
     number in Gig View.
   - Only A–H are switches of the page. The Down and Tap switches of the layout stay in the
-    editor, and Gig View, MIDI and Mappings can still press them. Their LEDs and the Bank Up
-    LED show no Custom colour.
+    editor with **Touch only** on their tiles, and Gig View and Mappings (also from MIDI) can
+    press them. Their double presses and combos do not run. Their LEDs and the Bank Up LED show
+    no Custom colour.
 
 ## Control it with MIDI
 
@@ -314,5 +336,6 @@ These actions do nothing while the Custom mode is off.
   writes it in the new format (format 2), which older Tetrad builds do not read. Tetrad 0.1.x
   stays on format 2: each 0.1.x release reads a layout that 0.1.0 writes.
 - The double press and combo times and the Up and Down Switches settings:
-  `/media/p4/tetrad/footswitch-mode.json`.
+  `/media/p4/tetrad/footswitch-mode.json`. When the file is missing at the start, Tetrad writes
+  it with the Fixed Controls choice: off when the unit has an ALL PRESETS layout, else on.
 - The mode: the stock footswitch mode setting (Stomp).

@@ -379,7 +379,8 @@ pub enum Effect {
     },
     /// Start an extension program; it takes the screen and the footswitches ([`app`]).
     LaunchApp(app::AppLaunch),
-    /// The Custom mode went on or off: [`custom::ACTIVE_FILE`] follows.
+    /// Settings › Double Press & Combo or Up and Down Switches changed:
+    /// [`custom::ACTIVE_FILE`] follows.
     CustomModeChanged,
     /// Settings › Device › Pedal Tuner changed: [`pedal_tuner::FILE`] follows.
     PedalTunerChanged,
@@ -908,7 +909,7 @@ impl State {
                 gig_view_access: stored.general.gig_view_stomp_access,
                 bank_size: input::bank_size(platform, &stored.mode),
                 custom: custom::plays_custom(stored.mode.mode()),
-                // From `custom::ACTIVE_FILE` ([`Device::load_custom`]).
+                // From `custom::ACTIVE_FILE`; on for a new unit ([`Device::load_custom`]).
                 invert_up_down: false,
                 custom_fixed: false,
             },
@@ -3435,10 +3436,14 @@ impl<P: Platform> Device<P> {
     /// switches ([`custom::ACTIVE_FILE`]) and
     /// the ALL PRESETS layout ([`custom::LAYOUT_FILE`]). Without the layout file, the layout of
     /// the extension that added the mode before (Tetrad 0.1.0-alpha.10 and earlier) moves to it.
+    /// Without [`custom::ACTIVE_FILE`], a unit with a Custom layout keeps Fixed Controls off (its
+    /// Down, Tap and Up stay Custom switches) and a new unit turns them on (the stock controls).
+    /// The file then keeps the choice.
     fn load_custom(&mut self) {
         use tetrad_services::exec::Files;
         let files = self.platform.services().files();
         let stored = files.read_bounded(Path::new(custom::ACTIVE_FILE), custom::MAX_FILE);
+        let no_active_file = matches!(stored, Ok(None));
         let problem = match stored {
             Ok(bytes) => custom::load_active(&mut self.state, bytes.as_deref()),
             Err(error) => Some(error.to_string()),
@@ -3478,6 +3483,11 @@ impl<P: Platform> Device<P> {
                 layout = read(files, &dir.join(name));
                 moved = true;
             }
+        }
+        if no_active_file {
+            self.state.performance.footswitch.custom_fixed = layout.is_none();
+            let bytes = custom::active_file(&self.state);
+            self.write_file(custom::ACTIVE_FILE, &bytes, "Footswitch mode not saved");
         }
         let (effects, decoded) = custom::load_layout(&mut self.state, layout);
         self.apply(Ok::<_, DeviceError>(effects));

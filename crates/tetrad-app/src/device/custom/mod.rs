@@ -1,9 +1,9 @@
 //! Custom footswitch mode (owned, Tetrad; `tetrad_ui::custom_mode`): Tetrad's footswitch mode in
 //! the place of stock Stomp mode. It is on while the stored mode (`Mode/mode`) is Stomp, so
 //! stock CorOS, Cortex Control and MIDI CC#47 see Stomp mode. A stored Stomp hybrid (Tetrad
-//! offers none) also plays as Custom. While it is on, the ten switches A–D, Down, E–H and Tap
-//! are the slots of the current page and Bank Up is the next page switch (tetrad-core
-//! `FootswitchContext::press`).
+//! makes none) plays as stock: its Stomp row plays the preset's Stomp data. While the mode is
+//! on, A–H are the slots of the current page. Without the fixed controls, Down and Tap are
+//! slots too and Bank Up is the next page switch (tetrad-core `FootswitchContext::press`).
 //!
 //! A press captures what its release must do, so a release after a page change still ends the
 //! action it started (a momentary bypass comes back). Leaving the mode and a new layout of a
@@ -86,10 +86,10 @@ pub const LAYOUT_FILE: &str = "/media/p4/tetrad/footswitch-layout.json";
 /// mode (`<install key file stem>.json`): read once while [`LAYOUT_FILE`] is missing.
 pub const OLD_LAYOUT_DIR: &str = "/media/p4/tetrad/footswitch-modes";
 
-/// The stored footswitch mode plays as Custom: stock Stomp mode, or a Stomp hybrid.
+/// The stored footswitch mode plays as Custom: stock Stomp mode. A Stomp hybrid plays its two
+/// rows as stock does.
 pub fn plays_custom(mode: tetrad_settings::controls::FootswitchMode) -> bool {
-    use tetrad_core::performance::mode::FootswitchKind;
-    super::actions::core_mode(mode).is_some_and(|mode| mode.includes(FootswitchKind::Stomp))
+    mode == tetrad_settings::controls::FootswitchMode::Stomp
 }
 
 // ---- stored form ----------------------------------------------------------------------------
@@ -476,9 +476,10 @@ struct StoredActive {
     /// Settings › Up and Down Switches (`FootswitchContext::invert_up_down`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     invert_up_down: bool,
-    /// Settings › Up and Down Switches (`FootswitchContext::custom_fixed`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    custom_fixed_controls: bool,
+    /// Settings › Up and Down Switches (`FootswitchContext::custom_fixed`), always written.
+    /// `None`: a file from before the setting ([`load_active`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    custom_fixed_controls: Option<bool>,
 }
 
 /// A stored time when it is one of `choices`, else `default`.
@@ -544,7 +545,8 @@ pub struct CustomMode {
     old_active: Option<String>,
 }
 
-/// [`ACTIVE_FILE`] at start-up. A bad file is reported and ignored.
+/// [`ACTIVE_FILE`] at start-up. A file from before the Fixed Controls setting turns them off:
+/// its unit played Down, Tap and Up as Custom switches. A bad file is reported and ignored.
 pub fn load_active(state: &mut State, bytes: Option<&[u8]>) -> Option<String> {
     let bytes = bytes?;
     match serde_json::from_slice::<StoredActive>(bytes) {
@@ -557,7 +559,7 @@ pub fn load_active(state: &mut State, bytes: Option<&[u8]>) -> Option<String> {
             );
             let footswitch = &mut state.performance.footswitch;
             footswitch.invert_up_down = stored.invert_up_down;
-            footswitch.custom_fixed = stored.custom_fixed_controls;
+            footswitch.custom_fixed = stored.custom_fixed_controls.unwrap_or(false);
             None
         }
         Ok(stored) => Some(format!(
@@ -580,7 +582,7 @@ pub fn active_file(state: &State) -> Vec<u8> {
         double_press_ms: ms(double),
         combo_press_ms: ms(combo),
         invert_up_down: footswitch.invert_up_down,
-        custom_fixed_controls: footswitch.custom_fixed,
+        custom_fixed_controls: Some(footswitch.custom_fixed),
     };
     serde_json::to_vec_pretty(&stored).expect("the active file encodes")
 }
@@ -1980,6 +1982,7 @@ struct ViewInputs {
     specs: bool,
     screen: Screen,
     active: bool,
+    fixed: bool,
     layout: Vec<Page>,
     preset_layout: Option<Vec<Page>>,
     page: u8,
@@ -2010,6 +2013,7 @@ impl ViewInputs {
             specs: state.specs.is_some(),
             screen: state.screen,
             active: state.performance.footswitch.custom,
+            fixed: state.performance.footswitch.custom_fixed,
             layout: custom.layout.clone(),
             preset_layout: custom.preset_layout.clone(),
             page: custom.page,
@@ -2030,6 +2034,7 @@ impl ViewInputs {
             && self.specs == state.specs.is_some()
             && self.screen == state.screen
             && self.active == state.performance.footswitch.custom
+            && self.fixed == state.performance.footswitch.custom_fixed
             && self.page == custom.page
             && self.held == Self::held(custom)
             && self.times == custom.gestures.times()
@@ -2076,6 +2081,7 @@ pub fn view(state: &State) -> Option<CustomModeView> {
         notice: custom.notice.clone(),
         double_press: custom.gestures.times().0,
         combo_press: custom.gestures.times().1,
+        fixed_controls: state.performance.footswitch.custom_fixed,
     })
 }
 
@@ -2220,7 +2226,7 @@ fn binding_view(
     let (label, detail, colour, engaged, available) = describe(state, at, 0, first, swatch);
     let detail = match data.actions.len() {
         1 => detail,
-        count => format!("{detail} · +{}", count - 1),
+        count => format!("{detail} · +{} more", count - 1),
     };
     CustomSlotView {
         action: ui_action(&first.action),

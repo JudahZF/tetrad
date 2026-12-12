@@ -1596,18 +1596,28 @@ impl Cycle {
             .collect()
     }
 
+    /// Why slot `from` cannot merge onto slot `onto`, as the toast says it; `None` when it can.
+    /// Only Preset and Scene make a hybrid (O): Custom has no half.
+    fn refusal(&self, from: usize, onto: usize) -> Option<&'static str> {
+        let modes = [self.modes.get(onto)?, self.modes.get(from)?];
+        if modes.contains(&&FootswitchMode::Custom) {
+            Some("Custom has no Hybrid Mode: drag Preset onto Scene")
+        } else if modes.contains(&&FootswitchMode::Hybrid) {
+            Some("A Hybrid Mode has two modes already")
+        } else if self.modes.contains(&FootswitchMode::Hybrid) {
+            Some("The cycle has a Hybrid Mode already")
+        } else {
+            None
+        }
+    }
+
     /// Drop slot `from` on slot `onto`: two single modes become one hybrid slot at
-    /// `onto`; `onto` takes the first row (inferred). Custom has no hybrid (O).
+    /// `onto`; `onto` takes the first row (inferred). See [`Self::refusal`].
     fn merge(&mut self, from: usize, onto: usize) -> bool {
         let (Some(&first), Some(&second)) = (self.modes.get(onto), self.modes.get(from)) else {
             return false;
         };
-        let single = |mode| matches!(mode, FootswitchMode::Preset | FootswitchMode::Scene);
-        if from == onto
-            || !single(first)
-            || !single(second)
-            || self.modes.contains(&FootswitchMode::Hybrid)
-        {
+        if from == onto || self.refusal(from, onto).is_some() {
             return false;
         }
         self.modes[onto] = FootswitchMode::Hybrid;
@@ -1619,13 +1629,18 @@ impl Cycle {
         true
     }
 
-    /// Long press on a hybrid slot: its two modes become single slots in place.
+    /// Long press on a hybrid slot: its two modes become single slots in place. The Stomp row
+    /// of a stock hybrid becomes Custom, which plays the Stomp data on page 1 (O).
     fn split(&mut self, slot: usize) -> bool {
         if self.modes.get(slot) != Some(&FootswitchMode::Hybrid) {
             return false;
         }
         self.modes.remove(slot);
-        let rows = [self.hybrid.upper, self.hybrid.lower];
+        let single = |mode| match mode {
+            FootswitchMode::Stomp => FootswitchMode::Custom,
+            mode => mode,
+        };
+        let rows = [single(self.hybrid.upper), single(self.hybrid.lower)];
         for mode in rows.into_iter().rev() {
             if !self.modes.contains(&mode) {
                 self.modes.insert(slot, mode);
@@ -1686,9 +1701,17 @@ fn modes(ui: &UiState, l: &mut Layout) {
     let disc = Rect::new(info.x + 22, info.y + 11, 22, 22);
     l.push(disc, "", Look::Dot { color: p.muted });
     l.text(disc, "i", SMALL_BOLD, p.background, Align::Center);
+    // (O) Only Preset and Scene merge; a stock Stomp hybrid stays as it is.
+    let stomp_row = cycle.modes.contains(&FootswitchMode::Hybrid)
+        && [cycle.hybrid.upper, cycle.hybrid.lower].contains(&FootswitchMode::Stomp);
+    let help = if stomp_row {
+        "The Stomp row plays the preset's Stomp switches, as stock.\nUse a long press to break a Hybrid Mode apart."
+    } else {
+        "Drag Preset and Scene on top of each other to create a\nHybrid Mode. Use a long press to break a Hybrid Mode apart."
+    };
     l.push(
-        Rect::new(160, 82, 480, 48),
-        "Drag a Mode on top of another to create a Hybrid\nMode. Use a long press to break a Hybrid Mode apart.",
+        Rect::new(120, 82, 560, 48),
+        help,
         Look::Paragraph {
             font: BODY,
             color: p.text,
@@ -1748,7 +1771,11 @@ fn modes(ui: &UiState, l: &mut Layout) {
             SLOT.0,
             SLOT.1,
         );
-        mode_slot(l, &cycle, *mode, ghost, None, Some(p.accent));
+        // Over another slot, the ghost is amber when the drop makes no hybrid.
+        let onto = (slots.iter()).position(|slot| slot.contains(ui.pointer.0, ui.pointer.1));
+        let refused = onto.is_some_and(|onto| onto != from && cycle.refusal(from, onto).is_some());
+        let border = if refused { p.warning } else { p.accent };
+        mode_slot(l, &cycle, *mode, ghost, None, Some(border));
     }
 }
 
@@ -2261,6 +2288,9 @@ impl UiState {
         }
         let (slots, _) = cycle_row(&cycle);
         if let Some(onto) = slots.iter().position(|slot| slot.contains(x, y)) {
+            if let Some(refusal) = cycle.refusal(from, onto).filter(|_| from != onto) {
+                self.show_toast(refusal);
+            }
             return if cycle.merge(from, onto) {
                 cycle.command()
             } else {
