@@ -247,6 +247,7 @@ pub(super) fn snapshot(state: &State, local: &Local) -> UiSnapshot {
         scene_copy: state.perform.scene_clipboard.is_some(),
         notice: local.notice.clone(),
         dsp_error: state.dsp_fault.is_some_and(|fault| fault.dialog),
+        preset_saves: state.preset_saves,
         ..UiSnapshot::default()
     };
     project_tempo_settings(state, &mut snapshot.settings);
@@ -269,6 +270,23 @@ pub(super) fn snapshot(state: &State, local: &Local) -> UiSnapshot {
             snapshot.preset_id = Some(u64::from(index));
             snapshot.preset_title = preset.name.clone().unwrap_or_else(|| "NEW PRESET".into());
             snapshot.preset_file = current.path.is_some();
+            // (O) A file in the Factory Library cannot be saved in place.
+            let factory = super::super::FACTORY_SETLIST;
+            snapshot.preset_read_only = settings.last_preset.setlist.as_deref() == Some(factory)
+                || (current.path.as_deref()).is_some_and(|path| {
+                    path.strip_prefix(factory)
+                        .is_some_and(|rest| rest.starts_with('/'))
+                });
+            // No stored setlist is the first user setlist (`preset::setlist`).
+            let key = settings.last_preset.setlist.as_deref();
+            snapshot.preset_setlist = (local.library)
+                .and_then(|library| {
+                    (library.setlists.iter().take(MAX_LIST_ITEMS)).position(|setlist| match key {
+                        Some(key) => setlist.path == key || setlist.name == key,
+                        None => setlist.path != factory,
+                    })
+                })
+                .map(|id| id as u64);
             snapshot.preset_instrument = state.preset_instrument;
             snapshot.can_undo = state.history.can_undo();
             snapshot.can_redo = state.history.can_redo();

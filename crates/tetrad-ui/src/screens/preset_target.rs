@@ -2,15 +2,20 @@
 //! its setlist and copies one to another setlist only with Multi Select. This page lists the
 //! writable setlists and every slot of the chosen one, so one preset goes to any slot of any
 //! setlist. An occupied slot asks before it is replaced.
+//!
+//! The Save As page (owned) uses the same lists: stock opens the Directory in a save mode
+//! (`0x7900c4`, not recovered), with the active setlist chosen (manual "Save As").
 
 use tetrad_assets::Icon;
 
 use super::directory::{SETLIST_SLOTS, bank_size, slot_label};
+use super::directory_glyph::Glyph;
 use super::directory_lists::{CONTENT, Mark, SIDE_ROW, SIDEBAR, SideRow, sidebar_row};
 use crate::layout::{
     BODY, BODY_BOLD, ButtonStyle, CAPTION, LARGE_BOLD, Layout, ListId, Look, MEDIUM,
 };
-use crate::render::Align;
+use crate::render::{Align, HEIGHT, WIDTH};
+use crate::state::TextTarget;
 use crate::*;
 
 const ROW: u32 = 51;
@@ -147,6 +152,261 @@ impl UiState {
     }
 }
 
+/// (O) The open Save As page: the typed name waits for a setlist and a slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SaveTarget {
+    pub name: String,
+    pub instrument: PreferredInstrument,
+    /// The setlist whose slots show (`SetlistItem::id`); `None` when no setlist can take a
+    /// preset (only New Setlist is offered).
+    pub setlist: Option<u64>,
+    /// The chosen slot: at first the setlist's first empty slot; `None` when it is full.
+    pub slot: Option<u64>,
+    /// "This slot is not empty" is open for `slot`.
+    pub conflict: bool,
+    /// New Setlist was sent: the next setlist that appears is chosen.
+    pub new_setlist: bool,
+}
+
+/// The first empty slot of setlist `setlist`.
+fn first_free(snapshot: &UiSnapshot, setlist: u64) -> Option<u64> {
+    (0..SETLIST_SLOTS).find(|&slot| slot_title(snapshot, setlist, slot).is_none())
+}
+
+/// The setlist and slot of the loaded preset's writable file: a Save As there is refused
+/// (its file is the save source).
+fn own_slot(snapshot: &UiSnapshot) -> Option<(u64, u64)> {
+    let writable = snapshot.preset_file && !snapshot.preset_read_only;
+    (snapshot.preset_setlist.zip(snapshot.preset_id)).filter(|_| writable)
+}
+
+impl UiState {
+    /// Save as...: the name keyboard. It starts on the name of a Save As of this preset that
+    /// did not save yet (backed out or failed), else on the preset's name.
+    pub(crate) fn open_save_as(&mut self) {
+        let s = &self.snapshot;
+        let text = (self.save_as_name.clone()).unwrap_or_else(|| s.preset_title.clone());
+        self.open_keyboard(TextTarget::PresetSaveAs, text);
+    }
+
+    /// The Save As page after the name: the loaded preset's setlist, else the browsed one,
+    /// else the first writable one, with its first empty slot chosen.
+    pub(crate) fn open_save_target(&mut self, name: String, instrument: PreferredInstrument) {
+        let s = &self.snapshot;
+        let setlist = [
+            s.preset_setlist.filter(|_| !s.preset_read_only),
+            s.active_setlist,
+        ]
+        .into_iter()
+        .flatten()
+        .find(|&id| is_target(s, id))
+        .or_else(|| targets(s).next().map(|(_, setlist)| setlist.id));
+        self.save_as_name = Some(name.clone());
+        self.reset_scroll(ListId::TargetSetlists);
+        self.save_target = Some(SaveTarget {
+            name,
+            instrument,
+            setlist: None,
+            slot: None,
+            conflict: false,
+            new_setlist: false,
+        });
+        if let Some(setlist) = setlist {
+            self.save_target_setlist(setlist);
+        }
+    }
+
+    /// Show setlist `id` and choose its first empty slot, scrolled into view.
+    fn save_target_setlist(&mut self, id: u64) {
+        if !is_target(&self.snapshot, id) {
+            return;
+        }
+        let slot = first_free(&self.snapshot, id);
+        if let Some(target) = &mut self.save_target {
+            target.setlist = Some(id);
+            target.slot = slot;
+            target.conflict = false;
+        }
+        let offset = slot.unwrap_or(0).saturating_sub(2) as i32 * ROW as i32;
+        self.reset_scroll(ListId::TargetSlots);
+        self.scroll.insert(ListId::TargetSlots, offset);
+    }
+
+    pub(crate) fn save_target_control(&mut self, control: SaveTargetControl) -> Vec<UiCommand> {
+        let own = own_slot(&self.snapshot);
+        let Some(target) = &mut self.save_target else {
+            return Vec::new();
+        };
+        match control {
+            SaveTargetControl::Setlist(id) => self.save_target_setlist(id),
+            SaveTargetControl::Slot(slot) => {
+                if slot < SETLIST_SLOTS && target.setlist.zip(Some(slot)) != own {
+                    target.slot = Some(slot);
+                    target.conflict = false;
+                }
+            }
+            SaveTargetControl::NewSetlist => {
+                target.new_setlist = true;
+                self.open_keyboard(TextTarget::SetlistName, String::new());
+            }
+            SaveTargetControl::Save => {
+                let (Some(setlist), Some(slot)) = (target.setlist, target.slot) else {
+                    return Vec::new();
+                };
+                if slot_title(&self.snapshot, setlist, slot).is_some() {
+                    target.conflict = true;
+                    return Vec::new();
+                }
+                return self.send_save_as(false);
+            }
+            SaveTargetControl::Overwrite if target.conflict => return self.send_save_as(true),
+            SaveTargetControl::Overwrite => {}
+        }
+        Vec::new()
+    }
+
+    /// The page closes and the save goes to the chosen slot; the typed name stays in
+    /// `save_as_name` until the application confirms the save.
+    fn send_save_as(&mut self, overwrite: bool) -> Vec<UiCommand> {
+        let Some(target) = self.save_target.take() else {
+            return Vec::new();
+        };
+        let (Some(setlist), Some(slot)) = (target.setlist, target.slot) else {
+            return Vec::new();
+        };
+        vec![UiCommand::SavePresetAs {
+            name: target.name,
+            target: Some(SaveSlot {
+                setlist,
+                slot,
+                overwrite,
+            }),
+            instrument: target.instrument,
+        }]
+    }
+
+    /// Back on the page: the question closes, else the page goes back to the name keyboard
+    /// with the typed name and instrument.
+    pub(crate) fn save_target_back(&mut self) {
+        if let Some(target) = &mut self.save_target
+            && std::mem::take(&mut target.conflict)
+        {
+            return;
+        }
+        let Some(target) = self.save_target.take() else {
+            return;
+        };
+        self.open_keyboard(TextTarget::PresetSaveAs, target.name);
+        if let Some(keyboard) = &mut self.keyboard {
+            keyboard.instrument = target.instrument;
+        }
+    }
+
+    /// A new setlist list: a setlist made from the page is chosen; else the page keeps its
+    /// setlist by title (ids are list positions), and a setlist that is gone shows no slots.
+    pub(crate) fn follow_save_target(&mut self, old: &[SetlistItem]) {
+        let s = &self.snapshot;
+        let Some(target) = &mut self.save_target else {
+            return;
+        };
+        let added = (s.setlists.iter())
+            .find(|item| !old.iter().any(|before| before.title == item.title))
+            .map(|item| item.id);
+        if target.new_setlist
+            && let Some(id) = added
+        {
+            target.new_setlist = false;
+            return self.save_target_setlist(id);
+        }
+        let kept = (target.setlist)
+            .and_then(|id| old.iter().find(|before| before.id == id))
+            .and_then(|before| s.setlists.iter().find(|item| item.title == before.title))
+            .map(|item| item.id);
+        target.setlist = kept;
+        if kept.is_none() {
+            target.slot = None;
+            target.conflict = false;
+        }
+    }
+}
+
+/// The Save As page: CANCEL, "Save <name> to:", the chosen setlist and slot, SAVE; the
+/// writable setlists with New Setlist, then the slots of the chosen one.
+pub(super) fn save_page(ui: &UiState, l: &mut Layout, target: &SaveTarget) {
+    let p = l.palette;
+    let s = &ui.snapshot;
+    let size = bank_size(s);
+    l.push(Rect::new(0, 0, WIDTH, HEIGHT), "", Look::Fill(p.background));
+    l.control(
+        Rect::new(8, 8, 66, 44),
+        Control::Back,
+        true,
+        "CANCEL",
+        Look::IconButton {
+            icon: Icon::Close,
+            fill: p.surface,
+        },
+    );
+    l.text(
+        Rect::new(86, 6, 580, 24),
+        format!("Save {} to:", target.name),
+        BODY_BOLD,
+        p.text,
+        Align::Left,
+    );
+    let setlist = (target.setlist)
+        .and_then(|id| s.setlists.iter().find(|setlist| setlist.id == id))
+        .map(|setlist| setlist.title.as_str());
+    let caption = match (setlist, target.slot) {
+        (Some(setlist), Some(slot)) => format!("{setlist}, slot {}", slot_label(slot, size)),
+        (Some(setlist), None) => format!("{setlist} is full: choose a slot to replace"),
+        (None, _) => "Choose a setlist, then a slot".to_owned(),
+    };
+    l.text(
+        Rect::new(86, 30, 580, 22),
+        caption,
+        CAPTION,
+        p.muted,
+        Align::Left,
+    );
+    l.button(
+        Rect::new(680, 8, 112, 44),
+        Control::SaveTarget(SaveTargetControl::Save),
+        target.setlist.is_some() && target.slot.is_some(),
+        "SAVE",
+        ButtonStyle::Primary,
+    );
+    let control = |id| Control::SaveTarget(SaveTargetControl::Setlist(id));
+    let new_setlist = SideRow {
+        dim: true,
+        ..SideRow::new(
+            Control::SaveTarget(SaveTargetControl::NewSetlist),
+            "New Setlist",
+            Mark::Glyph(Glyph::FolderPlus),
+        )
+    };
+    setlist_rows(ui, l, target.setlist, control, Some(new_setlist));
+    if let Some(setlist) = target.setlist {
+        let own = own_slot(s)
+            .filter(|(id, _)| *id == setlist)
+            .map(|(_, slot)| slot);
+        let control = |slot| Control::SaveTarget(SaveTargetControl::Slot(slot));
+        slot_rows(ui, l, setlist, own, target.slot, control);
+    } else {
+        l.panel(CONTENT, p.panel, 8.0, None);
+    }
+    if let (true, Some(setlist), Some(slot)) = (target.conflict, target.setlist, target.slot) {
+        let name = slot_title(s, setlist, slot).unwrap_or_default();
+        let body = format!(
+            "{} holds {name}.\nOverwrite - {name} is deleted and {} takes its slot.",
+            slot_label(slot, size),
+            target.name
+        );
+        let overwrite = Control::SaveTarget(SaveTargetControl::Overwrite);
+        slot_question(l, body, None, overwrite);
+    }
+}
+
 /// The page: CANCEL and the title, the writable setlists (an unread one dimmed), then the
 /// slots of the chosen one.
 pub(super) fn page(ui: &UiState, l: &mut Layout, target: &PresetTarget) {
@@ -188,19 +448,27 @@ pub(super) fn page(ui: &UiState, l: &mut Layout, target: &PresetTarget) {
     }
 }
 
-fn setlists(ui: &UiState, l: &mut Layout, target: &PresetTarget) {
+/// The writable setlists (an unread one disabled), `extra` last.
+fn setlist_rows(
+    ui: &UiState,
+    l: &mut Layout,
+    chosen: Option<u64>,
+    control: impl Fn(u64) -> Control,
+    extra: Option<SideRow>,
+) {
     let p = l.palette;
     l.panel(SIDEBAR, p.panel, 8.0, None);
     let rows: Vec<SideRow> = writable(&ui.snapshot)
         .map(|(index, setlist)| SideRow {
-            selected: setlist.id == target.setlist,
+            selected: Some(setlist.id) == chosen,
             enabled: is_target(&ui.snapshot, setlist.id),
             ..SideRow::new(
-                Control::Library(LibraryControl::TargetSetlist(setlist.id)),
+                control(setlist.id),
                 setlist.title.clone(),
                 Mark::Setlist(index),
             )
         })
+        .chain(extra)
         .collect();
     l.scroll(
         ListId::TargetSetlists,
@@ -216,20 +484,26 @@ fn setlists(ui: &UiState, l: &mut Layout, target: &PresetTarget) {
     );
 }
 
-/// Every slot of the chosen setlist: "1A Name", or a faint "Empty". The preset's own slot is
-/// green and cannot be chosen.
-fn slots(ui: &UiState, l: &mut Layout, target: &PresetTarget) {
+/// Every slot of setlist `setlist`: "1A Name", or a faint "Empty". `own` (the preset's own
+/// slot) is green and cannot be chosen; `chosen` is highlighted.
+fn slot_rows(
+    ui: &UiState,
+    l: &mut Layout,
+    setlist: u64,
+    own: Option<u64>,
+    chosen: Option<u64>,
+    control: impl Fn(u64) -> Control,
+) {
     let p = l.palette;
     let s = &ui.snapshot;
     let size = bank_size(s);
     l.panel(CONTENT, p.panel, 8.0, None);
     let mut titles = vec![None; SETLIST_SLOTS as usize];
-    for preset in (s.directory.presets.iter()).filter(|preset| preset.setlist == target.setlist) {
+    for preset in (s.directory.presets.iter()).filter(|preset| preset.setlist == setlist) {
         if let Some(title) = titles.get_mut(preset.slot as usize) {
             *title = Some(preset.title.as_str());
         }
     }
-    let browsed = s.active_setlist == Some(target.setlist);
     l.scroll(
         ListId::TargetSlots,
         CONTENT,
@@ -243,13 +517,21 @@ fn slots(ui: &UiState, l: &mut Layout, target: &PresetTarget) {
                     CONTENT.width,
                     ROW,
                 );
-                let own = browsed && slot == target.slot;
+                let is_own = own == Some(slot);
+                if chosen == Some(slot) {
+                    l.push(b, "", Look::Fill(p.surface));
+                }
                 let label = slot_label(slot, size);
                 let name = title.unwrap_or("Empty");
-                let control = Control::Library(LibraryControl::TargetSlot(slot));
-                l.control(b, control, !own, format!("{label} {name}"), Look::Area);
+                l.control(
+                    b,
+                    control(slot),
+                    !is_own,
+                    format!("{label} {name}"),
+                    Look::Area,
+                );
                 let color = match title {
-                    _ if own => p.accent,
+                    _ if is_own => p.accent,
                     Some(_) => p.text,
                     None => p.faint,
                 };
@@ -272,12 +554,9 @@ fn slots(ui: &UiState, l: &mut Layout, target: &PresetTarget) {
     );
 }
 
-/// "This slot is not empty": CANCEL, SWAP (a move inside the browsed setlist) and OVERWRITE.
-fn conflict(ui: &UiState, l: &mut Layout, target: &PresetTarget, slot: u64) {
+/// "This slot is not empty": CANCEL, SWAP when `swap` is given, and OVERWRITE.
+fn slot_question(l: &mut Layout, body: String, swap: Option<Control>, overwrite: Control) {
     let p = l.palette;
-    let s = &ui.snapshot;
-    let name = slot_title(s, target.setlist, slot).unwrap_or_default();
-    let swaps = target.swaps(s);
     l.overlay();
     let panel = Rect::new(120, 110, 560, 260);
     l.panel(panel, p.panel, 8.0, None);
@@ -288,6 +567,50 @@ fn conflict(ui: &UiState, l: &mut Layout, target: &PresetTarget, slot: u64) {
         p.text,
         Align::Left,
     );
+    l.paragraph(Rect::new(144, 166, 512, 110), body, MEDIUM, p.muted);
+    l.button(
+        Rect::new(144, 294, 160, 48),
+        Control::Back,
+        true,
+        "CANCEL",
+        ButtonStyle::Secondary,
+    );
+    if let Some(swap) = swap {
+        l.button(
+            Rect::new(320, 294, 160, 48),
+            swap,
+            true,
+            "SWAP",
+            ButtonStyle::Primary,
+        );
+    }
+    l.button(
+        Rect::new(496, 294, 160, 48),
+        overwrite,
+        true,
+        "OVERWRITE",
+        ButtonStyle::Danger,
+    );
+}
+
+fn setlists(ui: &UiState, l: &mut Layout, target: &PresetTarget) {
+    let control = |id| Control::Library(LibraryControl::TargetSetlist(id));
+    setlist_rows(ui, l, Some(target.setlist), control, None);
+}
+
+/// The browsed setlist shows the preset's own slot green; it cannot be chosen.
+fn slots(ui: &UiState, l: &mut Layout, target: &PresetTarget) {
+    let s = &ui.snapshot;
+    let own = (s.active_setlist == Some(target.setlist)).then_some(target.slot);
+    let control = |slot| Control::Library(LibraryControl::TargetSlot(slot));
+    slot_rows(ui, l, target.setlist, own, None, control);
+}
+
+/// "This slot is not empty": CANCEL, SWAP (a move inside the browsed setlist) and OVERWRITE.
+fn conflict(ui: &UiState, l: &mut Layout, target: &PresetTarget, slot: u64) {
+    let s = &ui.snapshot;
+    let name = slot_title(s, target.setlist, slot).unwrap_or_default();
+    let swaps = target.swaps(s);
     let slot = slot_label(slot, bank_size(s));
     let body = if swaps {
         format!(
@@ -297,29 +620,6 @@ fn conflict(ui: &UiState, l: &mut Layout, target: &PresetTarget, slot: u64) {
     } else {
         format!("{slot} holds {name}.\nOverwrite - {name} is deleted.")
     };
-    l.paragraph(Rect::new(144, 166, 512, 110), body, MEDIUM, p.muted);
     let answer = |overwrite| Control::Library(LibraryControl::ConfirmMove { overwrite });
-    l.button(
-        Rect::new(144, 294, 160, 48),
-        Control::Back,
-        true,
-        "CANCEL",
-        ButtonStyle::Secondary,
-    );
-    if swaps {
-        l.button(
-            Rect::new(320, 294, 160, 48),
-            answer(false),
-            true,
-            "SWAP",
-            ButtonStyle::Primary,
-        );
-    }
-    l.button(
-        Rect::new(496, 294, 160, 48),
-        answer(true),
-        true,
-        "OVERWRITE",
-        ButtonStyle::Danger,
-    );
+    slot_question(l, body, swaps.then(|| answer(false)), answer(true));
 }

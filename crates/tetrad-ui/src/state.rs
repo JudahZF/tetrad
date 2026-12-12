@@ -316,8 +316,6 @@ pub(crate) enum ChoicePurpose {
     RowOutput(Row),
     /// Settings group dropdown (manual §10).
     SettingsGroup,
-    /// Save as... destination setlist (manual §5 "SAVING PRESETS").
-    SaveAsSetlist,
     /// EQ filter type of a band's TYPE parameter (`EQFilterTypeSelector` `0x6426d8`).
     FilterType(u16),
     /// A choice setting (index) of the open extension.
@@ -782,8 +780,11 @@ pub struct UiState {
     pub(crate) toast: Option<Toast>,
     pub(crate) now: u64,
     pub(crate) show_cpu: bool,
-    /// Save as... name and instrument waiting for the destination setlist.
-    pub(crate) save_as: Option<(String, PreferredInstrument)>,
+    /// The open Save As destination page ([`crate::screens::SaveTarget`]).
+    pub(crate) save_target: Option<crate::screens::SaveTarget>,
+    /// The name of the last Save As that sent no confirmed save yet: the next Save As of the
+    /// same loaded preset starts with it, so a failed save keeps what was typed.
+    pub(crate) save_as_name: Option<String>,
     /// Gig View scene tile that started a copy or swap (`0x664954`); otherwise the
     /// selected scene is the source.
     pub(crate) scene_source: Option<SceneIndex>,
@@ -892,7 +893,8 @@ impl Default for UiState {
             toast: None,
             now: 0,
             show_cpu: false,
-            save_as: None,
+            save_target: None,
+            save_as_name: None,
             scene_source: None,
             directory: crate::screens::Directory::default(),
             list_cache: crate::screens::ListCache::default(),
@@ -962,14 +964,21 @@ impl UiState {
         let old = std::mem::replace(&mut self.snapshot, snapshot);
         let s = &self.snapshot;
         let selection_changed = s.selected_block != old.selected_block;
-        // Stock flashes the tick when a save ends (`0x005b7438` → `0x7e7e8c`). Inferred
-        // here: the edited preset (or a first save) turns clean with a file.
-        if old.dirty
-            && !s.dirty
-            && s.preset_file
-            && (s.preset_id == old.preset_id || !old.preset_file)
-        {
+        // Stock flashes the tick when a save ends (`0x005b7438` → `0x7e7e8c`). Only a save
+        // the application confirmed shows it (`preset_saves`); an undo back to clean, a load
+        // or a failed save does not, and a new edit or load ends a tick that still shows.
+        if s.dirty || s.preset_load != old.preset_load {
+            self.saved_until = 0;
+        }
+        // Another preset closes the Save As page and forgets a name typed for this one.
+        if s.preset_load != old.preset_load {
+            self.save_target = None;
+            self.save_as_name = None;
+        }
+
+        if s.preset_saves != old.preset_saves {
             self.saved_until = self.now + SAVED_FLASH_MS;
+            self.save_as_name = None;
         }
         let networks_changed = s.wifi.networks != old.wifi.networks;
         let discard = Some(Overlay::Confirm(Confirm::DiscardCapture));
@@ -1117,6 +1126,9 @@ impl UiState {
         if stale {
             self.cancel_pointer();
         }
+        if self.snapshot.setlists != old.setlists {
+            self.follow_save_target(&old.setlists);
+        }
         self.revalidate_gesture();
         self.show_wifi_alert(&old);
         self.show_notice();
@@ -1235,6 +1247,7 @@ impl UiState {
 
     pub(crate) fn close_modals(&mut self) -> Vec<UiCommand> {
         self.scene_menu = false;
+        self.save_target = None;
         self.keyboard = None;
         self.draft = None;
         match self.overlay.take() {
@@ -1637,11 +1650,7 @@ impl UiState {
                 return self.back();
             }
             InputEvent::TextChanged(text) => return self.text_changed(text),
-            InputEvent::DraftColor(raw_color) => {
-                if let Some(draft) = &mut self.draft {
-                    draft.entries[usize::from(draft.selected.0)].raw_color = raw_color;
-                }
-            }
+            InputEvent::DraftColor(raw_color) => return self.apply(Control::DraftColor(raw_color)),
             InputEvent::Tick { now_ms } => {
                 let mut commands = self.tick(now_ms);
                 commands.extend(self.step_fling());
@@ -1806,6 +1815,7 @@ impl UiState {
             || self.keyboard.is_some()
             || self.numeric.is_some()
             || self.scene_menu
+            || self.save_target.is_some()
             || self.snapshot.capture.nc2.is_some()
             || self.snapshot.dsp_error
     }
@@ -2563,6 +2573,11 @@ impl UiState {
             return Vec::new();
         }
         if self.keyboard.take().is_some() || self.numeric.take().is_some() {
+            return Vec::new();
+        }
+        // The Save As page goes back to its name, unless a dialog shows over it.
+        if self.overlay.is_none() && self.save_target.is_some() {
+            self.save_target_back();
             return Vec::new();
         }
         if matches!(self.screen(), Screen::Settings(_)) {

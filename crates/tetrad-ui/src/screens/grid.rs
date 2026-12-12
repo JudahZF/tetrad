@@ -409,10 +409,10 @@ pub(super) fn header(ui: &UiState, l: &mut Layout) {
     }
     // Stock save button (`0x7e7de8`, `0x7e7e8c`): `saved.png` (025, a disk with a green
     // tick) for 2 s after a save; `save_as.png` (013, a disk with an arrow) when the preset
-    // cannot be saved in place; else `save.png`. Owned: no file means "save as" (cloud and
-    // plugin folders are not modelled).
+    // cannot be saved in place; else `save.png`. Owned: no file or a read-only file
+    // (Factory Presets) means "save as" (cloud and plugin folders are not modelled).
     let saved = ui.now < ui.saved_until;
-    let icon = match (saved, s.preset_file) {
+    let icon = match (saved, s.preset_file && !s.preset_read_only) {
         (true, _) => Icon::SaveCheck,
         (false, false) => Icon::SaveArrow,
         (false, true) => Icon::Save,
@@ -1219,8 +1219,8 @@ fn active_row(l: &mut Layout, row: Rect, scene: SceneIndex) {
 
 /// Stock scene dropdown (shot 025, `st5b.png`): yellow letter badge and scene name per row,
 /// the active scene in green on a darker row. A pick or a tap outside closes it. No pencil:
-/// scene names are edited from Gig View (EDIT SCENE).
-fn scene_menu(ui: &UiState, l: &mut Layout) {
+/// scene names are edited from Gig View (EDIT SCENE). Gig View opens it from its badge too.
+pub(super) fn scene_menu(ui: &UiState, l: &mut Layout) {
     let p = l.palette;
     let s = &ui.snapshot;
     l.popover(SCENE_MENU);

@@ -1001,24 +1001,32 @@ impl Ui {
                 edit(Action::Directory(request))
             }
             C::SavePreset => vec![Request::Effect(Effect::SavePreset(None))],
-            // Save As copies a filed preset into the destination setlist and loads the copy;
-            // the device saves a preset without a file into its own slot (`0x5ac350`; another
-            // preset there: the first empty slot, review r41 L2).
+            // Save As copies a filed preset into the chosen slot and loads the copy; the
+            // device saves a preset without a file into its own slot (`0x5ac350`; another
+            // preset there: the first empty slot, review r41 L2). (O) A read-only setlist, or
+            // a slot that holds a preset by now without OVERWRITE, saves nothing.
             C::SavePresetAs {
                 name,
-                setlist,
+                target,
                 instrument,
             } => {
                 self.library_stale = true;
-                let setlist = setlist.and_then(|id| {
-                    let library = self.library.as_ref()?;
-                    Some(library.setlists.get(id as usize)?.path.clone())
-                });
-                vec![Request::Effect(Effect::SavePresetAs {
-                    name,
-                    setlist,
-                    instrument,
-                })]
+                let Some(target) = target else {
+                    return vec![Request::Effect(Effect::SavePresetAs {
+                        name,
+                        setlist: None,
+                        instrument,
+                    })];
+                };
+                match self.save_slot(state, target) {
+                    Ok((setlist, slot)) => vec![Request::Effect(Effect::SavePresetInto {
+                        name,
+                        setlist: Some(setlist),
+                        slot,
+                        instrument,
+                    })],
+                    Err(detail) => vec![notice(Subsystem::Library, detail)],
+                }
             }
             C::EditPresetDetails { name, instrument } => {
                 self.library_stale = true;
@@ -2097,6 +2105,39 @@ impl Ui {
             ),
             button: "GOT IT",
         });
+    }
+
+    /// The setlist path and slot of a Save As target, or why nothing is saved there.
+    fn save_slot(
+        &self,
+        state: &State,
+        target: tetrad_ui::SaveSlot,
+    ) -> Result<(String, usize), String> {
+        let setlist = (self.library.as_ref())
+            .and_then(|library| library.setlists.get(usize::try_from(target.setlist).ok()?))
+            .ok_or("the chosen setlist is gone; nothing was saved")?;
+        if setlist.path == super::FACTORY_SETLIST {
+            return Err(format!("{} is read-only; nothing was saved", setlist.name));
+        }
+        let slot = usize::try_from(target.slot)
+            .ok()
+            .filter(|slot| *slot < tetrad_ui::MAX_SETLIST_PRESETS)
+            .ok_or("no such slot; nothing was saved")?;
+        if !target.overwrite {
+            let library = state.library.as_ref().ok_or("no preset library")?;
+            let slots = library
+                .presets
+                .slots(&setlist.name)
+                .map_err(|error| error.to_string())?;
+            if slots.get(slot).is_some_and(Option::is_some) {
+                return Err(format!(
+                    "slot {} of {} holds a preset now; nothing was saved",
+                    slot + 1,
+                    setlist.name
+                ));
+            }
+        }
+        Ok((setlist.path.clone(), slot))
     }
 
     /// Setlists, then the slots of the setlist that holds the loaded preset (directory reads).

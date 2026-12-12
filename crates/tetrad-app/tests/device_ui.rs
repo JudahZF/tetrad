@@ -2887,6 +2887,9 @@ fn save_as_writes_the_preferred_instrument_and_a_load_reads_it() {
     let bass = PresetMetadataControl::Instrument(PreferredInstrument::Bass);
     activate(&mut device, metadata(bass));
     activate(&mut device, metadata(PresetMetadataControl::Save));
+    let save = Control::SaveTarget(tetrad_ui::SaveTargetControl::Save);
+    activate(&mut device, save);
+    assert_eq!(device.bridges().ui.view().snapshot().preset_saves, 1);
     let sidecar = std::fs::read_to_string(media.0.join("Presets/My Presets/Bass tone.json"));
     assert!(sidecar.unwrap().contains(r#""instrument_type": "bass""#));
     let instrument = |device: &mut Device<Sim>, index| {
@@ -3097,6 +3100,12 @@ fn a_load_undo_refuses_a_file_replaced_since() {
     let metadata = Control::PresetMetadata;
     activate(&mut device, metadata(PresetMetadataControl::Open));
     activate(&mut device, metadata(PresetMetadataControl::Save));
+    // The raw delete did not refresh the Directory view, so slot 0 still shows Light: the
+    // page asks before it saves there.
+    let page = |control| Control::SaveTarget(control);
+    activate(&mut device, page(tetrad_ui::SaveTargetControl::Slot(0)));
+    activate(&mut device, page(tetrad_ui::SaveTargetControl::Save));
+    activate(&mut device, page(tetrad_ui::SaveTargetControl::Overwrite));
     let light = format!("{}/Light.pb", common::SETLIST);
     let presets = &device.state().library.as_ref().unwrap().presets;
     assert_eq!(presets.slots("My Presets").unwrap()[0], Some(light.clone()));
@@ -3294,6 +3303,47 @@ fn a_preset_without_a_file_saves_to_a_free_slot_when_its_slot_is_taken() {
         None,
         "the template has no block"
     );
+}
+
+/// Save As chose the first empty slot (3); a preset copied there before SAVE runs is never
+/// replaced: either the page asks first, or the device refuses the save.
+#[test]
+fn save_as_never_replaces_a_slot_filled_after_it_was_chosen() {
+    use tetrad_ui::{MenuAction, PresetMetadataControl, SaveTargetControl};
+    let (mut device, _log, _media) = three_presets();
+    let slots = |device: &Device<Sim>| {
+        let presets = &device.state().library.as_ref().unwrap().presets;
+        presets.slots("My Presets").unwrap()[..4].to_vec()
+    };
+    assert_eq!(slots(&device)[3], None);
+    let loaded = device.state().current.as_ref().unwrap().path.clone();
+    activate(&mut device, Control::OpenMainMenu);
+    activate(&mut device, Control::Menu(MenuAction::SaveAs));
+    device.push(Event::UiInput(UiInput::View(InputEvent::TextChanged(
+        "copy".into(),
+    ))));
+    device.step();
+    let metadata = Control::PresetMetadata;
+    activate(&mut device, metadata(PresetMetadataControl::Open));
+    activate(&mut device, metadata(PresetMetadataControl::Save));
+    device.push(Event::Action(Action::CopyPresetTo {
+        from: "My Presets".into(),
+        slot: 1,
+        to: "My Presets".into(),
+        to_slot: Some(3),
+        remove: false,
+    }));
+    let save = Control::SaveTarget(SaveTargetControl::Save);
+    device.push(Event::UiInput(UiInput::View(InputEvent::Activate(save))));
+    (0..5).for_each(|_| _ = device.step());
+    let filled = slots(&device)[3].clone();
+    assert!(
+        filled
+            .as_deref()
+            .is_some_and(|path| !path.ends_with("/Copy.pb"))
+    );
+    assert_eq!(device.state().current.as_ref().unwrap().path, loaded);
+    assert_eq!(device.bridges().ui.view().snapshot().preset_saves, 0);
 }
 
 /// A device whose boot corruption check (`0x702f70`) quarantines the user capture "broken".

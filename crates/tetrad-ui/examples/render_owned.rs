@@ -1329,10 +1329,15 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
         "scenes" => {
             activate(&mut ui, Control::SceneMenu);
         }
+        "gig-scenes" => {
+            ui.show(Screen::Gig);
+            activate(&mut ui, Control::SceneMenu);
+        }
         // The scene editor opens from Gig View (EDIT SCENE on the playing scene).
         "draft" => {
             ui.show(Screen::Gig);
             activate(&mut ui, Control::EditScenes);
+            activate(&mut ui, Control::DraftColor(0xff0a_74e0));
         }
         "gig" => {
             let mut snapshot = ui.snapshot().clone();

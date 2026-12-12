@@ -272,6 +272,32 @@ pub enum MediaControl {
     Item(u16),
 }
 
+/// (O) Where a Save As writes: a slot of a writable setlist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SaveSlot {
+    /// `SetlistItem::id`.
+    pub setlist: u64,
+    pub slot: u64,
+    /// The user agreed to replace the preset in `slot`. Without it, a slot that holds a
+    /// preset by the time the save runs refuses the save.
+    pub overwrite: bool,
+}
+
+/// (O) A control of the Save As destination page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveTargetControl {
+    /// A setlist row (`SetlistItem::id`): show its slots and choose its first empty one.
+    Setlist(u64),
+    /// A slot row of the shown setlist: choose it.
+    Slot(u64),
+    /// "New Setlist": name a setlist; once it exists it is chosen.
+    NewSetlist,
+    /// SAVE: save to the chosen slot, or ask first when it holds a preset.
+    Save,
+    /// OVERWRITE of the occupied-slot question.
+    Overwrite,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LibraryControl {
     DatabaseFolder(i64),
@@ -983,8 +1009,14 @@ pub enum Control {
     SelectCell(GridPosition),
     SelectPreset(u64),
     EditScenes,
-    /// Grid scene badge: opens or closes the scene dropdown (manual "SCENES DROPDOWN").
+    /// Grid and Gig View scene badge: opens or closes the scene dropdown (manual "SCENES
+    /// DROPDOWN").
     SceneMenu,
+    /// A colour swatch of the scene editor: the selected scene's stored colour
+    /// (`0xAARRGGBB`).
+    DraftColor(u32),
+    /// The Save As destination page.
+    SaveTarget(SaveTargetControl),
     /// Grid header M406 status: opens the Global EQ / Input Gate disabled popup.
     GlobalEqStatus,
     ConfirmScenes,
@@ -1393,12 +1425,12 @@ pub enum UiCommand {
     },
     Rejected(UiError),
     SavePreset,
-    /// Save as... (`0x5ac350`). `setlist` is the destination setlist id; `None` for a preset
+    /// Save as... (`0x5ac350`). `target` is the chosen setlist and slot; `None` for a preset
     /// without a file, which saves into its own slot. `instrument` is the PREFERRED
     /// INSTRUMENT of the save (`presetSaveSignal`, `0x58fe80`).
     SavePresetAs {
         name: String,
-        setlist: Option<u64>,
+        target: Option<SaveSlot>,
         instrument: PreferredInstrument,
     },
     /// Edit Details of the loaded preset (`modifyPresetMetadataSignal` → `0x5b91dc` →
@@ -1983,9 +2015,9 @@ impl fmt::Debug for UiCommand {
             C::SavePreset => show!("SavePreset"),
             C::SavePresetAs {
                 name,
-                setlist,
+                target,
                 instrument,
-            } => show!("SavePresetAs", name, setlist, instrument),
+            } => show!("SavePresetAs", name, target, instrument),
             C::EditPresetDetails { name, instrument } => {
                 show!("EditPresetDetails", name, instrument)
             }

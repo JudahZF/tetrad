@@ -60,6 +60,12 @@ impl UiState {
                 }];
             }
             Control::EditScenes => self.open_draft(),
+            Control::DraftColor(raw_color) => {
+                if let Some(draft) = &mut self.draft {
+                    draft.entries[usize::from(draft.selected.0)].raw_color = raw_color;
+                }
+            }
+            Control::SaveTarget(control) => return self.save_target_control(control),
             Control::CloseDialog => self.draft = None,
             Control::ConfirmScenes => return self.confirm_scenes(),
             Control::CycleMode => return vec![UiCommand::CycleMode],
@@ -79,6 +85,8 @@ impl UiState {
             Control::SavePreset if !snapshot.preset_file => {
                 self.open_keyboard(TextTarget::PresetSaveAs, String::new());
             }
+            // (O) A read-only file (Factory Presets) is saved as a copy: Save As.
+            Control::SavePreset if snapshot.preset_read_only => self.open_save_as(),
             Control::SavePreset => return vec![UiCommand::SavePreset],
             Control::Undo => return vec![UiCommand::Undo],
             Control::Redo => return vec![UiCommand::Redo],
@@ -405,14 +413,18 @@ impl UiState {
             return vec![UiCommand::Rejected(UiError::StaleSceneDraft)];
         }
         let mut commands = Vec::with_capacity(SCENE_COUNT * 2);
-        // Confirmed emitter order: VA 0x679664 / 0x6795c0.
-        for (index, entry) in draft.entries.into_iter().enumerate() {
+        // Confirmed emitter order: VA 0x679664 / 0x6795c0. Only what was edited is sent, so
+        // the stored labels and colours of the other scenes stay as they are.
+        for (index, (entry, original)) in draft.entries.into_iter().zip(draft.original).enumerate()
+        {
             let scene = SceneIndex(index as u8);
-            commands.push(UiCommand::SetSceneLabel {
-                scene,
-                label: entry.label,
-            });
-            if entry.raw_color != 0 {
+            if entry.label != original.label {
+                commands.push(UiCommand::SetSceneLabel {
+                    scene,
+                    label: entry.label,
+                });
+            }
+            if entry.raw_color != original.raw_color {
                 commands.push(UiCommand::SetSceneColor {
                     scene,
                     raw_color: entry.raw_color,
@@ -771,16 +783,6 @@ impl UiState {
                 .get(index)
                 .map(|port| vec![UiCommand::SetRowOutput { row, port: *port }])
                 .unwrap_or_default(),
-            ChoicePurpose::SaveAsSetlist => {
-                match (self.save_as.take(), self.snapshot.setlists.get(index)) {
-                    (Some((name, instrument)), Some(setlist)) => vec![UiCommand::SavePresetAs {
-                        name,
-                        setlist: Some(setlist.id),
-                        instrument,
-                    }],
-                    _ => Vec::new(),
-                }
-            }
             ChoicePurpose::FilterType(parameter) => self.choose_filter_type(parameter, index),
             ChoicePurpose::Extension(setting) => self.choose_extension_setting(setting, index),
             ChoicePurpose::Mapping(choice) => self.choose_mapping(choice, index),
@@ -1231,10 +1233,7 @@ impl UiState {
         let snapshot = &self.snapshot;
         match (kind, action) {
             (_, MenuAction::CreateNew) => return vec![UiCommand::CreatePreset],
-            (_, MenuAction::SaveAs) => {
-                let title = snapshot.preset_title.clone();
-                self.open_keyboard(TextTarget::PresetSaveAs, title);
-            }
+            (_, MenuAction::SaveAs) => self.open_save_as(),
             (MenuKind::Main, MenuAction::EditDetails) => {
                 let title = snapshot.preset_title.clone();
                 self.open_keyboard(TextTarget::PresetDetails, title);
@@ -1534,33 +1533,18 @@ impl UiState {
         }
     }
 
-    /// Save as... after the name: a preset with a file picks a destination setlist when
-    /// there is a choice (manual §5: the active setlist by default).
+    /// Save as... after the name: a preset without a file saves into its own slot; a preset
+    /// with one opens the destination page ([`crate::screens::SaveTarget`]).
     fn save_as(&mut self, name: String, instrument: PreferredInstrument) -> Vec<UiCommand> {
-        let snapshot = &self.snapshot;
-        if !snapshot.preset_file {
+        if !self.snapshot.preset_file {
             return vec![UiCommand::SavePresetAs {
                 name,
-                setlist: None,
+                target: None,
                 instrument,
             }];
         }
-        if snapshot.setlists.len() > 1 {
-            self.save_as = Some((name, instrument));
-            self.open_choice(
-                ChoicePurpose::SaveAsSetlist,
-                snapshot
-                    .active_setlist
-                    .and_then(|id| snapshot.setlists.iter().position(|s| s.id == id))
-                    .unwrap_or(0),
-            );
-            return Vec::new();
-        }
-        vec![UiCommand::SavePresetAs {
-            name,
-            setlist: snapshot.active_setlist,
-            instrument,
-        }]
+        self.open_save_target(name, instrument);
+        Vec::new()
     }
 }
 

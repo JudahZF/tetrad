@@ -282,67 +282,6 @@ fn paint(canvas: &mut Canvas, item: &Item, pressed: bool) {
             enabled,
             pressed,
         ),
-        Look::Row {
-            hue,
-            icon,
-            value,
-            chevron,
-            selected,
-        } => {
-            let fill = if *selected || pressed {
-                p.surface
-            } else {
-                p.panel
-            };
-            canvas.round_rect(b, RADIUS, fill);
-            let text = match (*selected, enabled) {
-                (_, false) => p.faint,
-                (true, true) => p.accent,
-                (false, true) => p.text,
-            };
-            let mut x = b.x + 14;
-            if let Some(hue) = hue {
-                canvas.circle(
-                    x as f32 + 5.0,
-                    b.y as f32 + b.height as f32 / 2.0,
-                    5.0,
-                    *hue,
-                );
-                x += 20;
-            }
-            if let Some(icon) = icon {
-                let size = IconSize::Medium;
-                canvas.icon(
-                    *icon,
-                    size,
-                    x,
-                    b.y + (b.height as i32 - size.px() as i32) / 2,
-                    text,
-                );
-                x += size.px() as i32 + 14;
-            }
-            let mut right = b.right() - 12;
-            if *chevron {
-                let size = IconSize::Small;
-                canvas.icon(
-                    Icon::Forward,
-                    size,
-                    right - size.px() as i32,
-                    b.y + (b.height as i32 - size.px() as i32) / 2,
-                    p.faint,
-                );
-                right -= size.px() as i32 + 8;
-            }
-            let value_width = trailing_value(canvas, b, right, value, enabled);
-            let text_width = (right - value_width - 12 - x).max(0) as u32;
-            canvas.text(
-                Rect::new(x, b.y, text_width, b.height),
-                label,
-                BODY,
-                text,
-                Align::Left,
-            );
-        }
         Look::Switch { on } => switch(canvas, b, *on, enabled),
         Look::Block {
             hue,

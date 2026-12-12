@@ -829,6 +829,8 @@ pub struct State {
     /// The loaded preset's sidecar `instrument_type`, read at its load; Save As starts on it
     /// (`0x58ed3c`).
     pub preset_instrument: tetrad_ui::PreferredInstrument,
+    /// Preset saves that wrote their file since start (`UiSnapshot::preset_saves`).
+    pub preset_saves: u64,
     /// Live I/O SETTINGS values; `jacks::save` stores them.
     pub io: jacks::Connectors,
     /// I/O preset loads waiting for [`Timer::IoPresetSettle`] (`jacks::begin_io_load`).
@@ -972,6 +974,7 @@ impl State {
             notices: Notices::default(),
             views: ui::views::SettingsViews::default(),
             preset_instrument: tetrad_ui::PreferredInstrument::NotSet,
+            preset_saves: 0,
             io,
             io_loads: Vec::new(),
             ui_leds: leds::UiLeds::default(),
