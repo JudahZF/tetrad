@@ -162,7 +162,8 @@ using.
   files than the backup set is refused. Input and return levels are not converted: the unit
   takes the backup as its own.
 - One backup at a time: a new upload replaces a received backup that waits. While a packed
-  backup waits, an upload is refused (save it, then discard it). A new pack is refused while a
+  backup waits, the unit refuses uploads and new packs. Save the backup, then discard it.
+  If an upload stops, touch **Discard** to clear the partial file. A new pack is refused while a
   received backup waits (restore or discard it first) or while another backup runs (cloud,
   Cortex Control or Remote). Turning Remote off or on removes the backup files of this page, unless
   Bluetooth runs: the Tetrad app uses the same backup

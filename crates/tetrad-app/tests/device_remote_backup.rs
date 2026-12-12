@@ -200,7 +200,7 @@ fn a_packed_backup_reads_back_in_pieces() {
     refused(ask(&mut device, BackupOp::Read { offset: past }));
 
     // A page cannot tell that its download was kept: the packed backup stays for another
-    // read, with no new pack, and an upload may not replace it.
+    // read, with no new pack, and neither another pack nor an upload may replace it.
     assert_eq!(state(&mut device)["state"], "ready");
     let Reply::Bytes(first) = ask(&mut device, BackupOp::Read { offset: 0 }) else {
         panic!("the first piece again");
@@ -212,8 +212,11 @@ fn a_packed_backup_reads_back_in_pieces() {
         last: true,
         bytes: archive(100),
     };
-    let reason = refused(ask(&mut device, upload));
-    assert!(reason.contains("save or discard it first"), "{reason}");
+    for op in [BackupOp::Create, upload] {
+        let reason = refused(ask(&mut device, op));
+        assert!(reason.contains("discard it"), "{reason}");
+        assert_eq!(state(&mut device), ready);
+    }
     assert_eq!(files.get(REMOTE_ARCHIVE), Some(packed));
 
     assert_eq!(

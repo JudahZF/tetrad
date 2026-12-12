@@ -97,12 +97,15 @@
     }
     $("backup-save").disabled = working;
     $("backup-ready-discard").disabled = working;
-    // One backup at a time: save or discard the packed one, and restore or discard a received one, first.
+    // One backup at a time: discard the packed backup, and restore or discard a received one, first.
     $("backup-create").disabled = working || !(body.state === "idle" || body.state === "restored");
-    const waiting = body.state === "received" || body.state === "restoring";
+    const waiting = body.state === "receiving" || body.state === "received" || body.state === "restoring";
     $("backup-waiting").hidden = !waiting;
-    $("backup-discard").hidden = body.state !== "received";
-    if (body.state === "received") {
+    $("backup-discard").hidden = body.state === "restoring";
+    $("backup-discard").disabled = working;
+    if (body.state === "receiving") {
+      $("backup-waiting-text").textContent = "Receiving " + body.name + ". If the upload stopped, discard it to start over.";
+    } else if (body.state === "received") {
       $("backup-waiting-text").textContent = body.name + " (" + bytes(body.size) + ") is on the unit. Touch RESTORE in Settings → Tetrad → Remote on the unit.";
     } else if (body.state === "restoring") {
       $("backup-waiting-text").textContent = "The unit restores " + body.name + "…";

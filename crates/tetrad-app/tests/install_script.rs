@@ -372,6 +372,8 @@ fn export_and_erase_settings_keep_the_code_and_ssh_access() {
         "program-data/tetrad.doom/save",
         "future-setting.json",
         ".hidden",
+        "..hidden",
+        "-option",
     ];
     let kept = [
         "ssh/authorized_keys",
@@ -399,14 +401,14 @@ fn export_and_erase_settings_keep_the_code_and_ssh_access() {
     let listing = String::from_utf8(listing.stdout).unwrap();
     for file in settings.iter().chain(&kept) {
         assert!(
-            listing.lines().any(|line| line == *file),
+            listing.lines().any(|line| line == format!("./{file}")),
             "{file} in {listing}"
         );
     }
     assert!(
         !listing
             .lines()
-            .any(|line| line.starts_with("bin") || line.starts_with("launcher")),
+            .any(|line| line.starts_with("./bin") || line.starts_with("./launcher")),
         "{listing}"
     );
     assert_eq!(unit.calls(), "", "an export changes nothing");

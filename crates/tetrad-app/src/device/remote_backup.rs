@@ -5,7 +5,7 @@
 //! ([`RemoteBackup`]); their ends come back as [`RemoteBackupDone`], never to Cortex Control.
 //! The device thread only moves pieces: a download request reads at most [`MAX_PIECE`] bytes,
 //! an upload request appends its body to a `.part` file. One backup at a time: a new upload
-//! replaces the file that waits, and a new pack replaces a packed one.
+//! can replace a previous upload. A packed download stays until discarded.
 
 use std::path::Path;
 
@@ -88,6 +88,17 @@ impl BackupPage {
         }
     }
 
+    /// A stale page or another client must not replace a packed download.
+    fn can_replace(&self) -> Result<(), String> {
+        self.busy()?;
+        if let Slot::Ready { name, .. } = &self.slot {
+            return Err(format!(
+                "{name} is packed. Save it and discard it before you continue"
+            ));
+        }
+        Ok(())
+    }
+
     /// The answer of every Backup call: `state`, and `name`, `size`, `received` and `error`
     /// when they apply (`null` when not).
     fn status(&self) -> Value {
@@ -141,7 +152,7 @@ impl<P: Platform> Device<P> {
     /// Starts the pack. The services bridge refuses it while another backup (cloud, Cortex
     /// Control or this page) runs; a received backup must be restored or discarded first.
     fn remote_backup_create(&mut self) -> Result<(), String> {
-        self.bridges.remote.backup.busy()?;
+        self.bridges.remote.backup.can_replace()?;
         if let Slot::Received { name, .. } = &self.bridges.remote.backup.slot {
             return Err(format!(
                 "{name} waits for RESTORE on the unit; discard it first"
@@ -190,7 +201,7 @@ impl<P: Platform> Device<P> {
         last: bool,
         bytes: &[u8],
     ) -> Result<(), String> {
-        self.bridges.remote.backup.busy()?;
+        self.bridges.remote.backup.can_replace()?;
         let name: String = (name.chars())
             .filter(|c| !c.is_control())
             .take(MAX_NAME_CHARS)
@@ -200,13 +211,6 @@ impl<P: Platform> Device<P> {
         if offset == 0 {
             if !self.options.persist {
                 return Err("This run does not write the user data".into());
-            }
-            // A page cannot know that its download was kept: the packed backup goes only on
-            // a Discard.
-            if let Slot::Ready { name, .. } = &self.bridges.remote.backup.slot {
-                return Err(format!(
-                    "{name} waits for its download; save or discard it first"
-                ));
             }
             self.remove_backup_files();
             self.bridges.remote.backup.error = None;

@@ -45,7 +45,7 @@ To restore, use the same tool:
 
 - A cloud restore asks first. The question names the backup and its date.
 - A Remote or app restore asks you to touch **RESTORE** on the unit. The question names the file
-  and its size.
+  and its size. If the upload stops, touch **Discard** to clear the partial file and try again.
 
 ## Back up Tetrad's settings
 

@@ -40,8 +40,9 @@ All notable changes to Tetrad are in this file. The version numbers follow
   - The Remote page and the Tetrad app no longer drop the unit's backup after a download. A
     browser or share sheet cannot tell if you kept the file, and before, they said "Saved" even
     after a cancel. Now the unit keeps the backup until you touch **Discard**. **Save** (Remote)
-    or **Share again** (app) gives the same file again, with no new pack. An upload is refused
-    while a packed backup waits.
+    or **Share again** (app) gives the same file again, with no new pack. The unit refuses new
+    backups and uploads while a download waits. If an upload stops, touch **Discard** to
+    clear the partial file and try again.
   - Remote and the app say what a backup holds and what it does not: each preset's own
     mappings and Custom switches are in it; Tetrad's settings, Global mappings, the ALL PRESETS
     switches, pairings, keys and Wi-Fi networks are not. The cloud Backups page says that a

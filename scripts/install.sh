@@ -453,9 +453,9 @@ EOF
         read_settings="$(cat <<EOF
 cd $D || exit 1
 set --
-for f in * .[!.]*; do
+for f in * .[!.]* ..?*; do
     case \$f in $CODE) continue ;; esac
-    if [ -e "\$f" ] || [ -L "\$f" ]; then set -- "\$@" "\$f"; fi
+    if [ -e "\$f" ] || [ -L "\$f" ]; then set -- "\$@" "./\$f"; fi
 done
 [ \$# -gt 0 ] || { echo 'qc: no Tetrad settings on the unit' >&2; exit 1; }
 tar -cf - "\$@"
@@ -466,10 +466,20 @@ EOF
             say "[dry-run] the archive goes to $out (mode 600)"
             exit 0
         fi
+        # Only clean up a file this invocation created. Another export can
+        # pick the same name between the initial check and this open.
         code=0
-        (umask 077; set -C; ssh_run "$read_settings" </dev/null >"$out") || code=$?
+        (
+            umask 077
+            set -C
+            exec 3>"$out"
+            ssh_run "$read_settings" </dev/null >&3 || {
+                status=$?
+                rm -f "$out"
+                exit "$status"
+            }
+        ) || code=$?
         if [ "$code" != 0 ]; then
-            rm -f "$out"
             case $code in
                 255) die "export-settings: the SSH connection failed (see docs/install.md, 'SSH problems')" ;;
                 *) die "export-settings failed on the unit (exit $code); no file was kept" ;;
@@ -496,7 +506,7 @@ EOF
         say "[2/2] Erase"
         step "erase Tetrad's settings" "$(cat <<EOF
 cd $D || exit 1
-for f in * .[!.]*; do
+for f in * .[!.]* ..?*; do
     case \$f in $KEEP) continue ;; esac
     if [ -e "\$f" ] || [ -L "\$f" ]; then rm -rf "./\$f" || exit 1; echo "qc: removed \$f"; fi
 done

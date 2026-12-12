@@ -41,10 +41,10 @@ export default function Backup() {
   // The unit packs, waits for a touch on RESTORE or DISCARD, and restores on its own: ask
   // once a second meanwhile.
   useEffect(() => {
-    if (state !== "creating" && state !== "received" && state !== "restoring") return;
+    if (progress || (state !== "creating" && state !== "receiving" && state !== "received" && state !== "restoring")) return;
     const timer = setInterval(() => void reload(), 1000);
     return () => clearInterval(timer);
-  }, [state, reload]);
+  }, [state, reload, progress]);
 
   const run = async (work: () => Promise<void>) => {
     try {
@@ -78,7 +78,7 @@ export default function Backup() {
       if (last) status.set(last);
     });
 
-  // One backup at a time: save or discard a packed one, and restore or discard a received one, first.
+  // One backup at a time: discard the packed backup, and restore or discard a received one, first.
   const free = !progress && (state === "idle" || state === "restored" || state === "received");
   return (
     <Screen title="Backup" right={<Button icon="close" kind="ghost" accessibilityLabel="Close" onPress={() => router.back()} />}>
@@ -120,11 +120,11 @@ export default function Backup() {
           />
         )}
         <Row icon="refresh" title="Restore from the phone" detail="Sends a backup; the unit asks before it restores" disabled={!free} onPress={() => void upload()} />
-        {(state === "ready" || state === "received") && (
+        {(state === "ready" || state === "receiving" || state === "received") && (
           <Row
             icon="trash"
             title="Discard"
-            detail={state === "ready" ? "Drops the packed backup on the unit and the phone's copy. Save it first." : "Drops the backup that waits on the unit"}
+            detail={state === "ready" ? "Drops the packed backup on the unit and the phone's copy. Save it first." : state === "receiving" ? "Cancel the unfinished upload so you can try again" : "Drops the backup that waits on the unit"}
             disabled={!!progress}
             onPress={() => void run(async () => status.set(await saver.discard()))}
           />

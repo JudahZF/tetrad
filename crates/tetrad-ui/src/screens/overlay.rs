@@ -498,9 +498,8 @@ fn confirm(l: &mut Layout, confirm: Confirm) {
             "DELETE",
             true,
         ),
-        // Stock text (C), with "all data" narrowed to what the stock reset deletes and a last
-        // sentence for what it keeps (O): Tetrad's folder is not stock data.
         Confirm::Device(DeviceAction::FactoryReset) => (
+            // (O) Name the stock data that gets deleted and the Tetrad data that stays.
             "WARNING!",
             "After pressing RESET, the device will be restored to factory settings and all presets, setlists, IRs, captures and stock settings will be deleted. You will also be logged out of your Neural DSP account on this device. Your Cortex Cloud account will not be changed. Tetrad's own settings, Bluetooth pairings and keys stay.",
             "RESET",
