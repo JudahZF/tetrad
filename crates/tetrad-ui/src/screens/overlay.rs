@@ -50,6 +50,8 @@ pub(super) fn layout(ui: &UiState, l: &mut Layout) {
             Overlay::Confirm(Confirm::CaptureOverwrite) => capture_overwrite(ui, l),
             Overlay::Confirm(Confirm::CaptureUploadOverwrite) => capture_upload_overwrite(ui, l),
             Overlay::Confirm(Confirm::UpdateBackup(id)) => update_backup(ui, l, *id),
+            Overlay::Confirm(Confirm::RestoreBackup(id)) => restore_backup(ui, l, *id),
+            Overlay::Confirm(Confirm::RemoteRestore(id)) => remote_restore(ui, l, *id),
             Overlay::IrExists { .. } => ir_exists(l),
             Overlay::DownloadOverwrite { .. } => download_overwrite(ui, l),
             Overlay::Confirm(Confirm::InternetCheck) => internet_check(ui, l),
@@ -496,9 +498,11 @@ fn confirm(l: &mut Layout, confirm: Confirm) {
             "DELETE",
             true,
         ),
+        // Stock text (C), with "all data" narrowed to what the stock reset deletes and a last
+        // sentence for what it keeps (O): Tetrad's folder is not stock data.
         Confirm::Device(DeviceAction::FactoryReset) => (
             "WARNING!",
-            "After pressing RESET, the device will be restored to factory settings and all data will be deleted. You will also be logged out of your Neural DSP account on this device. Your Cortex Cloud account will not be changed.",
+            "After pressing RESET, the device will be restored to factory settings and all presets, setlists, IRs, captures and stock settings will be deleted. You will also be logged out of your Neural DSP account on this device. Your Cortex Cloud account will not be changed. Tetrad's own settings, Bluetooth pairings and keys stay.",
             "RESET",
             true,
         ),
@@ -536,14 +540,7 @@ fn confirm(l: &mut Layout, confirm: Confirm) {
             true,
         ),
         Confirm::Device(_) => ("Are you sure?", "", "PROCEED", false),
-        Confirm::RestoreBackup(_) => ("Backup ready to install", "Are you sure?", "PROCEED", false),
         Confirm::DeleteBackup(_) => ("Delete Cloud Backup", "Are you sure?", "DELETE", true),
-        Confirm::RemoteRestore(_) => (
-            "Restore backup",
-            "The backup from Remote replaces the presets, IRs, captures and settings on this unit.",
-            "RESTORE",
-            true,
-        ),
         Confirm::AbortCapture => unreachable!("abort confirm has its own layout"),
         // `0x3cea8c`: title `0xa36bac`, text `0xa36b58`, button "OK".
         Confirm::DiscardCapture => (
@@ -562,7 +559,9 @@ fn confirm(l: &mut Layout, confirm: Confirm) {
         | Confirm::UploadOverwrite
         | Confirm::CaptureOverwrite
         | Confirm::CaptureUploadOverwrite
-        | Confirm::UpdateBackup(_) => unreachable!("these confirms name their item"),
+        | Confirm::UpdateBackup(_)
+        | Confirm::RestoreBackup(_)
+        | Confirm::RemoteRestore(_) => unreachable!("these confirms name their item"),
         // `0x4be114`.
         Confirm::ResetLooperActions => (
             "Reset Looper X Actions",
@@ -750,6 +749,41 @@ fn update_backup(ui: &UiState, l: &mut Layout, id: u64) {
     );
     let panel = message_panel(l, "Update Cloud Backup", &body);
     confirm_buttons(l, panel, "CANCEL", "PROCEED", false);
+}
+
+/// What a backup restore replaces and keeps (O): the stock backup set
+/// (`tetrad_services::backup`), never Tetrad's folder or the Wi-Fi networks.
+const RESTORE_SCOPE: &str = "It replaces all presets, setlists, IRs, captures, plugin presets, \
+     favourites and stock settings on this unit with those of the backup. Tetrad's settings and \
+     the Wi-Fi networks stay. The unit then reloads.";
+
+/// Cloud backup restore. Stock asks "Backup ready to install / Are you sure?" (C); Tetrad names
+/// the backup and what the restore replaces (O).
+fn restore_backup(ui: &UiState, l: &mut Layout, id: u64) {
+    let item = ui.snapshot.backups.items.iter().find(|item| item.id == id);
+    let body = match item {
+        Some(item) => format!(
+            "Restore \"{}\" ({})? {RESTORE_SCOPE}",
+            item.title,
+            super::storage::stock_timestamp(&item.detail)
+        ),
+        None => format!("Restore this backup? {RESTORE_SCOPE}"),
+    };
+    let panel = message_panel(l, "Restore Cloud Backup", &body);
+    confirm_buttons(l, panel, "CANCEL", "RESTORE", true);
+}
+
+/// RESTORE of the backup that Remote or the Tetrad app sent (O): its file name and size. When
+/// another backup came while the question was open, it names none: the application then asks
+/// for a new touch ([`Confirm::RemoteRestore`]).
+fn remote_restore(ui: &UiState, l: &mut Layout, id: u64) {
+    let backup = (ui.snapshot.remote.restore.as_ref()).filter(|backup| backup.id == id);
+    let body = match backup {
+        Some(backup) => format!("Restore {} ({})? {RESTORE_SCOPE}", backup.name, backup.size),
+        None => format!("The backup on the unit changed. {RESTORE_SCOPE}"),
+    };
+    let panel = message_panel(l, "Restore backup", &body);
+    confirm_buttons(l, panel, "CANCEL", "RESTORE", true);
 }
 
 /// IRSaveDialog duplicate name (`0x7e503c`): the stock texts, RENAME and OVERWRITE. I: the

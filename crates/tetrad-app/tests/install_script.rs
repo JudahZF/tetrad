@@ -203,13 +203,22 @@ impl Unit {
     }
 
     fn install_sh(&self, args: &[&str]) -> Output {
+        let output = self.try_install_sh(args);
+        let text = String::from_utf8_lossy(&output.stdout).into_owned()
+            + &String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "install.sh {args:?}:\n{text}");
+        output
+    }
+
+    /// `install.sh --host qc ARGS` in the computer side's folder, with no terminal on stdin.
+    fn try_install_sh(&self, args: &[&str]) -> Output {
         let _ = fs::remove_file(self.at("test/calls"));
         let path = format!(
             "{}:{}",
             self.at("test/bin").display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        let output = Command::new("sh")
+        Command::new("sh")
             .arg(self.at("release/scripts/install.sh"))
             .args(["--host", "qc"])
             .args(args)
@@ -217,13 +226,10 @@ impl Unit {
             .env("TD_ROOT", self.at("root"))
             .env("ZR_ROOT", self.at("root"))
             .env("TD_TEST", self.at("test"))
+            .current_dir(self.at("release"))
             .stdin(Stdio::null())
             .output()
-            .unwrap();
-        let text = String::from_utf8_lossy(&output.stdout).into_owned()
-            + &String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "install.sh {args:?}:\n{text}");
-        output
+            .unwrap()
     }
 
     fn calls(&self) -> String {
@@ -347,4 +353,83 @@ fn install_and_update_move_a_zen_rs_unit_to_tetrad() {
         }
         assert_eq!(unit.calls(), "tetrad run --check\nreboot\n");
     }
+}
+
+/// export-settings copies the Tetrad folder without its code to a private file here, and
+/// erase-settings (only with --yes when no terminal asks) stops the UI, removes everything but
+/// the code, SSH access and the installed extensions, and restarts.
+#[test]
+fn export_and_erase_settings_keep_the_code_and_ssh_access() {
+    let unit = Unit::new("settings");
+    unit.install_sh(&["install"]);
+    let settings = [
+        "themes/night.json",
+        "mappings.json",
+        "footswitch-layout.json",
+        "bluetooth-bonds.json",
+        "remote-keys",
+        "assets/tetrad.nam/amp.nam",
+        "program-data/tetrad.doom/save",
+        "future-setting.json",
+        ".hidden",
+    ];
+    let kept = [
+        "ssh/authorized_keys",
+        "ssh.json",
+        "extensions/tetrad.nam/tetrad-extension.json",
+    ];
+    for file in settings.iter().chain(&kept) {
+        unit.write(&format!("{D}/{file}"), file);
+    }
+
+    unit.install_sh(&["export-settings"]);
+    let exports: Vec<_> = fs::read_dir(unit.at("release"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "tar"))
+        .collect();
+    let [export] = &exports[..] else {
+        panic!("one export, not {exports:?}");
+    };
+    assert_eq!(
+        fs::metadata(export).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let listing = Command::new("tar").arg("-tf").arg(export).output().unwrap();
+    let listing = String::from_utf8(listing.stdout).unwrap();
+    for file in settings.iter().chain(&kept) {
+        assert!(
+            listing.lines().any(|line| line == *file),
+            "{file} in {listing}"
+        );
+    }
+    assert!(
+        !listing
+            .lines()
+            .any(|line| line.starts_with("bin") || line.starts_with("launcher")),
+        "{listing}"
+    );
+    assert_eq!(unit.calls(), "", "an export changes nothing");
+
+    let refused = unit.try_install_sh(&["erase-settings"]);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("give --yes"));
+    assert!(unit.at(D).join("remote-keys").exists());
+
+    let binary = fs::read(unit.at(D).join("bin/tetrad")).unwrap();
+    unit.install_sh(&["--yes", "erase-settings"]);
+    for file in settings {
+        assert!(!unit.at(D).join(file).exists(), "{file}");
+    }
+    for dir in ["themes", "assets", "program-data"] {
+        assert!(!unit.at(D).join(dir).exists(), "{dir}");
+    }
+    for file in kept {
+        assert_eq!(unit.read(&format!("{D}/{file}")).as_deref(), Some(file));
+    }
+    assert_eq!(fs::read(unit.at(D).join("bin/tetrad")).unwrap(), binary);
+    assert!(unit.at(D).join("launcher/tetrad-launcher.sh").is_file());
+    assert!(unit.at(D).join("launcher/select").is_file());
+    assert_eq!(unit.init_md5(), unit.hooked_md5);
+    assert_eq!(unit.calls(), "reboot\n");
 }

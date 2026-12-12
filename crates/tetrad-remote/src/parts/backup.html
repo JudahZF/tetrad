@@ -3,22 +3,54 @@
 #backup h3:first-of-type { margin-top: 8px; }
 #backup p { margin: 0 0 12px; }
 #backup .muted { color: var(--muted); }
+#backup .scope { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 0 0 12px; }
+#backup .scope div { padding: 12px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+#backup .scope b { display: block; margin-bottom: 4px; }
+#backup .scope ul { margin: 0; padding-left: 18px; list-style: disc; }
+#backup .scope li { display: list-item; padding: 2px 0; border: 0; color: var(--muted); }
 #backup progress { display: block; width: 100%; height: 10px; margin-top: 14px; accent-color: var(--accent); }
 #backup .waiting { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
   margin-top: 14px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+#backup .waiting span { overflow-wrap: anywhere; }
+#backup .buttons { display: flex; gap: 8px; }
 </style>
 <section id="backup" data-tab="Backup" data-group="Unit">
   <h2>Backup</h2>
-  <p class="lead">A backup holds the presets, setlists, IRs, captures, plugins and settings of the unit, as a cloud backup does. Tetrad's own settings (themes, mappings, footswitch modes) are not in it.</p>
+  <p class="lead">A backup holds the stock library and settings of the unit, the same set as a cloud backup.</p>
+  <div class="scope">
+    <div>
+      <b>In a backup</b>
+      <ul>
+        <li>Presets and setlists, with each preset's own mappings and Custom switches</li>
+        <li>IRs, captures, plugin presets and favourites</li>
+        <li>The stock settings (<code>ZenjackConfig.ini</code>)</li>
+      </ul>
+    </div>
+    <div>
+      <b>Not in a backup</b>
+      <ul>
+        <li>Tetrad's settings: themes, Global mappings, ALL PRESETS switches, extensions, Bluetooth pairings, Remote and SSH keys</li>
+        <li>Wi-Fi networks, the Cortex Cloud sign-in and plugin licences</li>
+      </ul>
+    </div>
+  </div>
+  <p class="muted">Copy Tetrad's settings over SSH from your computer (<code>docs/backup.md</code>). This page never sends them, because they hold keys.</p>
 
   <h3>Download</h3>
-  <p class="muted">The unit packs a backup, then your browser saves it as one <code>.tar.gz</code> file.</p>
+  <p class="muted">The unit packs a backup, then your browser saves it as one <code>.tar.gz</code> file. The unit keeps its copy until you discard it, so you can save it again.</p>
   <button type="button" id="backup-create">Download backup</button>
   <progress id="backup-down" max="1" hidden></progress>
+  <div class="waiting" id="backup-ready" hidden>
+    <span id="backup-ready-text"></span>
+    <span class="buttons">
+      <button type="button" class="small" id="backup-save">Save</button>
+      <button type="button" class="small danger" id="backup-ready-discard">Discard</button>
+    </span>
+  </div>
   <p class="message" id="backup-down-message" role="status"></p>
 
   <h3>Restore</h3>
-  <p class="muted">Send a backup file to the unit. Nothing changes before you touch <b>RESTORE</b> on the unit. The restore replaces the presets, IRs, captures and settings, then the unit reloads.</p>
+  <p class="muted">Send a backup file to the unit. Nothing changes before you touch <b>RESTORE</b> on the unit. The restore replaces the presets, setlists, IRs, captures, plugin presets, favourites and stock settings with the backup, then the unit reloads. Tetrad's settings and the Wi-Fi networks stay.</p>
   <label class="drop" id="backup-drop">
     <strong>Drop a backup here</strong>
     or tap to choose a <code>.tar.gz</code> file.
@@ -34,7 +66,9 @@
 <script>
 "use strict";
 // Backup (docs/remote.md): a backup is packed on the unit and read in pieces, and a backup to
-// restore goes in pieces of 48 KB. The restore starts only from a touch on the unit.
+// restore goes in pieces of 48 KB. The restore starts only from a touch on the unit. A packed
+// backup stays on the unit until a Discard: a browser cannot tell whether its download was
+// kept, so the page never drops the unit's copy by itself.
 {
   const CHUNK = 48 * 1024;
   const MAX_UPLOAD = 512 * 1048576;
@@ -47,9 +81,24 @@
   };
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
   let working = false;
+  /** The last status of the unit's backup. */
+  let current = { state: "idle" };
+  /** The name of the packed backup that this page last gave to the browser. */
+  let handed = null;
 
-  /** The state of the unit's backup: what waits for RESTORE, and the outcome of a restore. */
+  /** The state of the unit's backup: what waits for a save, what waits for RESTORE, and the outcome of a restore. */
   const show = (body) => {
+    current = body;
+    const ready = body.state === "ready";
+    $("backup-ready").hidden = !ready;
+    if (ready) {
+      $("backup-ready-text").textContent = body.name + " (" + bytes(body.size) + ") is packed on the unit.";
+      $("backup-save").textContent = handed === body.name ? "Save again" : "Save";
+    }
+    $("backup-save").disabled = working;
+    $("backup-ready-discard").disabled = working;
+    // One backup at a time: save or discard the packed one, and restore or discard a received one, first.
+    $("backup-create").disabled = working || !(body.state === "idle" || body.state === "restored");
     const waiting = body.state === "received" || body.state === "restoring";
     $("backup-waiting").hidden = !waiting;
     $("backup-discard").hidden = body.state !== "received";
@@ -88,8 +137,27 @@
     return { error: body.error || "Failed" };
   };
 
-  const download = async () => {
+  /** Reads the packed backup from the unit and gives it to the browser. The unit keeps its copy. */
+  const fetchReady = async ({ name, size }) => {
     const bar = $("backup-down");
+    const pieces = [];
+    bar.hidden = false;
+    bar.value = 0;
+    for (let offset = 0; offset < size;) {
+      say("backup-down-message", "Downloading " + bytes(offset) + " of " + bytes(size) + "…", true);
+      const got = await piece(offset);
+      if (got.error) return say("backup-down-message", got.error + ". The unit keeps the backup: touch Save to try again.");
+      if (!got.data.byteLength) return say("backup-down-message", "The backup ended early. The unit keeps the backup: touch Save to try again.");
+      pieces.push(got.data);
+      offset += got.data.byteLength;
+      bar.value = offset / size;
+    }
+    save(new Blob(pieces, { type: "application/gzip" }), name);
+    handed = name;
+    say("backup-down-message", "Your browser got " + name + " (" + bytes(size) + "). Check that it is in your downloads, then discard the unit's copy. If it is not there, touch Save again.", true);
+  };
+
+  const download = async () => {
     say("backup-down-message", "Packing the backup on the unit…", true);
     let { status, body } = await post("/api/backup/create");
     while (status === 200 && body.state === "creating") {
@@ -98,22 +166,19 @@
     }
     if (status !== 200) return say("backup-down-message", body.error || "Failed");
     if (body.state !== "ready") return say("backup-down-message", body.error || "The unit did not pack the backup");
-    const { name, size } = body;
-    const pieces = [];
-    bar.hidden = false;
-    for (let offset = 0; offset < size;) {
-      say("backup-down-message", "Downloading " + bytes(offset) + " of " + bytes(size) + "…", true);
-      const got = await piece(offset);
-      if (got.error) return say("backup-down-message", got.error);
-      if (!got.data.byteLength) return say("backup-down-message", "The backup ended early");
-      pieces.push(got.data);
-      offset += got.data.byteLength;
-      bar.value = offset / size;
+    show(body);
+    await fetchReady(body);
+  };
+
+  /** Saves the packed backup again, with no new pack. */
+  const again = async () => {
+    const { status, body } = await call("/api/backup");
+    if (status !== 200) return say("backup-down-message", body.error || "Failed");
+    if (body.state !== "ready") {
+      show(body);
+      return say("backup-down-message", "No packed backup is on the unit. Touch Download backup.");
     }
-    save(new Blob(pieces, { type: "application/gzip" }), name);
-    // The unit keeps no copy: pack a new backup for the next download.
-    await post("/api/backup/discard");
-    say("backup-down-message", "Saved " + name + " (" + bytes(size) + ")", true);
+    await fetchReady(body);
   };
 
   const send = async (file) => {
@@ -142,34 +207,46 @@
     if (working) return;
     working = true;
     uploading++;
-    $("backup-create").disabled = true;
+    show(current);
     // A failure here must not leave the shared queue rejected: every later upload would skip.
     queue = queue.then(action).catch((error) => say("backup-down-message", error.message)).finally(() => {
       working = false;
       uploading--;
-      $("backup-create").disabled = false;
       $("backup-down").hidden = true;
       $("backup-up").hidden = true;
+      show(current);
       refresh();
     });
   };
 
+  /** Drops the backup that waits on the unit, packed or received, after a question. */
+  const discard = async (question, message) => {
+    if (!confirm(question)) return;
+    const { status, body } = await post("/api/backup/discard");
+    if (status === 200) {
+      show(body);
+      say(message, "");
+    } else if (status !== 401) say(message, body.error || "Failed");
+  };
+
   $("backup-create").addEventListener("click", () => run(download));
+  $("backup-save").addEventListener("click", () => run(again));
+  $("backup-ready-discard").addEventListener("click", () => discard(
+    "Discard the packed backup on the unit? Do this only when your browser has saved the file.",
+    "backup-down-message",
+  ));
   dropZone($("backup-drop"), $("backup-file"), (files) => {
     if (files.length) run(() => send(files[0]));
   });
-  $("backup-discard").addEventListener("click", async () => {
-    if (!confirm("Discard the backup on the unit?")) return;
-    const { status, body } = await post("/api/backup/discard");
-    if (status === 200) { show(body); say("backup-up-message", ""); }
-    else if (status !== 401) say("backup-up-message", body.error || "Failed");
-  });
+  $("backup-discard").addEventListener("click", () => discard("Discard the backup on the unit?", "backup-up-message"));
 
   parts.push({
     connect: refresh,
     disconnect() {
       say("backup-down-message", "");
       say("backup-up-message", "");
+      handed = null;
+      $("backup-ready").hidden = true;
       $("backup-waiting").hidden = true;
     },
     refresh,

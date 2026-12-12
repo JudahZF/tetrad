@@ -164,7 +164,8 @@ fn start_control_restore(device: &mut Device<Sim>) {
 }
 
 /// Create packs on the worker, a second create waits for it, and the packed backup reads back
-/// in pieces of at most 512 KiB that make the archive. Discard removes it.
+/// in pieces of at most 512 KiB that make the archive. It stays for another read until Discard
+/// removes it.
 #[test]
 fn a_packed_backup_reads_back_in_pieces() {
     let files = MemFiles::default();
@@ -197,6 +198,23 @@ fn a_packed_backup_reads_back_in_pieces() {
     assert_eq!(read, packed);
     let past = packed.len() as u64 + 1;
     refused(ask(&mut device, BackupOp::Read { offset: past }));
+
+    // A page cannot tell that its download was kept: the packed backup stays for another
+    // read, with no new pack, and an upload may not replace it.
+    assert_eq!(state(&mut device)["state"], "ready");
+    let Reply::Bytes(first) = ask(&mut device, BackupOp::Read { offset: 0 }) else {
+        panic!("the first piece again");
+    };
+    assert_eq!(first[..], packed[..first.len()]);
+    let upload = BackupOp::Upload {
+        name: "other.tar.gz".into(),
+        offset: 0,
+        last: true,
+        bytes: archive(100),
+    };
+    let reason = refused(ask(&mut device, upload));
+    assert!(reason.contains("save or discard it first"), "{reason}");
+    assert_eq!(files.get(REMOTE_ARCHIVE), Some(packed));
 
     assert_eq!(
         status_after(&mut device, BackupOp::Discard)["state"],

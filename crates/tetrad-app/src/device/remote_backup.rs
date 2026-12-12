@@ -201,6 +201,13 @@ impl<P: Platform> Device<P> {
             if !self.options.persist {
                 return Err("This run does not write the user data".into());
             }
+            // A page cannot know that its download was kept: the packed backup goes only on
+            // a Discard.
+            if let Slot::Ready { name, .. } = &self.bridges.remote.backup.slot {
+                return Err(format!(
+                    "{name} waits for its download; save or discard it first"
+                ));
+            }
             self.remove_backup_files();
             self.bridges.remote.backup.error = None;
             self.platform
