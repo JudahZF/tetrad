@@ -32,6 +32,20 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Fixed
 
+- Saving presets and editing scenes ([docs/presets.md](docs/presets.md)):
+  - The save tick shows only after a save that wrote the file. Before, it also showed after an
+    undo back to the saved preset, and it did not show after a Save As into a new slot. A new
+    edit or a load now removes it.
+  - Save As no longer offers Factory Presets, which cannot take a preset. It now shows the
+    setlist and the first empty slot it saves to. You can choose another setlist or slot, or
+    make a new setlist. It asks before it replaces a preset, and it keeps your typed name when
+    you go back or the save fails.
+  - A Factory preset is saved as a copy: Save opens Save As, and Edit Details and Delete Preset
+    are grey.
+  - The Delete Preset question names the slot, the preset and its setlist.
+  - The scene letter in Gig View opens the scene list, as on the Grid, in every mode.
+  - The scene editor has colour swatches. It saves only the names and colours you changed, so
+    the other scenes keep their stored data.
 - A fast run of preset changes no longer hangs the unit. Before, each footswitch press loaded
   its preset in turn, and the unit stopped until it had loaded all of them. Now, when presses
   come in faster than a preset loads, only the last preset loads.

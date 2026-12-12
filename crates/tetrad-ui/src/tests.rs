@@ -606,12 +606,18 @@ fn scene_draft_is_modal_and_close_discards_edits() {
     assert!(activate(&mut ui, Control::CloseDialog).is_empty());
     assert!(!ui.scene_dialog_open());
     edit_scenes(&mut ui);
-    assert_eq!(activate(&mut ui, Control::ConfirmScenes).len(), 8);
+    assert!(
+        activate(&mut ui, Control::ConfirmScenes).is_empty(),
+        "an unchanged draft sends nothing"
+    );
     assert_eq!(ui.snapshot(), &original);
 }
 
+/// Only edited fields are sent, in scene order (label, then colour; VA 0x679664 / 0x6795c0),
+/// so the stored data of the other scenes stays as it is. A swatch sets the selected scene's
+/// colour.
 #[test]
-fn scene_confirmation_emits_all_labels_then_each_nonzero_color_in_scene_order() {
+fn scene_confirmation_emits_only_edited_fields_in_scene_order() {
     let mut snapshot = UiSnapshot::default();
     snapshot.scenes[1].raw_color = 0x12345678;
     snapshot.scenes[2].label = "KEEP literal".into();
@@ -621,10 +627,17 @@ fn scene_confirmation_emits_all_labels_then_each_nonzero_color_in_scene_order() 
         "\u{180e} Verse\u{2009}\u{3000}é\u{0085}x  ".into(),
     ));
     ui.handle_input(InputEvent::DraftColor(0x87654321));
-    let commands = activate(&mut ui, Control::ConfirmScenes);
-    assert_eq!(commands.len(), 10);
+    activate(&mut ui, Control::SelectScene(scene(2)));
+    let red = 0xffff_2727;
+    assert!(
+        ui.hit_regions()
+            .iter()
+            .any(|region| region.control == Control::DraftColor(red) && region.enabled),
+        "the editor shows the stock swatches"
+    );
+    activate(&mut ui, Control::DraftColor(red));
     assert_eq!(
-        commands[..5],
+        activate(&mut ui, Control::ConfirmScenes),
         [
             UiCommand::SetSceneLabel {
                 scene: scene(0),
@@ -634,17 +647,9 @@ fn scene_confirmation_emits_all_labels_then_each_nonzero_color_in_scene_order() 
                 scene: scene(0),
                 raw_color: 0x87654321
             },
-            UiCommand::SetSceneLabel {
-                scene: scene(1),
-                label: String::new()
-            },
             UiCommand::SetSceneColor {
-                scene: scene(1),
-                raw_color: 0x12345678
-            },
-            UiCommand::SetSceneLabel {
                 scene: scene(2),
-                label: "KEEP literal".into()
+                raw_color: red
             },
         ]
     );
@@ -1177,14 +1182,11 @@ fn keyboard_enforces_name_rules_and_routes_each_target() {
     activate(&mut ui, Control::Key(Key::Shift));
     activate(&mut ui, Control::Key(Key::Char('d')));
     activate(&mut ui, Control::Key(Key::Char('e')));
+    assert!(activate(&mut ui, Control::Key(Key::Done)).is_empty());
     assert_eq!(
-        activate(&mut ui, Control::Key(Key::Done)),
-        vec![UiCommand::SavePresetAs {
-            name: "AbcDe".into(),
-            setlist: None,
-            instrument: PreferredInstrument::NotSet,
-        }],
-        "preset names start with a capital (`0x58e46c`)"
+        ui.save_target.take().map(|target| target.name),
+        Some("AbcDe".into()),
+        "preset names start with a capital (`0x58e46c`); the destination page comes next"
     );
     // Restricted name keys outside the stock set are disabled.
     activate(&mut ui, Control::OpenMainMenu);
@@ -1225,13 +1227,10 @@ fn pasted_text_is_filtered_and_secrets_are_redacted() {
         )),
         vec![UiCommand::Rejected(UiError::InvalidName)]
     );
+    assert!(activate(&mut ui, Control::Key(Key::Done)).is_empty());
     assert_eq!(
-        activate(&mut ui, Control::Key(Key::Done)),
-        vec![UiCommand::SavePresetAs {
-            name: "Badnamewithchars and".into(),
-            setlist: None,
-            instrument: PreferredInstrument::NotSet,
-        }]
+        ui.save_target.take().map(|target| target.name),
+        Some("Badnamewithchars and".into())
     );
     ui.navigate(Screen::Settings(SettingsPage::Connection));
     activate(&mut ui, Control::Wifi(WifiControl::Network(0)));
@@ -1876,12 +1875,9 @@ fn snapshot_limits_preserve_last_valid_state() {
         ui.handle_input(InputEvent::TextChanged("x".repeat(MAX_TEXT_BYTES + 1))),
         vec![UiCommand::Rejected(UiError::TextTooLong)]
     );
-    assert_eq!(
-        activate(&mut ui, Control::ConfirmScenes)[0],
-        UiCommand::SetSceneLabel {
-            scene: scene(0),
-            label: String::new()
-        }
+    assert!(
+        activate(&mut ui, Control::ConfirmScenes).is_empty(),
+        "the refused text left the label as it was"
     );
 }
 
@@ -2061,7 +2057,7 @@ fn ppm_is_exact_rgb_and_propagates_writer_failures() {
 }
 
 /// Save flows (`0x5ac544`, `0x5ac350`, `0x5b91dc`): Save of a preset without a file opens
-/// "Name your Preset"; Save as... of a filed preset asks for the destination setlist; Edit
+/// "Name your Preset"; Save as... of a filed preset asks for the destination slot; Edit
 /// Details saves the loaded preset under the new name; names start with a capital.
 #[test]
 fn save_save_as_and_edit_details_flows() {
@@ -2079,7 +2075,7 @@ fn save_save_as_and_edit_details_flows() {
         typed(&mut ui, "new tone"),
         vec![UiCommand::SavePresetAs {
             name: "New tone".into(),
-            setlist: None,
+            target: None,
             instrument: PreferredInstrument::NotSet,
         }]
     );
@@ -2104,13 +2100,18 @@ fn save_save_as_and_edit_details_flows() {
     activate(&mut ui, Control::Menu(MenuAction::SaveAs));
     assert!(
         typed(&mut ui, "Lead copy").is_empty(),
-        "the setlist comes next"
+        "the setlist and slot come next"
     );
+    activate(&mut ui, Control::SaveTarget(SaveTargetControl::Setlist(2)));
     assert_eq!(
-        activate(&mut ui, Control::Choose(2)),
+        activate(&mut ui, Control::SaveTarget(SaveTargetControl::Save)),
         vec![UiCommand::SavePresetAs {
             name: "Lead copy".into(),
-            setlist: Some(2),
+            target: Some(SaveSlot {
+                setlist: 2,
+                slot: 0,
+                overwrite: false,
+            }),
             instrument: PreferredInstrument::Bass,
         }],
         "the instrument starts on the stored one (`0x58ed3c`)"
@@ -2170,15 +2171,20 @@ fn preset_save_metadata_page_picks_the_preferred_instrument() {
         "the picker is not on the keys page"
     );
     activate(&mut ui, metadata(PresetMetadataControl::Open));
+    assert!(activate(&mut ui, metadata(PresetMetadataControl::Save)).is_empty());
+    assert!(ui.keyboard.is_none());
     assert_eq!(
-        activate(&mut ui, metadata(PresetMetadataControl::Save)),
+        activate(&mut ui, Control::SaveTarget(SaveTargetControl::Save)),
         vec![UiCommand::SavePresetAs {
             name: "Solo tone".into(),
-            setlist: Some(4),
+            target: Some(SaveSlot {
+                setlist: 4,
+                slot: 0,
+                overwrite: false,
+            }),
             instrument: PreferredInstrument::Vocal,
         }]
     );
-    assert!(ui.keyboard.is_none());
 }
 
 /// K6 (re-r44 §4): the preset save keyboard has the stock `NewDialogWithHeader` (close, divider,
@@ -7864,4 +7870,259 @@ fn a_scene_change_ends_a_knob_drag() {
             .is_empty()
     );
     ui.handle_input(InputEvent::PointerUp { x, y: y - 40 });
+}
+
+/// Setlists Factory Presets (0, read-only), Live (1) and Studio (2); the loaded preset is
+/// slot 0 of Live, and Live slot 1 holds another preset.
+fn save_as_fixture() -> UiSnapshot {
+    let mut snapshot = rich();
+    snapshot.setlists = ["Factory Presets", "Live", "Studio"]
+        .into_iter()
+        .enumerate()
+        .map(|(id, title)| SetlistItem {
+            id: id as u64,
+            title: title.into(),
+        })
+        .collect();
+    snapshot.active_setlist = Some(1);
+    snapshot.preset_setlist = Some(1);
+    snapshot.preset_id = Some(0);
+    let directory = std::sync::Arc::make_mut(&mut snapshot.directory);
+    directory.presets = [(1, 0, "SYNTHETIC"), (1, 1, "TAKEN")]
+        .into_iter()
+        .map(|(setlist, slot, title)| DirectoryPreset {
+            setlist,
+            slot,
+            title: title.into(),
+        })
+        .collect();
+    snapshot
+}
+
+fn save_as_typed(ui: &mut UiState, name: &str) {
+    activate(ui, Control::OpenMainMenu);
+    activate(ui, Control::Menu(MenuAction::SaveAs));
+    ui.handle_input(InputEvent::TextChanged(name.into()));
+    assert!(activate(ui, Control::Key(Key::Done)).is_empty());
+}
+
+fn region(ui: &UiState, control: Control) -> Option<bool> {
+    (ui.hit_regions().iter())
+        .find(|region| region.control == control)
+        .map(|region| region.enabled)
+}
+
+/// Only a save the application confirms (`preset_saves`) shows the tick; an undo back to
+/// clean, a failed save and a load do not, and an edit or a load ends a tick.
+#[test]
+fn the_save_tick_follows_confirmed_saves_only() {
+    let mut snapshot = rich();
+    snapshot.dirty = true;
+    let mut ui = ui_with(snapshot.clone());
+    let ticked = |ui: &UiState| ui.now < ui.saved_until;
+    snapshot.dirty = false;
+    ui.set_snapshot(snapshot.clone()).unwrap();
+    assert!(!ticked(&ui), "an undo back to clean is not a save");
+    snapshot.preset_saves += 1;
+    ui.set_snapshot(snapshot.clone()).unwrap();
+    assert!(ticked(&ui));
+    snapshot.dirty = true;
+    ui.set_snapshot(snapshot.clone()).unwrap();
+    assert!(!ticked(&ui), "a new edit ends the tick");
+    // Save As: the copy loads in the same update as its save.
+    snapshot.dirty = false;
+    snapshot.preset_saves += 1;
+    snapshot.preset_load += 1;
+    ui.set_snapshot(snapshot.clone()).unwrap();
+    assert!(ticked(&ui), "a Save As into a new slot shows the tick");
+    snapshot.preset_load += 1;
+    ui.set_snapshot(snapshot).unwrap();
+    assert!(!ticked(&ui), "a load ends the tick");
+}
+
+/// Save As (manual "Save As"): the page offers the writable setlists only, starts on the
+/// active setlist and its first empty slot, refuses the preset's own slot and asks before it
+/// replaces a preset. BACK goes back to the typed name; a name that did not save is kept.
+#[test]
+fn save_as_picks_a_writable_slot_and_asks_before_overwrite() {
+    let mut snapshot = save_as_fixture();
+    let mut ui = ui_with(snapshot.clone());
+    let target = |control| Control::SaveTarget(control);
+    save_as_typed(&mut ui, "copy tone");
+    let page = ui
+        .save_target
+        .clone()
+        .expect("the page opens after the name");
+    assert_eq!((page.setlist, page.slot), (Some(1), Some(2)));
+    assert_eq!(region(&ui, target(SaveTargetControl::Setlist(0))), None);
+    assert_eq!(
+        region(&ui, target(SaveTargetControl::Setlist(2))),
+        Some(true)
+    );
+    assert_eq!(region(&ui, target(SaveTargetControl::Slot(0))), Some(false));
+    // An occupied slot asks; CANCEL keeps the page, OVERWRITE replaces.
+    activate(&mut ui, target(SaveTargetControl::Slot(1)));
+    assert!(activate(&mut ui, target(SaveTargetControl::Save)).is_empty());
+    assert!(activate(&mut ui, Control::Back).is_empty());
+    assert!(ui.save_target.as_ref().is_some_and(|page| !page.conflict));
+    activate(&mut ui, target(SaveTargetControl::Save));
+    let overwrite = |overwrite| {
+        vec![UiCommand::SavePresetAs {
+            name: "Copy tone".into(),
+            target: Some(SaveSlot {
+                setlist: 1,
+                slot: 1,
+                overwrite,
+            }),
+            instrument: PreferredInstrument::NotSet,
+        }]
+    };
+    assert_eq!(
+        activate(&mut ui, target(SaveTargetControl::Overwrite)),
+        overwrite(true)
+    );
+    assert!(ui.save_target.is_none());
+    // No confirmed save: the next Save As starts on the typed name, and BACK on the page
+    // goes back to it.
+    activate(&mut ui, Control::OpenMainMenu);
+    activate(&mut ui, Control::Menu(MenuAction::SaveAs));
+    assert_eq!(
+        ui.keyboard.as_ref().map(|k| k.text.as_str()),
+        Some("Copy tone")
+    );
+    activate(&mut ui, Control::Key(Key::Done));
+    activate(&mut ui, Control::Back);
+    assert!(ui.save_target.is_none());
+    assert_eq!(
+        ui.keyboard.as_ref().map(|k| k.text.as_str()),
+        Some("Copy tone")
+    );
+    activate(&mut ui, Control::Key(Key::Cancel));
+    // A confirmed save forgets it.
+    snapshot.preset_saves += 1;
+    ui.set_snapshot(snapshot).unwrap();
+    activate(&mut ui, Control::OpenMainMenu);
+    activate(&mut ui, Control::Menu(MenuAction::SaveAs));
+    assert_eq!(
+        ui.keyboard.as_ref().map(|k| k.text.as_str()),
+        Some("SYNTHETIC")
+    );
+}
+
+/// New Setlist on the Save As page: the setlist made there is chosen once it shows, by its
+/// new id (ids are list positions).
+#[test]
+fn save_as_can_make_a_setlist_and_save_into_it() {
+    let mut snapshot = save_as_fixture();
+    let mut ui = ui_with(snapshot.clone());
+    save_as_typed(&mut ui, "copy tone");
+    activate(&mut ui, Control::SaveTarget(SaveTargetControl::NewSetlist));
+    ui.handle_input(InputEvent::TextChanged("Acoustic".into()));
+    assert_eq!(
+        activate(&mut ui, Control::Key(Key::Done)),
+        vec![UiCommand::CreateSetlist {
+            name: "Acoustic".into()
+        }]
+    );
+    snapshot.setlists = ["Factory Presets", "Acoustic", "Live", "Studio"]
+        .into_iter()
+        .enumerate()
+        .map(|(id, title)| SetlistItem {
+            id: id as u64,
+            title: title.into(),
+        })
+        .collect();
+    // Live moved to id 2 with its slots.
+    for preset in &mut std::sync::Arc::make_mut(&mut snapshot.directory).presets {
+        preset.setlist = 2;
+    }
+    ui.set_snapshot(snapshot).unwrap();
+    let page = ui.save_target.clone().expect("the page stays open");
+    assert_eq!((page.setlist, page.slot), (Some(1), Some(0)));
+    assert_eq!(
+        activate(&mut ui, Control::SaveTarget(SaveTargetControl::Save)),
+        vec![UiCommand::SavePresetAs {
+            name: "Copy tone".into(),
+            target: Some(SaveSlot {
+                setlist: 1,
+                slot: 0,
+                overwrite: false,
+            }),
+            instrument: PreferredInstrument::NotSet,
+        }]
+    );
+}
+
+/// A Factory preset cannot be saved in place: Save opens Save As, Edit Details and Delete are
+/// grey, and the save button shows the Save As icon.
+#[test]
+fn a_read_only_preset_saves_as_a_copy() {
+    let mut snapshot = save_as_fixture();
+    snapshot.preset_read_only = true;
+    snapshot.preset_setlist = Some(0);
+    let mut ui = ui_with(snapshot);
+    assert!(activate(&mut ui, Control::SavePreset).is_empty());
+    let keyboard = ui.keyboard.as_ref().expect("Save opens the name keyboard");
+    assert_eq!(
+        (&keyboard.target, keyboard.text.as_str()),
+        (&crate::state::TextTarget::PresetSaveAs, "SYNTHETIC")
+    );
+    activate(&mut ui, Control::Key(Key::Done));
+    let page = ui.save_target.clone().expect("the destination page opens");
+    assert_eq!(
+        (page.setlist, page.slot),
+        (Some(1), Some(2)),
+        "the browsed writable setlist and its first empty slot"
+    );
+    assert_eq!(
+        region(&ui, Control::SaveTarget(SaveTargetControl::Slot(0))),
+        Some(true),
+        "a Factory source has no own slot in Live"
+    );
+    activate(&mut ui, Control::Back);
+    activate(&mut ui, Control::Key(Key::Cancel));
+    activate(&mut ui, Control::OpenMainMenu);
+    assert_eq!(region(&ui, Control::Menu(MenuAction::SaveAs)), Some(true));
+    assert_eq!(
+        region(&ui, Control::Menu(MenuAction::EditDetails)),
+        Some(false)
+    );
+    activate(&mut ui, Control::Menu(MenuAction::DeletePreset));
+    assert!(
+        !matches!(ui.overlay, Some(crate::state::Overlay::Confirm(_))),
+        "Delete Preset is grey"
+    );
+}
+
+/// The delete question names the slot, the preset and its setlist.
+#[test]
+fn delete_preset_names_what_it_deletes() {
+    let mut ui = ui_with(save_as_fixture());
+    activate(&mut ui, Control::OpenMainMenu);
+    activate(&mut ui, Control::Menu(MenuAction::DeletePreset));
+    let text = "Are you sure you want to delete 1A SYNTHETIC from Live?";
+    assert!(
+        (ui.layout().items.iter()).any(|item| item.label == text),
+        "the confirm reads {text:?}"
+    );
+}
+
+/// Manual "Gig View": the scene indicator opens the scene list in every mode; bank preview
+/// disables it as on the Grid.
+#[test]
+fn the_gig_scene_badge_opens_the_scene_list() {
+    let mut snapshot = rich();
+    snapshot.footswitch_mode = Some(FootswitchMode::Preset);
+    let mut ui = ui_with(snapshot.clone());
+    swipe_up_to_gig(&mut ui);
+    activate(&mut ui, Control::SceneMenu);
+    assert!(ui.scene_menu);
+    assert_eq!(
+        activate(&mut ui, Control::SelectScene(scene(5))),
+        vec![UiCommand::SelectScene { scene: scene(5) }]
+    );
+    assert!(!ui.scene_menu);
+    snapshot.bank_preview_active = true;
+    ui.set_snapshot(snapshot).unwrap();
+    assert_eq!(region(&ui, Control::SceneMenu), Some(false));
 }

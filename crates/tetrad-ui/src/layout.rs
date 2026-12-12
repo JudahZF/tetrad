@@ -174,14 +174,6 @@ pub(crate) enum Look {
         /// Label font: `BODY` in lists; the ⋮ main menu uses `MEDIUM` (seen on the QC).
         font: Font,
     },
-    /// Boxed list row with optional leading hue, trailing value and chevron.
-    Row {
-        hue: Option<Rgb>,
-        icon: Option<Icon>,
-        value: String,
-        chevron: bool,
-        selected: bool,
-    },
     Switch {
         on: Option<bool>,
     },
