@@ -8,6 +8,10 @@ Updates (on 0.1.0-alpha.8 and earlier, both are in System). They update differen
 | **Tetrad Updates** | UPDATE TETRAD (blue) | Tetrad: its binary and launcher scripts on p4 | CorOS, the boot hook, your presets |
 | **CorOS Updates** | DOWNLOAD COROS, UPDATE COROS (black) | CorOS: the other root partition | Tetrad, the boot hook, your SSH keys |
 
+Each page shows the version of the other one too: CorOS Updates names the Tetrad that stays, and
+Tetrad Updates shows the running CorOS. A note on CorOS Updates says what the next boots start
+(see [First boot of the new CorOS](#first-boot-of-the-new-coros)).
+
 See [Tetrad updates](#tetrad-updates) for the Tetrad page. The rest of this file is about CorOS.
 
 Tetrad can download and install a CorOS update on the unit, with no computer. The install keeps

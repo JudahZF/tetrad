@@ -642,7 +642,7 @@ pub enum SettingsPage {
     MidiPedals,
     AboutContact,
     DeviceInformation,
-    SendReport,
+    SupportFile,
     Diagnostics,
     Licenses,
 }
@@ -710,7 +710,7 @@ impl SettingsGroup {
             Self::Support => &[
                 AboutContact,
                 DeviceInformation,
-                SendReport,
+                SupportFile,
                 Diagnostics,
                 Licenses,
             ],
@@ -806,7 +806,7 @@ impl SettingsPage {
             Self::MidiPedals => "MIDI Pedals",
             Self::AboutContact => "About and Contact",
             Self::DeviceInformation => "Device Information",
-            Self::SendReport => "Send Report",
+            Self::SupportFile => "Support File",
             Self::Diagnostics => "Diagnostics",
             Self::Licenses => "3rd Party Licenses",
         }
@@ -955,7 +955,7 @@ impl SettingsPage {
             | Self::BootSelector
             | Self::Ssh
             | Self::ExtensionSettings
-            | Self::SendReport
+            | Self::SupportFile
             | Self::GlobalBypass
             | Self::AboutContact
             | Self::DeviceInformation

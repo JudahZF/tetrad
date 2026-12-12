@@ -18,14 +18,16 @@ const QR_QUIET: u32 = 4;
 pub(super) const HELP: &str = "Scan the code, or open the address in a browser on the same \
     Wi-Fi network and enter the PIN. The page manages IRs, mappings, footswitch layouts, backups, \
     themes and extensions. Plain HTTP: turn Remote off on networks you do not trust.";
-/// Send Report (owned; stock uploads the logs, Tetrad never does): the support file
-/// (docs/support.md) comes from the Remote page instead.
-pub(super) const SEND_REPORT_HELP: &str = "For a bug report, open the address in a browser on \
-    the same Wi-Fi network, enter the PIN and tap Support file at the top. Send that file \
-    with your report. It holds no passwords, tokens or presets.";
+/// Support File (owned; stock Send Report uploads the logs, Tetrad never does): the support
+/// file (docs/support.md) comes from the Remote page instead. Cortex Control's log request and
+/// its gain calibration are refused (README "Known gaps"), so the help says so.
+pub(super) const SUPPORT_FILE_HELP: &str = "Tetrad sends no reports. For a bug report, open \
+    the address in a browser on the same Wi-Fi network, enter the PIN and tap Support file at \
+    the top. Send that file with your report. It holds no passwords, tokens or presets. \
+    Cortex Control cannot get the logs or calibrate the gain: use this file instead.";
 
 /// `body` is the settings content under the page title; `help` follows the rows. The Remote
-/// page also shows the Show PIN in menu switch and the last upload status; Send Report (the
+/// page also shows the Show PIN in menu switch and the last upload status; Support File (the
 /// support file is downloaded here) does not. While Remote runs on Wi-Fi, the address and the
 /// PIN share one block with the QR code at its right.
 pub(super) fn layout(ui: &UiState, l: &mut Layout, body: Rect, help: &str, remote_page: bool) {

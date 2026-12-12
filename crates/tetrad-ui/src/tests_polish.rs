@@ -109,3 +109,19 @@ fn grid_input_port_draws_the_input_gate_meter() {
     // In 2: no meter.
     assert!((203..=279).all(|y| (8..=51).all(|x| !lit(x, y))));
 }
+
+/// (O) A danger button label reads 4.5:1 on its section fill, plain and pressed, in every
+/// built-in theme. Stock danger itself reads only 2.75:1 there.
+#[test]
+fn danger_button_labels_read_on_their_fill() {
+    use crate::draw::legible_danger;
+    let stock = Palette::STOCK;
+    assert!(tetrad_theme::contrast(stock.danger, stock.section) < 3.0);
+    for theme in tetrad_theme::BUILTINS {
+        let p = theme.palette;
+        for fill in [p.section, p.section.mix(p.text, 40)] {
+            let ink = legible_danger(&p, fill);
+            assert!(tetrad_theme::contrast(ink, fill) >= 4.5, "{}", theme.id);
+        }
+    }
+}

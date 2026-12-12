@@ -24,6 +24,29 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Changed
 
+- Clearer status and help:
+  - Settings → Support → **Send Report** is now **Support File**. The page says that Tetrad
+    sends no reports, and that Cortex Control cannot get the logs or calibrate the gain
+    ([docs/support.md](docs/support.md)). The phone app's Unit row is **Support file** too.
+  - The DSP error dialog no longer asks for a crash report. It names Settings → Support →
+    Support File. In the Corrupt Neural Capture dialog, the disabled SEND REPORT is now
+    **SUPPORT FILE**, which opens that page.
+  - CorOS Updates names the Tetrad version that stays, and says that the next boot starts stock
+    CorOS once, then Tetrad. Tetrad Updates shows the running CorOS version
+    ([docs/updates.md](docs/updates.md)).
+  - The Grid ⋮ item is **Mappings and MIDI Out**. Its Footswitches row opens the Custom mode on
+    THIS PRESET, page 1, where the footswitch MIDI Out lists are. The caption and the note of a
+    mapping say if you must save the preset or if the unit saved it at once
+    ([docs/mappings.md](docs/mappings.md)).
+  - The block list says how many plugin models it hid because the unit has no licence for
+    them, and how to get one. The models stay hidden.
+  - When a preset loads, a message names each slot that plays the stock block because its
+    extension DSP block is not installed or its extension is off, and the extension to install
+    or turn on ([docs/extensions.md](docs/extensions.md#dsp-blocks)).
+  - Danger buttons, such as REMOVE and PAGE OFF, draw their label lighter, so it reads 4.5:1 on
+    their grey. Themes and their colours do not change ([docs/themes.md](docs/themes.md#rules)).
+  - Phone app: Connect says what Wi-Fi and the demo can do. Rig and Unit show the unit, the
+    transport and whether the Grid edits the unit live. The demo shows as the demo.
 - Device blocks now use original Tetrad vector icons on a 24 px grid instead of stock-matched
   redraws.
 - `tetrad-usb bootstrap` (first-time stock CorOS USB install) is now behind the optional

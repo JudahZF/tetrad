@@ -36,7 +36,8 @@ const FILLS: [(Role, [f32; 3]); 7] = [
 
 /// The other pairs the screens draw: button labels on the action fill, Grid cables on the
 /// canvas, error text, danger
-/// button labels on section grey (2.5:1: stock's own REMOVE reads 2.75:1), and
+/// button labels on section grey (2.5:1: stock's own REMOVE reads 2.75:1; the UI draws the label
+/// lighter until it reads 4.5:1, `tetrad_ui::draw::legible_danger`), and
 /// `onAccent`, the ink of every bright fill (accent, badges, the selected paste row, the
 /// error card between text and danger, the muted stomp fallback).
 const PAIRS: [(Role, Role, f32); 9] = [
