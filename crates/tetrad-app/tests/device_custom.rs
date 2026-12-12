@@ -206,6 +206,96 @@ fn old_footswitch_mappings_move_to_the_custom_mode() {
     assert_eq!(preset_a(&device), [(scene, Some(ModeKind::OnPress))]);
 }
 
+/// Fixed Controls in Custom Mode: on for a new unit, which then keeps the choice. A unit with a
+/// Custom layout but no mode file, or a mode file from before the setting, keeps them off: its
+/// Down, Tap and Up play as before. A stored choice stays, and an older file is not rewritten.
+#[test]
+fn fixed_controls_are_on_for_a_new_unit_only() {
+    let start = |files: &MemFiles| {
+        let media = Media::new([("Light", light_preset(&STOCK.specs(), 2))]);
+        let (mut device, _log, _media) = boot_with_files(media, files.clone());
+        settle(&mut device);
+        device.state().performance.footswitch.custom_fixed
+    };
+    let stored = |files: &MemFiles| {
+        let bytes = files.get(custom::ACTIVE_FILE).expect("the mode file");
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["customFixedControls"].clone()
+    };
+    let layout = r#"{"format":2,"slots":[
+        {"page":0,"slot":8,"actions":[{"action":{"kind":"system","action":"tuner"}}]}
+    ]}"#;
+
+    let new = MemFiles::default();
+    assert!(start(&new));
+    assert_eq!(stored(&new), true);
+    // The layout that a new unit saves later does not change the choice.
+    new.put(custom::LAYOUT_FILE, layout);
+    assert!(start(&new));
+
+    let laid_out = MemFiles::default();
+    laid_out.put(custom::LAYOUT_FILE, layout);
+    assert!(!start(&laid_out));
+    assert_eq!(stored(&laid_out), false);
+
+    let older = MemFiles::default();
+    let file = r#"{"format":1,"doublePressMs":250}"#;
+    older.put(custom::ACTIVE_FILE, file);
+    assert!(!start(&older));
+    assert_eq!(older.get(custom::ACTIVE_FILE).unwrap(), file.as_bytes());
+
+    let chosen = MemFiles::default();
+    chosen.put(custom::LAYOUT_FILE, layout);
+    chosen.put(
+        custom::ACTIVE_FILE,
+        r#"{"format":1,"customFixedControls":true}"#,
+    );
+    assert!(start(&chosen));
+}
+
+/// A stored Stomp hybrid from stock CorOS plays its rows as stock: A–D toggle the preset's
+/// Stomp assignments, E–H select scenes, and the UI shows the hybrid with its Stomp row. Only
+/// stock Stomp mode is the Custom mode.
+#[test]
+fn a_stored_stomp_hybrid_plays_its_stock_rows() {
+    let (mut device, _media) = boot();
+    device.push(Event::Action(Action::SetMode(FootswitchMode::Stomp)));
+    settle(&mut device);
+    let bypass = SlotAction::Block {
+        position: GridPosition::new(0, 2).unwrap(),
+        target: BlockTarget::Bypass,
+    };
+    edit_a(&mut device, 0, ActionEdit::Set(bypass));
+    device.push(Event::Action(Action::SetAllowedModes(vec![
+        FootswitchMode::StompScene,
+        FootswitchMode::Preset,
+    ])));
+    settle(&mut device);
+    assert!(!device.state().performance.footswitch.custom);
+    let start = bypassed(&device);
+    switch_a(&mut device, 1);
+    switch_a(&mut device, 0);
+    assert_eq!(bypassed(&device), !start, "A plays the stock stomp");
+    let e = Element::all().nth(5).unwrap();
+    for value in [1, 0] {
+        device.push(Event::Hal(HalEvent::Stomp { element: e, value }));
+        settle(&mut device);
+    }
+    let scene = device.state().current.as_ref().unwrap().deployment.scene();
+    assert_eq!(scene.index(), 4, "E selects scene E");
+    let snapshot = device.bridges().ui.view().snapshot();
+    assert_eq!(
+        snapshot.footswitch_mode,
+        Some(tetrad_ui::FootswitchMode::Hybrid)
+    );
+    assert_eq!(
+        (snapshot.hybrid.upper, snapshot.hybrid.lower),
+        (
+            tetrad_ui::FootswitchMode::Stomp,
+            tetrad_ui::FootswitchMode::Scene
+        )
+    );
+}
+
 /// Without the layout file, the layout of the old Custom Footswitch Mode extension (the one
 /// the old mode file names) moves to it at the start, and plays.
 #[test]

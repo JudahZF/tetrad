@@ -382,22 +382,21 @@ fn unlicensed_plugins(state: &State) -> BTreeSet<u32> {
 }
 
 /// tetrad-core mode → mode chip and hybrid rows. Hybrid rows: first named mode on the upper
-/// row (A–D), second on the lower row (E–H) (stock `0x65dbcc`, `0x678304`).
-/// A stored mode as the UI shows it. Stock Stomp mode, and a stored Stomp hybrid, play as
-/// Custom (`custom::plays_custom`).
-fn view_mode(mode: CoreMode) -> (FootswitchMode, Option<HybridRows>) {
-    use FootswitchMode::{Custom, Preset, Scene};
+/// row (A–D), second on the lower row (E–H) (stock `0x65dbcc`, `0x678304`). Stock Stomp mode
+/// plays as Custom (`custom::plays_custom`); a stored Stomp hybrid keeps its stock Stomp row.
+pub(super) fn view_mode(mode: CoreMode) -> (FootswitchMode, Option<HybridRows>) {
+    use FootswitchMode::{Custom, Preset, Scene, Stomp};
     let rows = |upper, lower| (FootswitchMode::Hybrid, Some(HybridRows { upper, lower }));
     match mode {
         CoreMode::Preset => (Preset, None),
         CoreMode::Scene => (Scene, None),
+        CoreMode::Stomp => (Custom, None),
         CoreMode::PresetScene => rows(Preset, Scene),
         CoreMode::ScenePreset => rows(Scene, Preset),
-        CoreMode::Stomp
-        | CoreMode::PresetStomp
-        | CoreMode::SceneStomp
-        | CoreMode::StompPreset
-        | CoreMode::StompScene => (Custom, None),
+        CoreMode::PresetStomp => rows(Preset, Stomp),
+        CoreMode::SceneStomp => rows(Scene, Stomp),
+        CoreMode::StompPreset => rows(Stomp, Preset),
+        CoreMode::StompScene => rows(Stomp, Scene),
     }
 }
 
