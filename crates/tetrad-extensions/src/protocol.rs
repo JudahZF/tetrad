@@ -153,7 +153,7 @@ pub enum Operation {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum HostMessage {
-    /// Starts the read/register-only activation phase. Sent once, first.
+    /// Starts registration. Setup can reserve resources but cannot call the device.
     Activate {
         protocol: u32,
         extension: ExtensionInfo,
@@ -185,7 +185,7 @@ pub enum RunnerMessage {
     Activated {
         registrations: Registrations,
     },
-    /// A host call. `scope` is `None` for read-only activation-context calls.
+    /// A host call. The host rejects calls without an active handler scope.
     Request {
         id: u64,
         scope: Option<u64>,
