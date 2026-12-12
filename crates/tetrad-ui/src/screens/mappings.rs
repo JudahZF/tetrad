@@ -304,7 +304,12 @@ fn list(ui: &UiState, l: &mut Layout) {
         1 => "1 mapping".to_owned(),
         count => format!("{count} mappings"),
     };
-    let text = format!("{owner} · {count}");
+    // (O) Where an edit is kept: a preset row needs a preset save, a global row is saved at once.
+    let kept = match tab {
+        MappingScope::Preset => "save the preset to keep changes",
+        MappingScope::Global => "saved on the unit at once",
+    };
+    let text = format!("{owner} · {count} · {kept}");
     let width = CAPTION.width(&text).ceil() as u32 + 8;
     l.text(
         Rect::new(16, 56, width, 32),
@@ -345,11 +350,14 @@ fn list(ui: &UiState, l: &mut Layout) {
     l.scroll(ListId::Mappings, LIST, content, offset, |l, top| {
         if link {
             let bounds = Rect::new(LIST.x, top, LIST.width, ROW);
-            let open = Control::Custom(CustomControl::Edit);
+            let open = Control::Mapping(MappingControl::Footswitches);
             l.control(bounds, open, true, "FOOTSWITCHES", Look::Area);
             let icon = Rect::new(bounds.x + 12, bounds.y, 40, ROW);
             glyph(l, icon, Icon::Footswitch, IconSize::Medium, p.accent);
-            let text = ("Footswitches", "Their actions are on the Custom mode page");
+            let text = (
+                "Footswitches and their MIDI Out",
+                "Custom mode, THIS PRESET, page 1: Stomp blocks and Send MIDI",
+            );
             lines(
                 l,
                 bounds,
@@ -469,10 +477,10 @@ fn detail(ui: &UiState, l: &mut Layout, row: &MappingRow) {
         None => {
             let note = match scope {
                 MappingScope::Preset => {
-                    "Saved in this preset. Block actions are always per preset."
+                    "Part of this preset: save the preset to keep it. Block actions are always per preset."
                 }
                 MappingScope::Global => {
-                    "Saved for all presets. A preset mapping with the same trigger wins."
+                    "Saved on the unit at once, for all presets. A preset mapping with the same trigger wins."
                 }
             };
             l.text(footer, note, CAPTION, p.faint, Align::Left);
@@ -1309,6 +1317,20 @@ impl UiState {
             }
             // The detail page of the new row opens when it becomes the focus.
             C::Add => return send(MappingCommand::Add(scope)),
+            C::Footswitches => {
+                let Some(custom) = &self.snapshot.custom else {
+                    return Vec::new();
+                };
+                let scope = match custom.preset_slots {
+                    Some(_) => LayoutScope::Preset,
+                    None => LayoutScope::Global,
+                };
+                self.custom_edit = crate::state::CustomEdit {
+                    scope,
+                    ..Default::default()
+                };
+                return self.navigate(Screen::CustomMode);
+            }
             C::Open(index) => {
                 let rows = self.snapshot.mappings.rows(scope);
                 self.mappings = MappingsPage {
@@ -1406,7 +1428,7 @@ impl UiState {
                 }
                 None => Vec::new(),
             },
-            C::Tab(_) | C::Add | C::Open(_) => Vec::new(),
+            C::Tab(_) | C::Add | C::Open(_) | C::Footswitches => Vec::new(),
         }
     }
 
@@ -1769,6 +1791,30 @@ pub(crate) mod tests {
         with_mappings(&mut ui, added);
         assert_eq!(ui.mappings.detail, Some(MappingId::Tetrad(2)));
         assert!(shown(&ui, map(MappingControl::Learn)));
+    }
+
+    /// (O) The Footswitches row of THIS PRESET opens the Custom editor where stock Preset MIDI
+    /// Out keeps the footswitch lists: THIS PRESET, page 1, whatever page plays.
+    #[test]
+    fn the_footswitches_row_opens_this_preset_page_one() {
+        let mut ui = page(sample());
+        let custom = crate::CustomModeView {
+            pages: 4,
+            page: 2,
+            preset_slots: Some(vec![Default::default(); 4]),
+            ..Default::default()
+        };
+        let snapshot = UiSnapshot {
+            custom: Some(std::sync::Arc::new(custom)),
+            ..ui.snapshot().clone()
+        };
+        ui.set_snapshot(snapshot).expect("valid snapshot");
+        activate(&mut ui, map(MappingControl::Footswitches));
+        assert_eq!(ui.stack.last(), Some(&Screen::CustomMode));
+        assert_eq!(
+            (ui.custom_edit.scope, ui.custom_edit.page),
+            (LayoutScope::Preset, 0)
+        );
     }
 
     /// A row opens its detail page; the trash removes it and returns to the list, and Back

@@ -1,9 +1,16 @@
 # Mappings
 
 Mappings is one page for everything that a pedal, a MIDI message or an extension does on your
-Quad Cortex. Open it from the Grid: **⋮ → Mappings**. In Tetrad it replaces the stock **Preset
-MIDI Out** item. The footswitches are on the [Custom mode](footswitch-modes.md) page: the
-**Footswitches** row at the top of THIS PRESET opens it.
+Quad Cortex. Open it from the Grid: **⋮ → Mappings and MIDI Out**. In Tetrad it replaces the
+stock **Preset MIDI Out** item. The footswitches are on the [Custom mode](footswitch-modes.md)
+page: the **Footswitches and their MIDI Out** row at the top of THIS PRESET opens THIS PRESET,
+page 1, where the preset's Stomp blocks and footswitch MIDI Out lists are.
+
+| Stock Preset MIDI Out | In Tetrad |
+| --- | --- |
+| ON PRESET LOAD MESSAGE | Mappings: a **Preset loaded → Send MIDI** row in THIS PRESET |
+| EXP 1, EXP 2 | Mappings: an **EXP → Send MIDI** row in THIS PRESET |
+| Footswitches A–H | Custom mode, THIS PRESET, page 1: a **Send MIDI** action on the switch |
 
 <p align="center">
   <img src="images/mappings.png" width="600" alt="The Mappings page: the footswitch and expression pedal assignments of a preset">
@@ -23,7 +30,8 @@ The page has two tabs:
 - Block actions are always saved in the preset, because each preset has its own blocks.
 - When a preset mapping and a global mapping have the same trigger, only the preset mapping runs.
 - A preset mapping is part of the preset. Save the preset to keep it, as for any other edit.
-  Global mappings are saved at once.
+  Global mappings are saved on the unit at once. The caption under the tabs and the note under
+  a mapping say which one applies.
 
 ## Add or change a mapping
 

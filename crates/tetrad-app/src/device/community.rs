@@ -35,6 +35,63 @@ pub struct Source {
     pub ir: qcdsp::Block,
 }
 
+/// The installation key (`owner/repo:extension.id`) of a block key ([`Source::key`]).
+fn installation_key(key: &str) -> Option<&str> {
+    let colon = key.find(':')?;
+    let slash = key[colon..].find('/')?;
+    Some(&key[..colon + slash])
+}
+
+/// (O) What a load says when community blocks of the preset are not installed or their
+/// extension is off, so their slots play the stock placeholder: a short toast and a notice with
+/// each slot and block. `owner` gives the name of an installed extension and whether it is on.
+/// A block of an extension that is on says nothing: it can still be building, and the
+/// extension's page shows why a block is not ready.
+pub fn missing_warning(
+    missing: &[tetrad_preset::community::Missing],
+    owner: impl Fn(&str) -> Option<(String, bool)>,
+) -> Option<(String, String)> {
+    let mut slots = Vec::new();
+    let mut steps: Vec<String> = Vec::new();
+    for block in missing {
+        let installation = installation_key(&block.key).unwrap_or(&block.key);
+        let (step, state) = match owner(installation) {
+            Some((_, true)) => continue,
+            Some((name, false)) => (format!("turn on {name}"), "off"),
+            None => {
+                let id = installation
+                    .split_once(':')
+                    .map_or(installation, |(_, id)| id);
+                (format!("install {id}"), "not installed")
+            }
+        };
+        if !steps.contains(&step) {
+            steps.push(step);
+        }
+        let slot = format!("slot {}", block.column + 1);
+        slots.push((block.row + 1, slot, format!("{} ({state})", block.key)));
+    }
+    let place = match slots.as_slice() {
+        [] => return None,
+        [(row, slot, _)] => format!("Row {row} {slot} plays"),
+        many => format!("{} slots play", many.len()),
+    };
+    let steps = match steps.as_slice() {
+        [one] => one.clone(),
+        [first, second] => format!("{first} and {second}"),
+        _ => "install or turn on their extensions".to_owned(),
+    };
+    let toast = format!("{place} the stock block: {steps} in Extensions");
+    let blocks: Vec<String> = (slots.iter())
+        .map(|(row, slot, block)| format!("row {row} {slot}: {block}"))
+        .collect();
+    let notice = format!(
+        "extension DSP blocks missing, the stock placeholder plays: {}",
+        blocks.join("; ")
+    );
+    Some((toast, notice))
+}
+
 /// The result of one source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
@@ -475,8 +532,43 @@ mod tests {
     use std::path::PathBuf;
 
     use qc_format::diff::{DiffFile, DiffRecord};
+    use tetrad_preset::community::Missing;
 
     use super::*;
+
+    /// A preset with a block of a missing or disabled extension names the slot and what to
+    /// do; a block of an extension that is on (still building) says nothing.
+    #[test]
+    fn missing_blocks_name_the_slot_and_the_extension() {
+        let missing = |row, column, key: &str| Missing {
+            row,
+            column,
+            key: key.into(),
+        };
+        let owner = |key: &str| match key {
+            "acme/blocks:acme.drive" => Some(("Acme Drive".to_owned(), false)),
+            "acme/blocks:acme.nam" => Some(("NAM".to_owned(), true)),
+            _ => None,
+        };
+        let one = [missing(0, 2, "acme/blocks:acme.drive/sat")];
+        let (toast, notice) = missing_warning(&one, owner).unwrap();
+        assert_eq!(
+            toast,
+            "Row 1 slot 3 plays the stock block: turn on Acme Drive in Extensions"
+        );
+        assert!(notice.contains("row 1 slot 3: acme/blocks:acme.drive/sat (off)"));
+        let two = [
+            missing(0, 2, "acme/blocks:acme.drive/sat"),
+            missing(1, 0, "other/repo:other.fuzz/fuzz"),
+            missing(2, 0, "acme/blocks:acme.nam/model#Plexi"),
+        ];
+        let (toast, _) = missing_warning(&two, owner).unwrap();
+        assert_eq!(
+            toast,
+            "2 slots play the stock block: turn on Acme Drive and install other.fuzz in Extensions"
+        );
+        assert_eq!(missing_warning(&two[2..], owner), None);
+    }
 
     /// The stock Volume framework from `QC_CORPUS_DIR` (docs/development.md, "Corpus tests"),
     /// with the kernel map that arena blocks need. `None` without it.

@@ -45,6 +45,19 @@ export const FEATURE_NAMES: Record<Feature, string> = {
   "extension-messages": "extension messages",
 };
 
+export const TRANSPORT_NAMES: Record<Transport, string> = {
+  bluetooth: "Bluetooth (experimental)",
+  wifi: "Wi-Fi Remote",
+  demo: "Demo",
+};
+
+/** One line for the connection: the unit, the transport, and whether the Grid edits the unit live. */
+export function connectionLine(client: Pick<UnitClient, "name" | "transport" | "has">): string {
+  if (client.transport === "demo") return "Demo unit in the app · no Quad Cortex is connected";
+  const grid = client.has("preset") ? "live Grid editing" : "no Grid editing";
+  return `${client.name} · ${TRANSPORT_NAMES[client.transport]} · ${grid}`;
+}
+
 export class UnitError extends Error {
   constructor(
     message: string,

@@ -289,8 +289,14 @@ fn main_menu(ui: &UiState, l: &mut Layout, _anchor: Option<Rect>) {
             Icon::Swap,
             idle,
         ),
-        // Owned (Tetrad): Mappings in place of stock Preset MIDI Out.
-        item(MenuAction::Mappings, "Mappings".into(), Icon::Midi, true),
+        // Owned (Tetrad): Mappings in place of stock Preset MIDI Out. The label names MIDI Out
+        // so that a stock user finds it.
+        item(
+            MenuAction::Mappings,
+            "Mappings and MIDI Out".into(),
+            Icon::Midi,
+            true,
+        ),
         item(
             MenuAction::ToggleFavorite,
             if s.favorite {
@@ -890,9 +896,10 @@ fn global_eq_inhibited(l: &mut Layout, global_eq: bool, input_gate: bool) {
 /// "Corrupt Neural Capture" (`0x2b0cf8`, text `0x54663c`): an 800 × 480 veil (0.7), a
 /// `#121212` panel 419 × 416 at (190, 32), the title (Medium 20 px) in a 419 × 82 header,
 /// the body (Medium 16 px) over 225 px from y 82, CANCEL and SEND REPORT (`#1A3AF8`)
-/// 157 × 45 at (48, 339) and (213, 339). SEND REPORT is enabled only online (`0x2b13b8`);
-/// Tetrad has no report service, so it stays disabled. Owned: the stock rich text
-/// (`<b>%1</b>`) as three paragraphs, the names in Medium.
+/// 157 × 45 at (48, 339) and (213, 339). Stock enables SEND REPORT only online (`0x2b13b8`).
+/// Owned: Tetrad sends no reports, so the blue button is SUPPORT FILE and opens Settings →
+/// Support → Support File; the stock rich text (`<b>%1</b>`) shows as three paragraphs, the
+/// names in Medium.
 fn corrupt_captures(l: &mut Layout, names: &[String]) {
     let p = l.palette;
     let (color, alpha) = crate::layout::LOADING_VEIL;
@@ -929,17 +936,21 @@ fn corrupt_captures(l: &mut Layout, names: &[String]) {
         "CANCEL",
         ButtonStyle::Secondary,
     );
-    let report = at(213, 339, 157, 45);
-    l.panel(report, p.action, RADIUS, None);
+    let support = at(213, 339, 157, 45);
+    l.panel(support, p.action, RADIUS, None);
     l.control(
-        report,
+        support,
         Control::Dialog(DialogButton::Primary),
-        false,
-        "SEND REPORT",
+        true,
+        SUPPORT_FILE,
         Look::Area,
     );
-    l.text(report, "SEND REPORT", BODY_BOLD, p.faint, Align::Center);
+    l.text(support, SUPPORT_FILE, BODY_BOLD, p.text, Align::Center);
 }
+
+/// (O) The button that replaces stock SEND REPORT: Tetrad sends no reports, and the support
+/// file is on Settings → Support → Support File.
+const SUPPORT_FILE: &str = "SUPPORT FILE";
 
 /// DSPErrorDialog (ctor `0x6c6248`), above every other layer: an 800 × 480 `#323232` veil
 /// (0.7), a `#FE5948` card 568 × 275 at (116, 103) with radius 10, black text: the title
@@ -965,9 +976,10 @@ fn dsp_error(ui: &UiState, l: &mut Layout) {
         p.on_accent,
         Align::Center,
     );
+    // Owned: stock asks for a crash report, which Tetrad never sends.
     let body = format!(
-        "Your {} experienced an unexpected problem. If you continue to experience this, please \
-         send a crash report to help us diagnose the issue.",
+        "Your {} experienced an unexpected problem. If it happens again, get the support file \
+         in Settings → Support → Support File and send it with your bug report.",
         super::product_name(ui.snapshot.mini)
     );
     let height = (wrap(&body, MEDIUM, 488.0).len() as u32 * MEDIUM.size.line_px()).min(162);

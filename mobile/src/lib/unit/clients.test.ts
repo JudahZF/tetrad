@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Reassembler, frames } from "@/lib/link/frames";
 import { type Header, type Json, decode, encode } from "@/lib/link/message";
 import type { LinkPort } from "@/lib/link/session";
-import { type UnitEvent, sendFile } from "./client";
+import { type UnitEvent, connectionLine, sendFile } from "./client";
 import { demoFootswitch } from "@/lib/demo/data";
 import { DemoClient } from "./demo";
 import { LinkClient } from "./link";
@@ -265,5 +265,16 @@ describe("demo unit", () => {
     await demo.presetEdit(preset.loadId, { kind: "bypass", at: { row: 0, column: 0 }, bypass: true });
     await expect(demo.presetEdit(preset.loadId, { kind: "scene", scene: 1 })).rejects.toThrow(/changed/);
     await demo.close();
+  });
+});
+
+describe("connection line", () => {
+  it("names the unit, the transport and live Grid editing, and never shows the demo as a unit", () => {
+    const { fetchFn } = fakeFetch(() => ({ json: {} }));
+    expect(connectionLine(new RemoteClient("192.168.1.20", "0427", fetchFn))).toBe("192.168.1.20 · Wi-Fi Remote · no Grid editing");
+    expect(connectionLine({ name: "Quad Cortex 1FEB", transport: "bluetooth", has: () => true })).toBe(
+      "Quad Cortex 1FEB · Bluetooth (experimental) · live Grid editing",
+    );
+    expect(connectionLine(new DemoClient())).toMatch(/^Demo unit in the app/);
   });
 });

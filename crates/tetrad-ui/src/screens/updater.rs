@@ -112,9 +112,17 @@ pub(super) fn page(u: &UpdaterView) -> Page {
 
 /// The whole page panel: the state title replaces the page name, as in stock. Settings
 /// frame look (settings spec §1): 20 px regular title, white help text, inset buttons.
+/// Owned: a note above the buttons names the Tetrad that stays and what the next boots start.
 pub(super) fn layout(ui: &UiState, l: &mut Layout, pane: Rect) {
     let page = page(&ui.snapshot.updater);
     let (x, y) = draw(l, pane, &page, ButtonStyle::Inset);
+    let p = l.palette;
+    l.paragraph(
+        Rect::new(pane.x, y - 62, pane.width, 56),
+        coros_note(&ui.snapshot.tetrad_update.current_version),
+        CAPTION,
+        p.muted,
+    );
     if page.changelog {
         l.button(
             Rect::new(x, y, 219, 45),
@@ -168,19 +176,33 @@ fn draw(l: &mut Layout, pane: Rect, page: &Page, style: ButtonStyle) -> (i32, i3
     (pane.x + 235, y)
 }
 
+/// Owned (Tetrad): what a CorOS update does to Tetrad and to the next boots
+/// (docs/updates.md "First boot of the new CorOS").
+fn coros_note(tetrad: &str) -> String {
+    let tetrad = match tetrad {
+        "" => "Tetrad".to_owned(),
+        version => format!("Tetrad {version}"),
+    };
+    format!(
+        "Updates CorOS only. {tetrad} stays. After the install the unit restarts and starts \
+         stock CorOS once, then Tetrad if Tetrad supports the new CorOS."
+    )
+}
+
 /// Owned (Tetrad): what the Update channel buttons say. Shown on the page, under the text.
 const CHANNEL_HELP: &str = "Update channel. Stable: tested releases. Nightly: the newest \
     build of main, not tested. A nightly can have bugs that stop the sound.";
 
 /// Owned (Tetrad): what the Tetrad Updates page shows. It names Tetrad in every title and
-/// button, and says that CorOS does not change.
-pub(super) fn tetrad_page(u: &TetradUpdateView) -> Page {
+/// button, and says that CorOS (`coros`, the running version) does not change.
+pub(super) fn tetrad_page(u: &TetradUpdateView, coros: &str) -> Page {
     use TetradUpdateState as S;
     let current = if u.current_version.is_empty() {
         "-"
     } else {
         u.current_version.as_str()
     };
+    let coros = if coros.is_empty() { "-" } else { coros };
     let check = Some((
         "CHECK TETRAD",
         Control::TetradUpdate(TetradUpdateCommand::Check),
@@ -211,7 +233,9 @@ pub(super) fn tetrad_page(u: &TetradUpdateView) -> Page {
     match &u.state {
         S::Idle => page(
             "Tetrad Updates",
-            format!("Your Quad Cortex is currently running\nTetrad: {current}\n\n{only_tetrad}"),
+            format!(
+                "Your Quad Cortex is currently running\nTetrad: {current}\nCorOS: {coros}\n\n{only_tetrad}"
+            ),
             check,
         ),
         S::Checking => page(
@@ -221,7 +245,7 @@ pub(super) fn tetrad_page(u: &TetradUpdateView) -> Page {
         ),
         S::UpToDate => page(
             "Tetrad is up to date",
-            format!("Tetrad {current} is the newest release.\n\n{only_tetrad}"),
+            format!("Tetrad {current} is the newest release.\nCorOS: {coros}\n\n{only_tetrad}"),
             check,
         ),
         S::Available { version, usb } => page(
@@ -278,7 +302,8 @@ pub(super) fn tetrad_page(u: &TetradUpdateView) -> Page {
 /// help above them.
 pub(super) fn tetrad_layout(ui: &UiState, l: &mut Layout, pane: Rect) {
     let view = &ui.snapshot.tetrad_update;
-    let (x, y) = draw(l, pane, &tetrad_page(view), ButtonStyle::Primary);
+    let coros = &ui.snapshot.updater.current_version;
+    let (x, y) = draw(l, pane, &tetrad_page(view, coros), ButtonStyle::Primary);
     let p = l.palette;
     l.paragraph(
         Rect::new(pane.x, y - 50, pane.width, 44),
@@ -456,7 +481,7 @@ mod tests {
             },
         ];
         for state in states {
-            let page = tetrad_page(&view(state.clone(), true));
+            let page = tetrad_page(&view(state.clone(), true), "4.1.1");
             assert!(page.title.contains("Tetrad"), "{state:?}");
             if let Some((label, _)) = page.button {
                 assert!(label.ends_with("TETRAD"), "{state:?}");
@@ -464,13 +489,16 @@ mod tests {
             let coros = page.button.map(|(_, c)| matches!(c, Control::Updater(_)));
             assert_ne!(coros, Some(true), "{state:?}");
         }
-        let available = tetrad_page(&view(
-            S::Available {
-                version: "0.2.0".into(),
-                usb: false,
-            },
-            true,
-        ));
+        let available = tetrad_page(
+            &view(
+                S::Available {
+                    version: "0.2.0".into(),
+                    usb: false,
+                },
+                true,
+            ),
+            "4.1.1",
+        );
         assert_eq!(
             available.button,
             Some((
@@ -478,9 +506,20 @@ mod tests {
                 Control::TetradUpdate(TetradUpdateCommand::Install)
             ))
         );
-        assert_eq!(tetrad_page(&view(installing, false)).progress, Some(0.5));
         assert_eq!(
-            tetrad_page(&view(S::Idle, false)).title,
+            tetrad_page(&view(installing, false), "4.1.1").progress,
+            Some(0.5)
+        );
+        // Each page names the other system's version, so the two never read as one.
+        assert!(
+            tetrad_page(&view(S::Idle, true), "4.1.1")
+                .body
+                .contains("CorOS: 4.1.1")
+        );
+        let note = coros_note("0.1.3");
+        assert!(note.contains("Tetrad 0.1.3 stays") && note.contains("stock CorOS once"));
+        assert_eq!(
+            tetrad_page(&view(S::Idle, false), "4.1.1").title,
             "No Internet connection"
         );
         // A release that came over USB is on the unit already: it installs offline.
@@ -488,20 +527,23 @@ mod tests {
             version: "0.2.0".into(),
             usb,
         };
-        assert_eq!(tetrad_page(&view(usb(false), false)).button, None);
+        assert_eq!(tetrad_page(&view(usb(false), false), "4.1.1").button, None);
         assert_eq!(
-            tetrad_page(&view(usb(true), false)).button,
+            tetrad_page(&view(usb(true), false), "4.1.1").button,
             available.button
         );
         // A failed USB install shows its error offline too, with no retry.
-        let failed = tetrad_page(&view(
-            S::Failed {
-                error: "bin/tetrad: the SHA-256 does not match".into(),
-                retry: None,
-                usb: true,
-            },
-            false,
-        ));
+        let failed = tetrad_page(
+            &view(
+                S::Failed {
+                    error: "bin/tetrad: the SHA-256 does not match".into(),
+                    retry: None,
+                    usb: true,
+                },
+                false,
+            ),
+            "4.1.1",
+        );
         assert_eq!(failed.title, "The Tetrad update has failed.");
         assert!(failed.body.contains("SHA-256") && failed.body.contains("over USB"));
         assert_eq!(failed.button, None);
@@ -520,7 +562,7 @@ mod tests {
             online: true,
             channel: ReleaseChannel::Stable,
         };
-        let page = tetrad_page(&older);
+        let page = tetrad_page(&older, "4.1.1");
         assert!(page.title.contains("Tetrad"));
         assert!(
             page.body.contains("0.1.1-nightly.20261112 (nightly)") && page.body.contains("0.1.0")

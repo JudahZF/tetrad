@@ -3353,7 +3353,7 @@ fn a_quarantined_capture_shows_the_corrupt_captures_dialog() {
         ui.view()
             .hit_regions()
             .iter()
-            .any(|r| r.label == "SEND REPORT")
+            .any(|r| r.label == "SUPPORT FILE")
     };
     assert!(!dialog(&device));
     device.step();

@@ -4,6 +4,7 @@ import { router } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
 import { CATEGORIES, type Slot, blockAt, liveBypass, liveValue, slotKey } from "@/lib/preset/model";
+import { connectionLine } from "@/lib/unit/client";
 import { useUnit } from "@/state/unit";
 import { BlockTile } from "@/ui/BlockTile";
 import { Grid, SceneStrip } from "@/ui/Grid";
@@ -22,12 +23,12 @@ export default function Rig() {
       <Screen title="Rig">
         <Empty
           icon="grid"
-          title="Grid editing needs a newer Tetrad"
-          detail={
+          title={client?.transport === "wifi" ? "No Grid editing over Wi-Fi" : "Grid editing needs a newer Tetrad"}
+          detail={`${client ? `${connectionLine(client)}. ` : ""}${
             client?.transport === "wifi"
-              ? "Remote over Wi-Fi does not share the preset. Grid editing works over Bluetooth with Tetrad Link protocol 2."
+              ? "Remote over Wi-Fi does not share the preset. Grid editing works over Bluetooth with Tetrad Link protocol 2. The Library, Control and Unit tabs work."
               : "This Tetrad's Bluetooth link does not share the preset yet (it needs Link protocol 2). The Library, Control and Unit tabs work."
-          }
+          }`}
         />
       </Screen>
     );
@@ -63,6 +64,9 @@ export default function Rig() {
 
   return (
     <Screen title={header} right={<Button label="Save" icon="save" kind="action" disabled={!preset.edited || sending} onPress={() => void save()} />} scroll={false}>
+      <T size={11} mono tone={client.transport === "demo" ? "warning" : "muted"} lines={1}>
+        {connectionLine(client)}
+      </T>
       <SceneStrip preset={preset} onScene={(scene) => edit({ kind: "scene", scene })} />
       <Grid
         preset={preset}
