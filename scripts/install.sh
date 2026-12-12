@@ -13,6 +13,10 @@ D=/media/p4/tetrad
 L=$D/launcher
 TOOL="sh $L/tetrad-launcher.sh"
 SCRIPTS='tetrad-launch.sh tetrad-launcher.sh tetrad-update.sh'
+# Names in $D, as case patterns: what `export-settings` leaves out (the code) and what
+# `erase-settings` keeps (the code, SSH access and the installed extensions).
+CODE='bin|launcher'
+KEEP="$CODE|ssh|ssh.json|extensions"
 # zen-rs, the old working name: its folder and the md5 of S80drvinit with its hook.
 OLD=/media/p4/zenui-rs
 OLD_HOOKED_MD5=d6bafded21b2192dc18927f575fbb742
@@ -29,6 +33,13 @@ Commands:
   disable    Stock CorOS from the next boot on (the hook stays). Restarts the unit.
   enable     Tetrad from the next boot on (adds the hook again if it is gone). Restarts.
   uninstall  Turn off Tetrad and remove the boot hook. Asks to delete /media/p4/tetrad.
+  export-settings
+             Copy Tetrad's settings, pairings and keys (/media/p4/tetrad without bin and
+             launcher) to tetrad-settings-YYYYMMDD-HHMMSS.tar here. Changes nothing.
+  erase-settings
+             Erase Tetrad's settings, pairings, keys and extension files on the unit. Keeps
+             the binary, the launcher, SSH access and the installed extensions. Asks first.
+             Restarts the unit.
 
 Options:
   --host HOST     SSH host: IP, name, user@host or ssh config alias (default: $QC_HOST)
@@ -38,7 +49,8 @@ Options:
   --binary PATH   the ARM tetrad binary (default: bin/tetrad of a release archive, else
                   dist/tetrad of qc-dev/build-arm.sh)
   --no-reboot     do not restart the unit at the end
-  --yes           uninstall: also delete /media/p4/tetrad, with no question
+  --yes           uninstall: also delete /media/p4/tetrad, with no question;
+                  erase-settings: erase with no question
   --dry-run       print the remote commands; connect to nothing
   -h, --help      show this help
 EOF
@@ -88,7 +100,7 @@ while [ $# -gt 0 ]; do
 done
 
 case $CMD in
-    install | update | status | disable | enable | uninstall) ;;
+    install | update | status | disable | enable | uninstall | export-settings | erase-settings) ;;
     '') usage >&2; exit 2 ;;
     *) die "unknown command $CMD (see --help)" ;;
 esac
@@ -422,7 +434,7 @@ EOF
         step "remove-hook" "$TOOL remove-hook"
         delete=$YES
         if [ "$YES" = 0 ] && [ "$DRY_RUN" = 0 ] && [ -t 0 ]; then
-            printf 'Also delete %s on the unit (binary, launcher, logs, boot choice)? [y/N] ' "$D"
+            printf 'Also delete %s on the unit (binary, launcher, logs, and all Tetrad settings, pairings and keys)? [y/N] ' "$D"
             read -r answer || answer=
             case $answer in y | Y | yes) delete=1 ;; esac
         fi
@@ -433,5 +445,75 @@ EOF
         else
             say "Kept $D. S80drvinit is the stock file again; without the hook nothing runs these files."
         fi
+        ;;
+    export-settings)
+        check_unit "$INSTALLED"
+        out=tetrad-settings-$(date +%Y%m%d-%H%M%S).tar
+        if [ -e "$out" ] || [ -L "$out" ]; then die "$out exists here; nothing was replaced"; fi
+        read_settings="$(cat <<EOF
+cd $D || exit 1
+set --
+for f in * .[!.]* ..?*; do
+    case \$f in $CODE) continue ;; esac
+    if [ -e "\$f" ] || [ -L "\$f" ]; then set -- "\$@" "./\$f"; fi
+done
+[ \$# -gt 0 ] || { echo 'qc: no Tetrad settings on the unit' >&2; exit 1; }
+tar -cf - "\$@"
+EOF
+)"
+        if [ "$DRY_RUN" = 1 ]; then
+            ssh_run "$read_settings"
+            say "[dry-run] the archive goes to $out (mode 600)"
+            exit 0
+        fi
+        # Only clean up a file this invocation created. Another export can
+        # pick the same name between the initial check and this open.
+        code=0
+        (
+            umask 077
+            set -C
+            exec 3>"$out"
+            ssh_run "$read_settings" </dev/null >&3 || {
+                status=$?
+                rm -f "$out"
+                exit "$status"
+            }
+        ) || code=$?
+        if [ "$code" != 0 ]; then
+            case $code in
+                255) die "export-settings: the SSH connection failed (see docs/install.md, 'SSH problems')" ;;
+                *) die "export-settings failed on the unit (exit $code); no file was kept" ;;
+            esac
+        fi
+        say "Saved $out ($(wc -c <"$out" | tr -d ' ') bytes)."
+        say "It holds your Bluetooth pairing keys, Remote keys and SSH keys. Only you can read it; keep it private."
+        ;;
+    erase-settings)
+        check_unit "$INSTALLED"
+        say "This erases in $D: themes, mappings, footswitch layouts and settings, Bluetooth"
+        say "pairings, Remote keys, extension files and data, and the update channel."
+        say "It keeps the Tetrad binary, the launcher, SSH access and the installed extensions."
+        say "Stock data (presets, IRs, captures, stock settings) does not change."
+        say "Make a copy first: scripts/install.sh export-settings"
+        if [ "$YES" = 0 ] && [ "$DRY_RUN" = 0 ]; then
+            [ -t 0 ] || die "erase-settings asks first; give --yes to erase with no question"
+            printf "Type 'erase' to erase Tetrad's settings on the unit: "
+            read -r answer || answer=
+            [ "$answer" = erase ] || die "nothing was erased"
+        fi
+        say "[1/2] Stop ZenWatchdog and the UI, so that Tetrad writes nothing meanwhile"
+        stop_ui
+        say "[2/2] Erase"
+        step "erase Tetrad's settings" "$(cat <<EOF
+cd $D || exit 1
+for f in * .[!.]* ..?*; do
+    case \$f in $KEEP) continue ;; esac
+    if [ -e "\$f" ] || [ -L "\$f" ]; then rm -rf "./\$f" || exit 1; echo "qc: removed \$f"; fi
+done
+sync
+echo 'qc: kept bin, launcher, ssh, ssh.json and extensions'
+EOF
+)"
+        say "Done. After the restart Tetrad starts with its default settings."
         ;;
 esac

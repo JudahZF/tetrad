@@ -629,6 +629,15 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
             ..RemoteView::default()
         };
     }
+    if view == "remote-restore" {
+        snapshot.remote.enabled = true;
+        snapshot.remote.restore = Some(RemoteRestore {
+            id: 1,
+            name: "QC-Backup-20261212-1200.tar.gz".into(),
+            size: "34.2 MB".into(),
+            restoring: false,
+        });
+    }
     if view == "boot-selector" {
         snapshot.boot_selector = Some(true);
     }
@@ -1195,6 +1204,10 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
                 ui.handle_input(InputEvent::PointerUp { x: 600, y: 100 });
                 map(&mut ui, MappingControl::Pick(11));
             }
+        }
+        "remote-restore" => {
+            ui.show(Screen::Settings(SettingsPage::Remote));
+            activate(&mut ui, Control::RemoteRestore);
         }
         "remote" => {
             ui.show(Screen::Settings(SettingsPage::Remote));
@@ -1947,6 +1960,7 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
         | "update-confirm"
         | "update-install"
         | "backups"
+        | "backup-restore"
         | "storage"
         | "storage-quarantine"
         | "groups"
@@ -2015,9 +2029,8 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
             menu_item(&mut ui, MenuAction::Settings);
             let page = match view {
                 "wifi" => SettingsPage::Connection,
-                "backups" | "groups" | "backup-name" | "backup-menu" | "backup-update" => {
-                    SettingsPage::Backups
-                }
+                "backups" | "groups" | "backup-name" | "backup-menu" | "backup-update"
+                | "backup-restore" => SettingsPage::Backups,
                 "storage" | "storage-quarantine" => SettingsPage::DeviceStorage,
                 "tetrad-update" | "tetrad-updating" | "tetrad-update-older" => {
                     SettingsPage::TetradUpdates
@@ -2043,11 +2056,13 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
                 "backup-name" => {
                     activate(&mut ui, Control::Backup(BackupControl::Create));
                 }
-                "backup-menu" | "backup-update" => {
+                "backup-menu" | "backup-update" | "backup-restore" => {
                     let id = ui.snapshot().backups.items[0].id;
                     activate(&mut ui, Control::Backup(BackupControl::Item(id)));
-                    if view == "backup-update" {
-                        menu_item(&mut ui, MenuAction::UpdateBackup);
+                    match view {
+                        "backup-update" => menu_item(&mut ui, MenuAction::UpdateBackup),
+                        "backup-restore" => menu_item(&mut ui, MenuAction::InstallBackup),
+                        _ => {}
                     }
                 }
                 _ => {}
@@ -2275,6 +2290,10 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
                 _ => SettingsPage::AboutContact,
             };
             ui.show(Screen::Settings(page));
+        }
+        "factory-confirm" => {
+            ui.show(Screen::Settings(SettingsPage::FactoryReset));
+            activate(&mut ui, Control::Action(DeviceAction::FactoryReset));
         }
         "recovery" | "resetting" => {
             ui.show(Screen::Recovery);

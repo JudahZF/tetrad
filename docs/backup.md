@@ -7,34 +7,86 @@ warranty ([README](../README.md#before-you-install)).
 
 | Data | Where it is | How to back it up |
 | --- | --- | --- |
-| Presets, setlists, IRs, captures, plugin presets, favourites | The stock library | A cloud backup, a Remote backup or Cortex Control (below) |
-| Tetrad's own settings: themes, mappings, footswitch layouts, extensions, Bluetooth pairings, Remote keys | `/media/p4/tetrad` | A copy over SSH (below) |
+| The stock library and settings (see below) | The stock folders in `/media/p4` | A cloud backup, a Remote backup, the Tetrad app or Cortex Control (below) |
+| Tetrad's own settings, pairings and keys | `/media/p4/tetrad` | `scripts/install.sh export-settings` over SSH (below) |
 | Everything, with CorOS | The SD card in the unit | A full image of the card (below) |
 
-The cloud, Remote and Cortex Control backups hold only the stock library. They do not hold
-Tetrad's own settings.
+## What a library backup holds
+
+A cloud backup, a Remote backup, a backup in the Tetrad app and a Cortex Control backup are the
+same stock backup set.
+
+| In the backup | Not in the backup |
+| --- | --- |
+| Presets and setlists. A preset keeps its own **THIS PRESET** mappings and its own Custom switches and pages. | Tetrad's settings: themes, **GLOBAL** mappings, the **ALL PRESETS** Custom switches, footswitch settings, extensions and their files, Bluetooth pairings, Remote keys, SSH keys and the SSH password |
+| IRs and captures (in the library database), plugin presets and favourites | Wi-Fi networks |
+| The stock settings (`ZenjackConfig.ini`: I/O, MIDI and the other device settings) | The Cortex Cloud sign-in and plugin licences |
+
+A restore replaces everything in the left column with the backup. The right column stays as it
+is.
 
 ## Back up your library
 
-Use one of these. Each makes the same stock backup set.
+Use one of these:
 
 - **Cloud.** Sign in on the unit, then open **Settings → Account → Backups**.
-- **Remote page or Tetrad app.** Open **Backup** and touch **Download backup**. The browser
-  saves `QC-Backup-YYYYMMDD-HHMM.tar.gz`. See [remote.md](remote.md#backup).
+- **Remote page.** Open **Backup** and touch **Download backup**. The browser saves
+  `QC-Backup-YYYYMMDD-HHMM.tar.gz`. See [remote.md](remote.md#backup).
+- **Tetrad app.** Open **Backup**, touch **Back up now**, then **Save to the phone**.
 - **Cortex Control.** Connect the desktop app over USB and make a backup there.
 
-To restore, use the same tool. A Remote restore asks you to touch **RESTORE** on the unit first.
+The unit keeps the packed backup of the Remote page and the Tetrad app until you touch
+**Discard**. A browser or the phone's share sheet does not tell Tetrad if you kept the file. So
+check that the file is saved, then discard the unit's copy. If it is not saved, touch **Save**
+(Remote) or **Share again** (app). The unit does not pack it again. The copy also goes when both
+Remote and Bluetooth are off.
+
+To restore, use the same tool:
+
+- A cloud restore asks first. The question names the backup and its date.
+- A Remote or app restore asks you to touch **RESTORE** on the unit. The question names the file
+  and its size. If the upload stops, touch **Discard** to clear the partial file and try again.
 
 ## Back up Tetrad's settings
 
-Turn on SSH (**Settings → Tetrad → SSH**), then run on your computer (use your unit's address):
+Turn on SSH (**Settings → Tetrad → SSH**). Then run on your computer, in a folder of the
+[release](install.md):
 
 ```sh
-(umask 077; ssh root@192.168.1.20 'tar -C /media/p4 -cf - tetrad' > "tetrad-settings-$(date +%Y%m%d-%H%M).tar")
+scripts/install.sh --host 192.168.1.20 export-settings
 ```
 
-The file holds your Bluetooth pairing keys and Remote keys. Only you can read it. Keep it
-private. Each run makes a new file, so an earlier backup stays.
+It saves `tetrad-settings-YYYYMMDD-HHMMSS.tar` in the folder you run it from. The file holds
+everything in `/media/p4/tetrad` except the Tetrad binary and the launcher (`bin` and
+`launcher`). Each run makes a new file, so an earlier copy stays. The command changes nothing on
+the unit.
+
+The file holds your Bluetooth pairing keys, Remote keys and SSH keys. Only you can read it. Keep
+it private. The Remote page and the Tetrad app never send these files.
+
+## Erase Tetrad's settings
+
+A **Factory Reset** on the unit removes the stock data only. Tetrad's own settings, pairings and
+keys in `/media/p4/tetrad` stay. To erase them too, turn on SSH and run on your computer:
+
+```sh
+scripts/install.sh --host 192.168.1.20 export-settings   # a copy first
+scripts/install.sh --host 192.168.1.20 erase-settings
+```
+
+`erase-settings` asks you to type `erase`. (Add `--yes` to skip the question.) Then it stops the
+UI, so that Tetrad writes nothing meanwhile, and restarts the unit at the end.
+
+| Erased | Kept |
+| --- | --- |
+| Themes, appearance, mappings, footswitch layouts and settings | The Tetrad binary and the `launcher` folder (boot hook, boot selector state, `launch.log`) |
+| Bluetooth pairings, Remote keys and the Remote and Bluetooth switches | SSH access: your keys, the password and the SSH switch |
+| Extension files and program data (`assets`, `program-data`), the update channel and every other file in the folder | The installed extensions and their sources (`extensions`) |
+
+After the restart Tetrad starts with its default settings. Stock data (presets, IRs, captures,
+stock settings, plugin licences) does not change. To turn SSH off, use **Settings → Tetrad →
+SSH**. To remove Tetrad and its folder, use `scripts/install.sh uninstall`
+([install.md](install.md#8-uninstall)).
 
 ## Full backup of the SD card
 

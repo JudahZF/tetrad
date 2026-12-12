@@ -142,21 +142,30 @@ using.
 **Backup** (under **Unit**) saves your data on a computer, and puts it back.
 
 - **Download backup** packs a backup on the unit, then the browser saves
-  `QC-Backup-YYYYMMDD-HHMM.tar.gz` (UTC). The page removes the unit's copy after the download.
-- A backup holds the stock backup set, the same as a cloud backup: presets and setlists, IRs and
-  captures (in the library database), plugin presets, `ZenjackConfig.ini` and the favourites.
-  Tetrad's own settings (themes, mappings, footswitch layouts, extensions) are not in it.
+  `QC-Backup-YYYYMMDD-HHMM.tar.gz` (UTC). The unit keeps its copy until you touch **Discard**,
+  because the page cannot tell if the browser kept the file. **Save** (**Save again** after a
+  download) reads the same backup again, with no new pack.
+- A backup holds the stock backup set, the same as a cloud backup: presets and setlists (with
+  each preset's own mappings and Custom switches), IRs and captures (in the library database),
+  plugin presets, the favourites and the stock settings (`ZenjackConfig.ini`). Tetrad's own
+  settings (themes, Global mappings, ALL PRESETS switches, extensions, Bluetooth pairings, Remote
+  and SSH keys), the Wi-Fi networks, the Cortex Cloud sign-in and plugin licences are not in it.
+  The page never sends Tetrad's settings; copy them over SSH
+  ([backup.md](backup.md#back-up-tetrads-settings)).
 - **Restore**: drop a backup (`.tar.gz`, at most 512 MiB) on the box. The page sends it in
   pieces and then says to touch **RESTORE** on the unit. Nothing is restored before that touch:
   **Settings → Tetrad → Remote** shows the file with **DISCARD** and **RESTORE**, and RESTORE asks
-  again. The restore then replaces the presets, setlists, IRs, captures, plugin presets and
-  favourites with the backup, keeps the Wi-Fi settings, and reloads, as a cloud restore does.
+  again with the file name and size. The restore then replaces the presets, setlists, IRs,
+  captures, plugin presets, favourites and stock settings with the backup, keeps Tetrad's
+  settings and the Wi-Fi settings, and reloads, as a cloud restore does.
 - The unit checks every file in the backup before it removes anything. A backup with other
   files than the backup set is refused. Input and return levels are not converted: the unit
   takes the backup as its own.
-- One backup at a time: a new upload replaces the one that waits, and a download is refused
-  while a received backup waits (discard it first) or while another backup runs (cloud, Cortex
-  Control or Remote). Turning Remote off or on removes the backup files of this page, unless
+- One backup at a time: a new upload replaces a received backup that waits. While a packed
+  backup waits, the unit refuses uploads and new packs. Save the backup, then discard it.
+  If an upload stops, touch **Discard** to clear the partial file. A new pack is refused while a
+  received backup waits (restore or discard it first) or while another backup runs (cloud,
+  Cortex Control or Remote). Turning Remote off or on removes the backup files of this page, unless
   Bluetooth runs: the Tetrad app uses the same backup
   ([bluetooth.md](bluetooth.md#the-tetrad-app-link)).
 

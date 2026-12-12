@@ -1,10 +1,15 @@
-/** Backup: the unit packs a backup and the phone keeps it; or the phone sends one back for the unit to restore. */
+/**
+ * Backup: the unit packs a backup and the phone keeps it; or the phone sends one back for the
+ * unit to restore. The share sheet does not say whether the file was kept, so the unit's copy
+ * stays until a Discard (lib/unit/backup.ts).
+ */
 
 import { router } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { backupSaver } from "@/lib/unit/backup";
 import type { BackupStatus } from "@/lib/unit/types";
 import { FILE_PIECE } from "@/lib/unit/client";
-import { formatBytes, pickFiles, shareFile } from "@/state/files";
+import { formatBytes, holdFile, pickFiles } from "@/state/files";
 import { errorText, useToast } from "@/state/toast";
 import { useClient } from "@/state/unit";
 import { useLoad } from "@/state/useLoad";
@@ -19,22 +24,27 @@ const STATE_TEXT: Record<BackupStatus["state"], string> = {
   restoring: "The unit restores the backup…",
   restored: "The unit restored the backup.",
 };
+/** After the share sheet: it closes the same way whether the file was kept or not. */
+const HELD_TEXT = "The share sheet closed. If you kept the file, discard the unit's copy. If not, share it again.";
 
 export default function Backup() {
   const client = useClient();
   const toast = useToast();
   const status = useLoad(() => client.backup(), client);
+  const saver = useMemo(() => backupSaver(client, (name, bytes) => holdFile(name, bytes, "application/gzip")), [client]);
   const [progress, setProgress] = useState<string | null>(null);
-  const state = status.data?.state;
+  const data = status.data;
+  const state = data?.state;
+  const held = !!data && saver.holds(data);
   const { reload } = status;
 
   // The unit packs, waits for a touch on RESTORE or DISCARD, and restores on its own: ask
   // once a second meanwhile.
   useEffect(() => {
-    if (state !== "creating" && state !== "received" && state !== "restoring") return;
+    if (progress || (state !== "creating" && state !== "receiving" && state !== "received" && state !== "restoring")) return;
     const timer = setInterval(() => void reload(), 1000);
     return () => clearInterval(timer);
-  }, [state, reload]);
+  }, [state, reload, progress]);
 
   const run = async (work: () => Promise<void>) => {
     try {
@@ -47,22 +57,10 @@ export default function Backup() {
     }
   };
 
-  const download = () =>
+  const save = () =>
     run(async () => {
-      const ready = status.data;
-      if (!ready?.size || !ready.name) return;
-      const out = new Uint8Array(ready.size);
-      for (let offset = 0; offset < ready.size; ) {
-        setProgress(`${formatBytes(offset)} of ${formatBytes(ready.size)}`);
-        const piece = await client.backupPiece(offset);
-        if (piece.length === 0) throw new Error("The backup ended early");
-        out.set(piece.subarray(0, ready.size - offset), offset);
-        offset += piece.length;
-      }
-      await shareFile(ready.name, out, "application/gzip");
-      // The unit keeps no copy once the phone has it.
-      status.set(await client.backupDiscard());
-      toast.ok("Backup saved");
+      if (!data) return;
+      await saver.save(data, (read) => setProgress(`${formatBytes(read)} of ${formatBytes(data.size ?? 0)}`));
     });
 
   const upload = () =>
@@ -80,14 +78,15 @@ export default function Backup() {
       if (last) status.set(last);
     });
 
-  const data = status.data;
+  // One backup at a time: discard the packed backup, and restore or discard a received one, first.
+  const free = !progress && (state === "idle" || state === "restored" || state === "received");
   return (
     <Screen title="Backup" right={<Button icon="close" kind="ghost" accessibilityLabel="Close" onPress={() => router.back()} />}>
       <Card style={{ padding: 14, gap: 8 }}>
         {data ? (
           <>
             <T size={14} weight="semibold">
-              {STATE_TEXT[data.state]}
+              {held && state === "ready" ? HELD_TEXT : STATE_TEXT[data.state]}
             </T>
             {data.name && (
               <T size={12} mono tone="muted">
@@ -107,14 +106,35 @@ export default function Backup() {
         <Row
           icon="archive"
           title="Back up now"
-          detail="Presets, IRs, captures and settings, as one file for the phone"
-          disabled={!!progress || state === "creating" || state === "restoring" || state === "received"}
+          detail="Packs the library and stock settings as one file"
+          disabled={!free || state === "received"}
           onPress={() => void run(async () => status.set(await client.backupCreate()))}
         />
-        {state === "ready" && <Row icon="download" title="Save to the phone" detail="Then the unit drops its copy" disabled={!!progress} onPress={() => void download()} />}
-        <Row icon="refresh" title="Restore from the phone" detail="Sends a backup; the unit asks before it restores" disabled={!!progress || state === "creating" || state === "restoring"} onPress={() => void upload()} />
-        {(state === "ready" || state === "received") && <Row icon="trash" title="Discard" detail="Drop the backup that waits on the unit" onPress={() => void run(async () => status.set(await client.backupDiscard()))} />}
+        {state === "ready" && (
+          <Row
+            icon="download"
+            title={held ? "Share again" : "Save to the phone"}
+            detail={held ? "The phone still has the file: no new download" : "The unit keeps its copy until you discard it"}
+            disabled={!!progress}
+            onPress={() => void save()}
+          />
+        )}
+        <Row icon="refresh" title="Restore from the phone" detail="Sends a backup; the unit asks before it restores" disabled={!free} onPress={() => void upload()} />
+        {(state === "ready" || state === "receiving" || state === "received") && (
+          <Row
+            icon="trash"
+            title="Discard"
+            detail={state === "ready" ? "Drops the packed backup on the unit and the phone's copy. Save it first." : state === "receiving" ? "Cancel the unfinished upload so you can try again" : "Drops the backup that waits on the unit"}
+            disabled={!!progress}
+            onPress={() => void run(async () => status.set(await saver.discard()))}
+          />
+        )}
       </Rows>
+      <T size={12} tone="muted">
+        In a backup: presets and setlists (with each preset&apos;s own mappings and Custom switches), IRs, captures, plugin presets, favourites and the stock
+        settings. Not in it: Tetrad&apos;s settings (themes, Global mappings, ALL PRESETS switches, extensions, Bluetooth pairings, Remote and SSH keys), Wi-Fi
+        networks, the Cortex Cloud sign-in and plugin licences.
+      </T>
       <T size={11.5} tone="faint" center>
         A restore starts only with a touch on the unit.
       </T>
