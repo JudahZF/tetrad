@@ -41,6 +41,9 @@ All notable changes to Tetrad are in this file. The version numbers follow
   ("unit reported update failure before staging completed"). Now `tetrad-usb` sends at most
   one report every 6 ms on every system, so a bootstrap takes about 8 minutes
   ([docs/usb.md](docs/usb.md)).
+- The desktop installer builds again with `--locked`, as in
+  [docs/usb.md](docs/usb.md#desktop-gui-installer). In 0.1.1, 0.1.2 and 0.1.3,
+  `installer/Cargo.lock` had the Tetrad crates at an earlier version, and Cargo stopped.
 - A fast run of preset changes no longer hangs the unit. Before, each footswitch press loaded
   its preset in turn, and the unit stopped until it had loaded all of them. Now, when presses
   come in faster than a preset loads, only the last preset loads.

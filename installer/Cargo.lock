@@ -5902,7 +5902,7 @@ dependencies = [
 
 [[package]]
 name = "tetrad-control"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "tetrad-core",
  "tetrad-preset",
@@ -5912,7 +5912,7 @@ dependencies = [
 
 [[package]]
 name = "tetrad-core"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -5930,7 +5930,7 @@ dependencies = [
 
 [[package]]
 name = "tetrad-preset"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "base64",
  "serde",
@@ -5941,7 +5941,7 @@ dependencies = [
 
 [[package]]
 name = "tetrad-services"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -5959,7 +5959,7 @@ dependencies = [
 
 [[package]]
 name = "tetrad-usb"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "clap",
  "flate2",
