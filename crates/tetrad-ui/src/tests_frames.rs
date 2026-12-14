@@ -154,10 +154,10 @@ const STEPS: [Step; 14] = [
 
 /// Frame hashes of [`STEPS`] from the renderer with original Tetrad device block glyphs,
 /// the Grid header, row pads, the "Tetrad 0.2.0" version line under the grid and the ⋮ menu's
-/// Mappings row.
+/// "Mappings and MIDI Out" row.
 const GOLDEN: [u64; 14] = [
     0xb2a3ceca84a38d6f,
-    0xfb9a32185cb604cb,
+    0x6a36aafeca0cfab2,
     0xb2a3ceca84a38d6f,
     0x5962cb401c8355e5,
     0x2e5a5be15edbadeb,

@@ -26,7 +26,7 @@ fn page_icon(page: SettingsPage) -> Icon {
     match page {
         MyAccount => Icon::Person,
         Backups => Icon::CloudSync,
-        SendReport => Icon::Bug,
+        SupportFile => Icon::Bug,
         Connection => Icon::Wifi,
         Updates => Icon::Sync,
         TetradUpdates => Icon::Download,
@@ -350,8 +350,8 @@ pub(super) fn layout(ui: &UiState, l: &mut Layout, page: SettingsPage) {
         SettingsPage::Extensions => super::extensions::layout(ui, l, pane),
         SettingsPage::ExtensionSettings => super::extensions::section(ui, l, body),
         SettingsPage::Remote => super::remote::layout(ui, l, body, super::remote::HELP, true),
-        SettingsPage::SendReport => {
-            super::remote::layout(ui, l, body, super::remote::SEND_REPORT_HELP, false)
+        SettingsPage::SupportFile => {
+            super::remote::layout(ui, l, body, super::remote::SUPPORT_FILE_HELP, false)
         }
         SettingsPage::BootSelector => boot_selector(ui, l, body),
         SettingsPage::Ssh => super::ssh::layout(ui, l, body),

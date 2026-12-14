@@ -40,9 +40,18 @@ All notable changes to Tetrad are in this file. The version numbers follow
   - **Invert Up and Down**: Up goes to the previous bank or preset, and Down goes to the next.
     Use it when Up and Down move the wrong way on your unit (#96).
   - **Fixed Controls in Custom Mode**: in the Custom mode, Down, Tap and Up work as in the other
-    modes, so Up and Down change the preset (#97). Only A–H are switches of the page.
-  - Both are off by default, so Up, Down and Tap work as before. Turn a setting on to change
-    them.
+    modes: Up and Down change the preset (#97), Tap is tap tempo and the tuner, and Down + Tap
+    changes the mode. Only A–H are switches of the page; the Down and Tap tiles show
+    **Touch only**.
+  - Invert Up and Down is off at first. Fixed Controls is on for a new unit. A unit that already
+    has an ALL PRESETS layout or a saved Custom setting keeps it off, so its Down, Tap and Up
+    work as before. If you only have THIS PRESET layouts and no saved Custom settings,
+    Fixed Controls starts on.
+- Custom mode: the editor shows how to leave the mode under its name (hold Up, or Down + Tap).
+  Its tiles show **Inherited**, **Off in preset**, **Touch only** and **+2 more** (more actions
+  after the one that the tile names). Double press and combo hints say that only the footswitch
+  does them, and mark an unchanged time **(default)**. Gig View shows a double press as
+  **Foot 2×** ([docs/footswitch-modes.md](docs/footswitch-modes.md)).
 
 ### Changed
 
@@ -57,14 +66,77 @@ All notable changes to Tetrad are in this file. The version numbers follow
 - `tetrad-ext catalog` keeps the entries of the existing catalog as they were signed, and does
   not read their packages again. A new file with the name of a published package but other
   bytes stops it.
+- Clearer status and help:
+  - Settings → Support → **Send Report** is now **Support File**. The page says that Tetrad
+    sends no reports, and that Cortex Control cannot get the logs or calibrate the gain
+    ([docs/support.md](docs/support.md)). The phone app's Unit row is **Support file** too.
+  - The DSP error dialog no longer asks for a crash report. It names Settings → Support →
+    Support File. In the Corrupt Neural Capture dialog, the disabled SEND REPORT is now
+    **SUPPORT FILE**, which opens that page.
+  - CorOS Updates names the Tetrad version that stays, and says that the next boot starts stock
+    CorOS once, then Tetrad. Tetrad Updates shows the running CorOS version
+    ([docs/updates.md](docs/updates.md)).
+  - The Grid ⋮ item is **Mappings and MIDI Out**. Its Footswitches row opens the Custom mode on
+    THIS PRESET, page 1, where the footswitch MIDI Out lists are. The caption and the note of a
+    mapping say if you must save the preset or if the unit saved it at once
+    ([docs/mappings.md](docs/mappings.md)).
+  - The block list says how many plugin models it hid because the unit has no licence for
+    them, and how to get one. The models stay hidden.
+  - When a preset loads, a message names each slot that plays the stock block because its
+    extension DSP block is not installed or its extension is off, and the extension to install
+    or turn on ([docs/extensions.md](docs/extensions.md#dsp-blocks)).
+  - Danger buttons, such as REMOVE and PAGE OFF, draw their label lighter, so it reads 4.5:1 on
+    their grey. Themes and their colours do not change ([docs/themes.md](docs/themes.md#rules)).
+  - Phone app: Connect says what Wi-Fi and the demo can do. Rig and Unit show the unit, the
+    transport and whether the Grid edits the unit live. The demo shows as the demo.
+- **Neural Amp Modeler A2** blocks (A2-Lite) use about a third less DSP CPU and less DSP memory:
+  an estimated 20% of a core (was 29%) and 92 KB (was 112 KB). More of them fit on a core, and
+  next to heavier blocks. They sound the same. The new DSP code is not yet measured on a unit.
+  Neural Amp Modeler A1 blocks do not change.
 - Device blocks now use original Tetrad vector icons on a 24 px grid instead of stock-matched
   redraws.
+- Modes configuration: the help text says that only Preset and Scene make a Hybrid Mode. A drop
+  that makes no hybrid (such as Custom onto Preset) shows an amber frame and a message that says
+  why. The REMOVE target no longer covers the instructions during a drag.
+- Settings → Scene Bypass Behavior and Stomp Mode Bypass say where the Stomp switches play in
+  Tetrad: A–H on page 1 of the Custom mode, the Stomp row of a Hybrid Mode, and MIDI CC#35 to
+  42.
+- A Stomp Hybrid Mode that stock CorOS stored (such as Scene over Stomp) plays its two rows as
+  stock again, with the stock tiles and LEDs. Before, it played the Custom mode on every switch.
+  An edit of the Modes page keeps it. To play the Custom mode instead, break it apart with a
+  long press on the Modes page: its Stomp row becomes Custom
+  ([docs/footswitch-modes.md](docs/footswitch-modes.md#turn-it-on)).
 - `tetrad-usb bootstrap` (first-time stock CorOS USB install) is now behind the optional
   `stock-bootstrap` Cargo feature. `--features host` builds only the Tetrad USB link (`hello`,
   `screenshot`, `log`, `install`, `ext`).
 
 ### Fixed
 
+- The extension store no longer writes a file that it cannot read back. Before, a very long
+  list of extension repositories saved, and at the next start Tetrad used only the default
+  repository. Now the change shows an error, and the saved list stays.
+- Saving presets and editing scenes ([docs/presets.md](docs/presets.md)):
+  - The save tick shows only after a save that wrote the file. Before, it also showed after an
+    undo back to the saved preset, and it did not show after a Save As into a new slot. A new
+    edit or a load now removes it.
+  - Save As no longer offers Factory Presets, which cannot take a preset. It now shows the
+    setlist and the first empty slot it saves to. You can choose another setlist or slot, or
+    make a new setlist. It asks before it replaces a preset, and it keeps your typed name when
+    you go back or the save fails.
+  - A Factory preset is saved as a copy: Save opens Save As, and Edit Details and Delete Preset
+    are grey.
+  - The Delete Preset question names the slot, the preset and its setlist.
+  - The scene letter in Gig View opens the scene list, as on the Grid, in every mode.
+  - The scene editor has colour swatches. It saves only the names and colours you changed, so
+    the other scenes keep their stored data.
+- `tetrad-usb bootstrap` and the desktop installer work from Windows. Before, Windows sent the
+  package about four times faster than the unit takes it, and the unit's updater refused it
+  ("unit reported update failure before staging completed"). Now `tetrad-usb` sends at most
+  one report every 6 ms on every system, so a bootstrap takes about 8 minutes
+  ([docs/usb.md](docs/usb.md)).
+- The desktop installer builds again with `--locked`, as in
+  [docs/usb.md](docs/usb.md#desktop-gui-installer). In 0.1.1, 0.1.2 and 0.1.3,
+  `installer/Cargo.lock` had the Tetrad crates at an earlier version, and Cargo stopped.
 - A fast run of preset changes no longer hangs the unit. Before, each footswitch press loaded
   its preset in turn, and the unit stopped until it had loaded all of them. Now, when presses
   come in faster than a preset loads, only the last preset loads.

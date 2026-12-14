@@ -26,6 +26,11 @@ pub(super) fn layout(ui: &UiState, l: &mut Layout) {
         l.overlay();
         scene_draft(ui, l, draft);
     }
+    // The Save As page covers the screen; notices and the keyboard show over it.
+    if let Some(target) = &ui.save_target {
+        l.overlay();
+        super::preset_target::save_page(ui, l, target);
+    }
     if let Some(overlay) = &ui.overlay {
         // Dropdown lists and contextual menus open in place at their trigger.
         let anchor = trigger(overlay).and_then(|control| l.anchor(control));
@@ -53,7 +58,7 @@ pub(super) fn layout(ui: &UiState, l: &mut Layout) {
             Overlay::IrExists { .. } => ir_exists(l),
             Overlay::DownloadOverwrite { .. } => download_overwrite(ui, l),
             Overlay::Confirm(Confirm::InternetCheck) => internet_check(ui, l),
-            Overlay::Confirm(confirm) => self::confirm(l, *confirm),
+            Overlay::Confirm(confirm) => self::confirm(ui, l, *confirm),
             Overlay::Choice(purpose) => choice(ui, l, *purpose, anchor),
             Overlay::Info { title, body } => info(ui, l, title, body),
             Overlay::EditStomp(tile) => edit_stomp(ui, l, *tile),
@@ -186,19 +191,20 @@ fn dialog_panel(l: &mut Layout, bounds: Rect, title: &str) {
     );
 }
 
-/// Owned "Scene labels" dialog (review R25). Stock has no such modal: the Gig tile EDIT
-/// SCENE pencil opens an editor for one scene's name and colour, which tetrad-ui does not
-/// have yet. Kept as the only scene-label path until that editor exists.
+/// Owned scene editor (review R25): the name and colour of each scene. Stock's Gig tile EDIT
+/// SCENE pencil opens an editor for one scene's name and colour (manual "SCENE Mode"); its
+/// layout is not recovered. The swatches are the stock swatch palette, stored opaque
+/// (`0xFFRRGGBB`, as `DEFAULT_SCENE_COLORS`). SAVE sends only the fields that changed.
 fn scene_draft(ui: &UiState, l: &mut Layout, draft: &crate::state::SceneDraft) {
     let p = l.palette;
-    let panel = Rect::new(80, 70, 640, 340);
-    dialog_panel(l, panel, "Scene labels");
+    let panel = Rect::new(80, 24, 640, 432);
+    dialog_panel(l, panel, "Edit scenes");
     for scene in SceneIndex::all() {
         let index = usize::from(scene.get());
         l.button(
             Rect::new(
                 100 + (index % 4) as i32 * 152,
-                120 + (index / 4) as i32 * 52,
+                76 + (index / 4) as i32 * 52,
                 140,
                 44,
             ),
@@ -210,22 +216,22 @@ fn scene_draft(ui: &UiState, l: &mut Layout, draft: &crate::state::SceneDraft) {
             },
         );
     }
-    let label = &draft.entries[usize::from(draft.selected.get())].label;
+    let entry = &draft.entries[usize::from(draft.selected.get())];
     l.text(
-        Rect::new(100, 226, 600, 20),
+        Rect::new(100, 180, 600, 20),
         "Name",
         BODY_BOLD,
         p.muted,
         Align::Left,
     );
     l.control(
-        Rect::new(100, 250, 600, 52),
+        Rect::new(100, 204, 600, 52),
         Control::EditText,
         true,
-        if label.is_empty() {
+        if entry.label.is_empty() {
             "Enter text...".to_owned()
         } else {
-            label.clone()
+            entry.label.clone()
         },
         Look::Button {
             style: ButtonStyle::Tab { selected: false },
@@ -233,15 +239,42 @@ fn scene_draft(ui: &UiState, l: &mut Layout, draft: &crate::state::SceneDraft) {
             font: None,
         },
     );
+    l.text(
+        Rect::new(100, 266, 600, 20),
+        "Colour",
+        BODY_BOLD,
+        p.muted,
+        Align::Left,
+    );
+    for (index, swatch) in tetrad_assets::SWATCHES.iter().enumerate() {
+        let Rgb(red, green, blue) = *swatch;
+        let raw_color = u32::from_be_bytes([0xff, red, green, blue]);
+        let b = Rect::new(100 + index as i32 * 54, 292, 44, 44);
+        let chosen = entry.raw_color == raw_color;
+        l.control(
+            b,
+            Control::DraftColor(raw_color),
+            true,
+            format!("COLOUR {}", index + 1),
+            Look::Area,
+        );
+        if chosen {
+            let ring = Rect::new(b.x - 4, b.y - 4, b.width + 8, b.height + 8);
+            l.panel(ring, p.text, 10.0, None);
+            let gap = Rect::new(b.x - 2, b.y - 2, b.width + 4, b.height + 4);
+            l.panel(gap, p.panel, 9.0, None);
+        }
+        l.panel(b, *swatch, 8.0, None);
+    }
     l.button(
-        Rect::new(100, 340, 180, 48),
+        Rect::new(100, 380, 180, 48),
         Control::CloseDialog,
         true,
         "CLOSE",
         ButtonStyle::Secondary,
     );
     l.button(
-        Rect::new(520, 340, 180, 48),
+        Rect::new(520, 380, 180, 48),
         Control::ConfirmScenes,
         !ui.snapshot.bank_preview_active,
         "SAVE",
@@ -254,6 +287,8 @@ fn main_menu(ui: &UiState, l: &mut Layout, _anchor: Option<Rect>) {
     let s = &ui.snapshot;
     // `0x003bbb90`: without a file, Save as, Edit Details, favorites and Delete are grey.
     let loaded = s.preset_id.is_some() && s.preset_file;
+    // (O) A read-only file (Factory Presets) cannot be renamed or deleted; Save as copies it.
+    let writable = loaded && !s.preset_read_only;
     let scene = s.selected_scene.letter();
     let idle = !s.bank_preview_active;
     let item = |action, label: String, icon, enabled| MenuRow::Item(action, label, icon, enabled);
@@ -275,7 +310,7 @@ fn main_menu(ui: &UiState, l: &mut Layout, _anchor: Option<Rect>) {
             MenuAction::EditDetails,
             "Edit Details".into(),
             Icon::Edit,
-            loaded,
+            writable,
         ),
         item(
             MenuAction::CopyScene,
@@ -289,8 +324,14 @@ fn main_menu(ui: &UiState, l: &mut Layout, _anchor: Option<Rect>) {
             Icon::Swap,
             idle,
         ),
-        // Owned (Tetrad): Mappings in place of stock Preset MIDI Out.
-        item(MenuAction::Mappings, "Mappings".into(), Icon::Midi, true),
+        // Owned (Tetrad): Mappings in place of stock Preset MIDI Out. The label names MIDI Out
+        // so that a stock user finds it.
+        item(
+            MenuAction::Mappings,
+            "Mappings and MIDI Out".into(),
+            Icon::Midi,
+            true,
+        ),
         item(
             MenuAction::ToggleFavorite,
             if s.favorite {
@@ -306,7 +347,7 @@ fn main_menu(ui: &UiState, l: &mut Layout, _anchor: Option<Rect>) {
             MenuAction::DeletePreset,
             "Delete Preset".into(),
             Icon::TrashCross,
-            loaded,
+            writable,
         ),
         MenuRow::Header("QUAD CORTEX"),
         item(
@@ -488,14 +529,21 @@ fn popup(ui: &UiState, l: &mut Layout, kind: &MenuKind, anchor: Option<Rect>) {
     );
 }
 
-fn confirm(l: &mut Layout, confirm: Confirm) {
+fn confirm(ui: &UiState, l: &mut Layout, confirm: Confirm) {
+    let s = &ui.snapshot;
+    let named;
     let (title, body, primary, danger) = match confirm {
-        Confirm::DeletePreset(_) | Confirm::DeleteLoadedPreset { .. } => (
-            "Delete Preset",
-            "Are you sure you want to delete this preset?",
-            "DELETE",
-            true,
-        ),
+        Confirm::DeletePreset(slot) => {
+            let title = (s.presets.iter()).find(|preset| preset.id == slot);
+            let title = title.map(|preset| preset.title.as_str());
+            named = delete_preset_text(s, slot, title, s.active_setlist);
+            ("Delete Preset", named.as_str(), "DELETE", true)
+        }
+        Confirm::DeleteLoadedPreset { id, .. } => {
+            let title = Some(s.preset_title.as_str());
+            named = delete_preset_text(s, id, title, s.preset_setlist);
+            ("Delete Preset", named.as_str(), "DELETE", true)
+        }
         Confirm::Device(DeviceAction::FactoryReset) => (
             "WARNING!",
             "After pressing RESET, the device will be restored to factory settings and all data will be deleted. You will also be logged out of your Neural DSP account on this device. Your Cortex Cloud account will not be changed.",
@@ -579,6 +627,24 @@ fn confirm(l: &mut Layout, confirm: Confirm) {
     };
     let panel = message_panel(l, title, body);
     confirm_buttons(l, panel, "CANCEL", primary, danger);
+}
+
+/// (O) The delete question names what goes: "Are you sure you want to delete 1A Clean from
+/// My Setlist?" (stock: "... delete this preset?").
+fn delete_preset_text(
+    s: &UiSnapshot,
+    slot: u64,
+    title: Option<&str>,
+    setlist: Option<u64>,
+) -> String {
+    let slot = super::directory::slot_label(slot, super::directory::bank_size(s));
+    let preset = match title {
+        Some(title) => format!("{slot} {title}"),
+        None => format!("the preset in {slot}"),
+    };
+    let setlist = (setlist.and_then(|id| s.setlists.iter().find(|item| item.id == id)))
+        .map_or_else(String::new, |item| format!(" from {}", item.title));
+    format!("Are you sure you want to delete {preset}{setlist}?")
 }
 
 /// "Automatic internet connectivity check" (`0x5d3818`): the stock text and one button that
@@ -890,9 +956,10 @@ fn global_eq_inhibited(l: &mut Layout, global_eq: bool, input_gate: bool) {
 /// "Corrupt Neural Capture" (`0x2b0cf8`, text `0x54663c`): an 800 × 480 veil (0.7), a
 /// `#121212` panel 419 × 416 at (190, 32), the title (Medium 20 px) in a 419 × 82 header,
 /// the body (Medium 16 px) over 225 px from y 82, CANCEL and SEND REPORT (`#1A3AF8`)
-/// 157 × 45 at (48, 339) and (213, 339). SEND REPORT is enabled only online (`0x2b13b8`);
-/// Tetrad has no report service, so it stays disabled. Owned: the stock rich text
-/// (`<b>%1</b>`) as three paragraphs, the names in Medium.
+/// 157 × 45 at (48, 339) and (213, 339). Stock enables SEND REPORT only online (`0x2b13b8`).
+/// Owned: Tetrad sends no reports, so the blue button is SUPPORT FILE and opens Settings →
+/// Support → Support File; the stock rich text (`<b>%1</b>`) shows as three paragraphs, the
+/// names in Medium.
 fn corrupt_captures(l: &mut Layout, names: &[String]) {
     let p = l.palette;
     let (color, alpha) = crate::layout::LOADING_VEIL;
@@ -929,17 +996,21 @@ fn corrupt_captures(l: &mut Layout, names: &[String]) {
         "CANCEL",
         ButtonStyle::Secondary,
     );
-    let report = at(213, 339, 157, 45);
-    l.panel(report, p.action, RADIUS, None);
+    let support = at(213, 339, 157, 45);
+    l.panel(support, p.action, RADIUS, None);
     l.control(
-        report,
+        support,
         Control::Dialog(DialogButton::Primary),
-        false,
-        "SEND REPORT",
+        true,
+        SUPPORT_FILE,
         Look::Area,
     );
-    l.text(report, "SEND REPORT", BODY_BOLD, p.faint, Align::Center);
+    l.text(support, SUPPORT_FILE, BODY_BOLD, p.text, Align::Center);
 }
+
+/// (O) The button that replaces stock SEND REPORT: Tetrad sends no reports, and the support
+/// file is on Settings → Support → Support File.
+const SUPPORT_FILE: &str = "SUPPORT FILE";
 
 /// DSPErrorDialog (ctor `0x6c6248`), above every other layer: an 800 × 480 `#323232` veil
 /// (0.7), a `#FE5948` card 568 × 275 at (116, 103) with radius 10, black text: the title
@@ -965,9 +1036,10 @@ fn dsp_error(ui: &UiState, l: &mut Layout) {
         p.on_accent,
         Align::Center,
     );
+    // Owned: stock asks for a crash report, which Tetrad never sends.
     let body = format!(
-        "Your {} experienced an unexpected problem. If you continue to experience this, please \
-         send a crash report to help us diagnose the issue.",
+        "Your {} experienced an unexpected problem. If it happens again, get the support file \
+         in Settings → Support → Support File and send it with your bug report.",
         super::product_name(ui.snapshot.mini)
     );
     let height = (wrap(&body, MEDIUM, 488.0).len() as u32 * MEDIUM.size.line_px()).min(162);
@@ -1164,53 +1236,39 @@ fn edit_stomp(ui: &UiState, l: &mut Layout, tile: u8) {
 
 fn choice(ui: &UiState, l: &mut Layout, purpose: ChoicePurpose, anchor: Option<Rect>) {
     let s = &ui.snapshot;
-    let (title, options, current): (&str, Vec<&str>, Option<usize>) = match purpose {
+    let (options, current): (Vec<&str>, Option<usize>) = match purpose {
         ChoicePurpose::FilterType(parameter) => {
             super::eq_editor::filter_type_selector(ui, l, parameter);
             return;
         }
         ChoicePurpose::Setting(id) => match id.kind() {
             SettingKind::Choice(options) => (
-                id.label(),
                 options.to_vec(),
                 match s.setting(id) {
                     Some(SettingValue::Choice(index)) => Some(usize::from(*index)),
                     _ => None,
                 },
             ),
-            _ => (id.label(), Vec::new(), None),
+            _ => (Vec::new(), None),
         },
         ChoicePurpose::RowInput(row) => (
-            "CHANGE INPUT",
             InputPort::ALL.iter().map(|port| port.label()).collect(),
             InputPort::ALL
                 .iter()
                 .position(|port| *port == s.rows[usize::from(row.get())].input),
         ),
         ChoicePurpose::RowOutput(row) => (
-            "CHANGE OUTPUT",
             OutputPort::ALL.iter().map(|port| port.label()).collect(),
             OutputPort::ALL
                 .iter()
                 .position(|port| *port == s.rows[usize::from(row.get())].output),
         ),
-        // Owned dialog (review R25); stock opens the Directory to pick a setlist and slot
-        // (`0x7900c4`). tetrad-ui has no Directory save-destination mode yet: kept.
-        ChoicePurpose::SaveAsSetlist => (
-            "Save to Setlist",
-            s.setlists
-                .iter()
-                .map(|setlist| setlist.title.as_str())
-                .collect(),
-            s.active_setlist
-                .and_then(|id| s.setlists.iter().position(|setlist| setlist.id == id)),
-        ),
         ChoicePurpose::Extension(setting) => match super::extensions::choice(ui, setting) {
-            Some((label, options, selected)) => (label, options, Some(selected)),
+            Some((_, options, selected)) => (options, Some(selected)),
             None => return,
         },
         ChoicePurpose::Mapping(choice) => match super::mappings::choice(ui, choice) {
-            Some((options, selected)) => ("", options, selected),
+            Some((options, selected)) => (options, selected),
             None => return,
         },
         ChoicePurpose::SettingsGroup => {
@@ -1231,55 +1289,8 @@ fn choice(ui: &UiState, l: &mut Layout, purpose: ChoicePurpose, anchor: Option<R
             return;
         }
     };
-    if purpose != ChoicePurpose::SaveAsSetlist {
-        let anchor = anchor.unwrap_or_else(|| pointer_anchor(ui));
-        crate::widgets::dropdown_list(l, anchor, &options, current, ui.offset(ListId::Choice));
-        return;
-    }
-    let panel = Rect::new(200, 40, 400, HEIGHT - 80);
-    dialog_panel(l, panel, title);
-    let viewport = Rect::new(
-        panel.x + 12,
-        panel.y + 56,
-        panel.width - 24,
-        panel.height - 56 - 64,
-    );
-    let row = super::CHOICE_ROW;
-    l.scroll(
-        ListId::Choice,
-        viewport,
-        options.len() as u32 * row,
-        ui.offset(ListId::Choice),
-        |l, y| {
-            for (index, option) in options.iter().enumerate() {
-                l.control(
-                    Rect::new(
-                        viewport.x,
-                        y + index as i32 * row as i32,
-                        viewport.width,
-                        row - 4,
-                    ),
-                    Control::Choose(index as u16),
-                    true,
-                    *option,
-                    Look::Row {
-                        hue: None,
-                        icon: (current == Some(index)).then_some(Icon::Check),
-                        value: String::new(),
-                        chevron: false,
-                        selected: current == Some(index),
-                    },
-                );
-            }
-        },
-    );
-    l.button(
-        Rect::new(panel.x + 12, panel.bottom() - 56, panel.width - 24, 44),
-        Control::Back,
-        true,
-        "CANCEL",
-        ButtonStyle::Secondary,
-    );
+    let anchor = anchor.unwrap_or_else(|| pointer_anchor(ui));
+    crate::widgets::dropdown_list(l, anchor, &options, current, ui.offset(ListId::Choice));
 }
 
 fn info(ui: &UiState, l: &mut Layout, title: &str, body: &str) {
@@ -1596,18 +1607,28 @@ impl Cycle {
             .collect()
     }
 
+    /// Why slot `from` cannot merge onto slot `onto`, as the toast says it; `None` when it can.
+    /// Only Preset and Scene make a hybrid (O): Custom has no half.
+    fn refusal(&self, from: usize, onto: usize) -> Option<&'static str> {
+        let modes = [self.modes.get(onto)?, self.modes.get(from)?];
+        if modes.contains(&&FootswitchMode::Custom) {
+            Some("Custom has no Hybrid Mode: drag Preset onto Scene")
+        } else if modes.contains(&&FootswitchMode::Hybrid) {
+            Some("A Hybrid Mode has two modes already")
+        } else if self.modes.contains(&FootswitchMode::Hybrid) {
+            Some("The cycle has a Hybrid Mode already")
+        } else {
+            None
+        }
+    }
+
     /// Drop slot `from` on slot `onto`: two single modes become one hybrid slot at
-    /// `onto`; `onto` takes the first row (inferred). Custom has no hybrid (O).
+    /// `onto`; `onto` takes the first row (inferred). See [`Self::refusal`].
     fn merge(&mut self, from: usize, onto: usize) -> bool {
         let (Some(&first), Some(&second)) = (self.modes.get(onto), self.modes.get(from)) else {
             return false;
         };
-        let single = |mode| matches!(mode, FootswitchMode::Preset | FootswitchMode::Scene);
-        if from == onto
-            || !single(first)
-            || !single(second)
-            || self.modes.contains(&FootswitchMode::Hybrid)
-        {
+        if from == onto || self.refusal(from, onto).is_some() {
             return false;
         }
         self.modes[onto] = FootswitchMode::Hybrid;
@@ -1619,13 +1640,18 @@ impl Cycle {
         true
     }
 
-    /// Long press on a hybrid slot: its two modes become single slots in place.
+    /// Long press on a hybrid slot: its two modes become single slots in place. The Stomp row
+    /// of a stock hybrid becomes Custom, which plays the Stomp data on page 1 (O).
     fn split(&mut self, slot: usize) -> bool {
         if self.modes.get(slot) != Some(&FootswitchMode::Hybrid) {
             return false;
         }
         self.modes.remove(slot);
-        let rows = [self.hybrid.upper, self.hybrid.lower];
+        let single = |mode| match mode {
+            FootswitchMode::Stomp => FootswitchMode::Custom,
+            mode => mode,
+        };
+        let rows = [single(self.hybrid.upper), single(self.hybrid.lower)];
         for mode in rows.into_iter().rev() {
             if !self.modes.contains(&mode) {
                 self.modes.insert(slot, mode);
@@ -1686,9 +1712,27 @@ fn modes(ui: &UiState, l: &mut Layout) {
     let disc = Rect::new(info.x + 22, info.y + 11, 22, 22);
     l.push(disc, "", Look::Dot { color: p.muted });
     l.text(disc, "i", SMALL_BOLD, p.background, Align::Center);
+    // (O) Only Preset and Scene merge; a stock Stomp hybrid stays as it is.
+    let stomp_row = cycle.modes.contains(&FootswitchMode::Hybrid)
+        && [cycle.hybrid.upper, cycle.hybrid.lower].contains(&FootswitchMode::Stomp);
+    let dragging = match ui.gesture {
+        Gesture::DragMode { from } => Some(usize::from(from)),
+        _ => None,
+    };
+    let help = if dragging.is_some() {
+        "Only Preset and Scene can form a hybrid."
+    } else if stomp_row {
+        "The Stomp row plays the preset's Stomp switches, as stock.\nUse a long press to break a Hybrid Mode apart."
+    } else {
+        "Drag Preset and Scene on top of each other to create a\nHybrid Mode. Use a long press to break a Hybrid Mode apart."
+    };
     l.push(
-        Rect::new(160, 82, 480, 48),
-        "Drag a Mode on top of another to create a Hybrid\nMode. Use a long press to break a Hybrid Mode apart.",
+        if dragging.is_some() {
+            Rect::new(8, 82, 544, 48)
+        } else {
+            Rect::new(120, 82, 560, 48)
+        },
+        help,
         Look::Paragraph {
             font: BODY,
             color: p.text,
@@ -1704,10 +1748,6 @@ fn modes(ui: &UiState, l: &mut Layout) {
     triangle(l, CYCLE_TRACK.x, 190, true);
     triangle(l, CYCLE_TRACK.right(), 190, false);
 
-    let dragging = match ui.gesture {
-        Gesture::DragMode { from } => Some(usize::from(from)),
-        _ => None,
-    };
     let (slots, add) = cycle_row(&cycle);
     for (index, (mode, rect)) in cycle.modes.iter().zip(&slots).enumerate() {
         if dragging == Some(index) {
@@ -1748,7 +1788,11 @@ fn modes(ui: &UiState, l: &mut Layout) {
             SLOT.0,
             SLOT.1,
         );
-        mode_slot(l, &cycle, *mode, ghost, None, Some(p.accent));
+        // Over another slot, the ghost is amber when the drop makes no hybrid.
+        let onto = (slots.iter()).position(|slot| slot.contains(ui.pointer.0, ui.pointer.1));
+        let refused = onto.is_some_and(|onto| onto != from && cycle.refusal(from, onto).is_some());
+        let border = if refused { p.warning } else { p.accent };
+        mode_slot(l, &cycle, *mode, ghost, None, Some(border));
     }
 }
 
@@ -2261,6 +2305,9 @@ impl UiState {
         }
         let (slots, _) = cycle_row(&cycle);
         if let Some(onto) = slots.iter().position(|slot| slot.contains(x, y)) {
+            if let Some(refusal) = cycle.refusal(from, onto).filter(|_| from != onto) {
+                self.show_toast(refusal);
+            }
             return if cycle.merge(from, onto) {
                 cycle.command()
             } else {

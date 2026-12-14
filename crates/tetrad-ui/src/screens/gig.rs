@@ -40,14 +40,20 @@ const IN_TUNE_CENTS: f32 = 3.0;
 const TUNER_SEGMENT: u32 = 171;
 
 pub(super) fn layout(ui: &UiState, l: &mut Layout) {
-    let p = l.palette;
     header(ui, l);
     tuner_bar(&ui.snapshot.tuner, l);
-    if let (Some(FootswitchMode::Custom), Some(custom)) =
-        (ui.snapshot.footswitch_mode, &ui.snapshot.custom)
-    {
-        return super::custom::gig(ui, l, custom);
+    match (ui.snapshot.footswitch_mode, &ui.snapshot.custom) {
+        (Some(FootswitchMode::Custom), Some(custom)) => super::custom::gig(ui, l, custom),
+        _ => tiles(ui, l),
     }
+    // Manual "Gig View": the scene indicator opens the scene list in every mode.
+    if ui.scene_menu {
+        super::grid::scene_menu(ui, l);
+    }
+}
+
+fn tiles(ui: &UiState, l: &mut Layout) {
+    let p = l.palette;
     for (tile, switch) in Footswitch::TILES.into_iter().enumerate() {
         let bounds = Rect::new(
             8 + (tile % 4) as i32 * 198,
@@ -107,16 +113,21 @@ fn header(ui: &UiState, l: &mut Layout) {
         Some(single) => mode_glyph(l, single, mode.x + 21, mode.y + 9),
         None => {}
     }
-    // Scene badge (display only; the scenes dropdown is the Grid's).
+    // Scene badge: a tap opens or closes the scene dropdown, as on the Grid (manual "Gig
+    // View"); grey while it is open.
     let badge = Rect::new(652, 18, 24, 24);
-    l.panel(badge, p.warning, 4.0, None);
-    l.text(
-        badge,
-        s.selected_scene.letter().to_string(),
-        SMALL_BOLD,
-        p.on_accent,
-        Align::Center,
+    l.control(
+        Rect::new(642, 8, 44, 44),
+        Control::SceneMenu,
+        !s.bank_preview_active,
+        super::grid::scene_label(
+            s.selected_scene,
+            &s.scenes[usize::from(s.selected_scene.get())],
+        ),
+        Look::Area,
     );
+    let fill = if ui.scene_menu { p.faint } else { p.warning };
+    super::grid::scene_badge(l, badge, s.selected_scene, SMALL_BOLD, fill);
     l.control(
         Rect::new(694, 8, 98, 44),
         Control::Navigate(Screen::Grid),

@@ -9,7 +9,7 @@ parameters and scenes.
 | Rig | The loaded preset, its scenes and the 4 × 8 Grid. Tap a block to select it and again to open it, drag to move, hold to copy, tap an empty slot to add. The block editor has knobs for supported numeric parameters, values and bypass per scene, replace and remove. |
 | Library | IRs (WAV or AIFF, converted on the phone to the unit's 48 kHz mono IR, as the Remote page does), the IR library (folders, rename, delete, saving destination), and the files of extensions such as NAM. |
 | Control | The Custom footswitch mode (four pages, ALL PRESETS and THIS PRESET, as the unit's editor draws them) and the mappings of the preset and of the unit, with LEARN. |
-| Unit | The theme (the app takes the unit's theme), backup and restore, extensions, notices, the support file, and the pages of extensions. |
+| Unit | The connection, the theme (the app takes the unit's theme), backup and restore, extensions, notices, the support file, and the pages of extensions. |
 
 The icons are the unit's own: `scripts/icons.mjs` renders them from `crates/tetrad-assets`.
 
@@ -40,7 +40,9 @@ install a compatible version. The phone lists permissions and controls for the l
 Use **Settings → Tetrad → Extensions** on the unit to approve permissions, assign controls and
 answer confirmation prompts.
 
-A screen that needs a feature the connection does not have says so instead of failing.
+A screen that needs a feature the connection does not have says so instead of failing. The
+Connect screen says what Wi-Fi and the demo can do. Rig and Unit show the unit, the transport,
+and whether the Grid edits the unit live. The demo shows as the demo, never as a unit.
 
 ## Run it
 

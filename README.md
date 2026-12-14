@@ -48,12 +48,15 @@ Your presets sound the same. At every boot you choose Tetrad or stock CorOS.
   block editors, settings, dialogs and keypads, in the stock look.
 - **Play live.** Footswitches, stomp and scene modes, scene copy, bank changes, expression
   pedals, tempo and tap tempo, the tuner, the metronome and the Looper.
+- **Presets and scenes.** Save as into any slot of any setlist, or into a new setlist. Choose
+  a scene from the Grid or Gig View, and give each scene a name and a colour. See
+  [docs/presets.md](docs/presets.md).
 - **Pedal Tuner.** Rock an expression pedal to the heel to open the tuner, and forward to close
   it. See [docs/pedal-tuner.md](docs/pedal-tuner.md).
 - **MIDI.** DIN and USB MIDI in and out, program changes, MIDI clock and Preset MIDI Out. Set
   the pedal on each MIDI channel, and Send MIDI says what a CC does on it
   ([docs/mappings.md](docs/mappings.md#pedals-on-your-midi-channels)).
-- **Mappings.** One page (⋮ → Mappings) for what pedals, MIDI messages and extensions do:
+- **Mappings.** One page (⋮ → Mappings and MIDI Out) for what pedals, MIDI messages and extensions do:
   scenes, presets, tuner, tap tempo, Looper, block bypass and parameters, and Send MIDI. See
   [docs/mappings.md](docs/mappings.md).
 - **Custom footswitch mode.** Custom takes the place of Stomp mode: four pages of ten switches
@@ -136,7 +139,7 @@ with Rust 1.95 or later.
    ```
 
    It downloads the latest stable release, checks its signature and sends it to the unit (about
-   6 minutes). The stock updater on the unit then stops with **error code 212**. This is
+   8 minutes). The stock updater on the unit then stops with **error code 212**. This is
    expected.
 3. **Restart and choose.** Restart the unit and touch **Tetrad** on the boot screen.
 
@@ -215,7 +218,9 @@ Details: [docs/launcher.md](docs/launcher.md#recovery).
 Tetrad respects the plugin licences of Neural DSP, as stock CorOS does. A plugin's blocks play
 only when the unit reports a licence and an activation for that plugin. A block of a plugin
 without a licence stays on the grid with a lock and plays bypassed, and Tetrad loads no DSP code
-for it.
+for it. The block list hides the plugins that the unit has no licence for, and says how many it
+hid. To get a licence, get the plugin on your Neural DSP account, sign in on the unit
+(Settings → My Account), then update the licences in Cortex Control.
 
 We do not help anyone bypass these licences:
 
@@ -237,8 +242,9 @@ To report a bypass build or package, open an issue or write to us on Discord.
 - Not tested on the unit: Neural Capture training, loading a user Neural Capture 2 capture,
   capture over Cortex Control, the Global EQ and limiter toggles with audio, DIN MIDI, the panel
   controls one by one, cable pulls and shutdown.
-- Tetrad uploads no support reports: Send Report shows how to get the support file instead
-  ([docs/support.md](docs/support.md)), and the Cortex Control log request is refused.
+- Tetrad uploads no support reports: Settings → Support → Support File shows how to get the
+  support file instead ([docs/support.md](docs/support.md)), and the Cortex Control log request
+  is refused.
 - Cortex Control gain calibration is refused, because stock writes the U-Boot environment there.
 - Tetrad writes only the stock library database schema of CorOS 4.1.x (410.1).
 - Mappings cannot yet load a chosen preset, set a tempo value, send MIDI from a MIDI trigger

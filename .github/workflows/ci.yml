@@ -1,7 +1,7 @@
-# Host checks on each push and pull request: build, tests, Clippy, rustfmt and rustdoc, with
-# the qcdsp/ (JudahZF/qcdsp) and qc-dev/ (JudahZF/tetrad-toolchain) submodules, and the
-# typecheck, lint and tests of the phone app (mobile/), and actionlint on the workflows. The device
-# (ARM) build is in release.yml.
+# Host checks on each push and pull request: build, the installer lockfile, tests, Clippy, rustfmt
+# and rustdoc, with the qcdsp/ (JudahZF/qcdsp) and qc-dev/ (JudahZF/tetrad-toolchain) submodules,
+# and the typecheck, lint and tests of the phone app (mobile/), and actionlint on the workflows.
+# The device (ARM) build is in release.yml.
 name: ci
 
 on:
@@ -33,6 +33,16 @@ jobs:
 
       - name: Build
         run: cargo build --locked --workspace --all-targets
+
+      # installer/ is not in the workspace and has its own Cargo.lock. A version bump or a
+      # dependency change of a workspace crate must update it too, or the installer stops
+      # building with --locked (docs/usb.md). This resolves the lockfile only; it builds nothing.
+      - name: Installer lockfile
+        run: |
+          cargo metadata --locked --format-version 1 --manifest-path installer/Cargo.toml >/dev/null || {
+            echo "::error file=installer/Cargo.lock::installer/Cargo.lock is out of date. Run: cargo update --workspace --manifest-path installer/Cargo.toml (docs/releases.md)"
+            exit 1
+          }
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
