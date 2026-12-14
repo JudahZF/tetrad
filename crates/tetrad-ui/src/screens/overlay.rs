@@ -324,8 +324,14 @@ fn main_menu(ui: &UiState, l: &mut Layout, _anchor: Option<Rect>) {
             Icon::Swap,
             idle,
         ),
-        // Owned (Tetrad): Mappings in place of stock Preset MIDI Out.
-        item(MenuAction::Mappings, "Mappings".into(), Icon::Midi, true),
+        // Owned (Tetrad): Mappings in place of stock Preset MIDI Out. The label names MIDI Out
+        // so that a stock user finds it.
+        item(
+            MenuAction::Mappings,
+            "Mappings and MIDI Out".into(),
+            Icon::Midi,
+            true,
+        ),
         item(
             MenuAction::ToggleFavorite,
             if s.favorite {
@@ -950,9 +956,10 @@ fn global_eq_inhibited(l: &mut Layout, global_eq: bool, input_gate: bool) {
 /// "Corrupt Neural Capture" (`0x2b0cf8`, text `0x54663c`): an 800 × 480 veil (0.7), a
 /// `#121212` panel 419 × 416 at (190, 32), the title (Medium 20 px) in a 419 × 82 header,
 /// the body (Medium 16 px) over 225 px from y 82, CANCEL and SEND REPORT (`#1A3AF8`)
-/// 157 × 45 at (48, 339) and (213, 339). SEND REPORT is enabled only online (`0x2b13b8`);
-/// Tetrad has no report service, so it stays disabled. Owned: the stock rich text
-/// (`<b>%1</b>`) as three paragraphs, the names in Medium.
+/// 157 × 45 at (48, 339) and (213, 339). Stock enables SEND REPORT only online (`0x2b13b8`).
+/// Owned: Tetrad sends no reports, so the blue button is SUPPORT FILE and opens Settings →
+/// Support → Support File; the stock rich text (`<b>%1</b>`) shows as three paragraphs, the
+/// names in Medium.
 fn corrupt_captures(l: &mut Layout, names: &[String]) {
     let p = l.palette;
     let (color, alpha) = crate::layout::LOADING_VEIL;
@@ -989,17 +996,21 @@ fn corrupt_captures(l: &mut Layout, names: &[String]) {
         "CANCEL",
         ButtonStyle::Secondary,
     );
-    let report = at(213, 339, 157, 45);
-    l.panel(report, p.action, RADIUS, None);
+    let support = at(213, 339, 157, 45);
+    l.panel(support, p.action, RADIUS, None);
     l.control(
-        report,
+        support,
         Control::Dialog(DialogButton::Primary),
-        false,
-        "SEND REPORT",
+        true,
+        SUPPORT_FILE,
         Look::Area,
     );
-    l.text(report, "SEND REPORT", BODY_BOLD, p.faint, Align::Center);
+    l.text(support, SUPPORT_FILE, BODY_BOLD, p.text, Align::Center);
 }
+
+/// (O) The button that replaces stock SEND REPORT: Tetrad sends no reports, and the support
+/// file is on Settings → Support → Support File.
+const SUPPORT_FILE: &str = "SUPPORT FILE";
 
 /// DSPErrorDialog (ctor `0x6c6248`), above every other layer: an 800 × 480 `#323232` veil
 /// (0.7), a `#FE5948` card 568 × 275 at (116, 103) with radius 10, black text: the title
@@ -1025,9 +1036,10 @@ fn dsp_error(ui: &UiState, l: &mut Layout) {
         p.on_accent,
         Align::Center,
     );
+    // Owned: stock asks for a crash report, which Tetrad never sends.
     let body = format!(
-        "Your {} experienced an unexpected problem. If you continue to experience this, please \
-         send a crash report to help us diagnose the issue.",
+        "Your {} experienced an unexpected problem. If it happens again, get the support file \
+         in Settings → Support → Support File and send it with your bug report.",
         super::product_name(ui.snapshot.mini)
     );
     let height = (wrap(&body, MEDIUM, 488.0).len() as u32 * MEDIUM.size.line_px()).min(162);
@@ -1595,18 +1607,28 @@ impl Cycle {
             .collect()
     }
 
+    /// Why slot `from` cannot merge onto slot `onto`, as the toast says it; `None` when it can.
+    /// Only Preset and Scene make a hybrid (O): Custom has no half.
+    fn refusal(&self, from: usize, onto: usize) -> Option<&'static str> {
+        let modes = [self.modes.get(onto)?, self.modes.get(from)?];
+        if modes.contains(&&FootswitchMode::Custom) {
+            Some("Custom has no Hybrid Mode: drag Preset onto Scene")
+        } else if modes.contains(&&FootswitchMode::Hybrid) {
+            Some("A Hybrid Mode has two modes already")
+        } else if self.modes.contains(&FootswitchMode::Hybrid) {
+            Some("The cycle has a Hybrid Mode already")
+        } else {
+            None
+        }
+    }
+
     /// Drop slot `from` on slot `onto`: two single modes become one hybrid slot at
-    /// `onto`; `onto` takes the first row (inferred). Custom has no hybrid (O).
+    /// `onto`; `onto` takes the first row (inferred). See [`Self::refusal`].
     fn merge(&mut self, from: usize, onto: usize) -> bool {
         let (Some(&first), Some(&second)) = (self.modes.get(onto), self.modes.get(from)) else {
             return false;
         };
-        let single = |mode| matches!(mode, FootswitchMode::Preset | FootswitchMode::Scene);
-        if from == onto
-            || !single(first)
-            || !single(second)
-            || self.modes.contains(&FootswitchMode::Hybrid)
-        {
+        if from == onto || self.refusal(from, onto).is_some() {
             return false;
         }
         self.modes[onto] = FootswitchMode::Hybrid;
@@ -1618,13 +1640,18 @@ impl Cycle {
         true
     }
 
-    /// Long press on a hybrid slot: its two modes become single slots in place.
+    /// Long press on a hybrid slot: its two modes become single slots in place. The Stomp row
+    /// of a stock hybrid becomes Custom, which plays the Stomp data on page 1 (O).
     fn split(&mut self, slot: usize) -> bool {
         if self.modes.get(slot) != Some(&FootswitchMode::Hybrid) {
             return false;
         }
         self.modes.remove(slot);
-        let rows = [self.hybrid.upper, self.hybrid.lower];
+        let single = |mode| match mode {
+            FootswitchMode::Stomp => FootswitchMode::Custom,
+            mode => mode,
+        };
+        let rows = [single(self.hybrid.upper), single(self.hybrid.lower)];
         for mode in rows.into_iter().rev() {
             if !self.modes.contains(&mode) {
                 self.modes.insert(slot, mode);
@@ -1685,9 +1712,27 @@ fn modes(ui: &UiState, l: &mut Layout) {
     let disc = Rect::new(info.x + 22, info.y + 11, 22, 22);
     l.push(disc, "", Look::Dot { color: p.muted });
     l.text(disc, "i", SMALL_BOLD, p.background, Align::Center);
+    // (O) Only Preset and Scene merge; a stock Stomp hybrid stays as it is.
+    let stomp_row = cycle.modes.contains(&FootswitchMode::Hybrid)
+        && [cycle.hybrid.upper, cycle.hybrid.lower].contains(&FootswitchMode::Stomp);
+    let dragging = match ui.gesture {
+        Gesture::DragMode { from } => Some(usize::from(from)),
+        _ => None,
+    };
+    let help = if dragging.is_some() {
+        "Only Preset and Scene can form a hybrid."
+    } else if stomp_row {
+        "The Stomp row plays the preset's Stomp switches, as stock.\nUse a long press to break a Hybrid Mode apart."
+    } else {
+        "Drag Preset and Scene on top of each other to create a\nHybrid Mode. Use a long press to break a Hybrid Mode apart."
+    };
     l.push(
-        Rect::new(160, 82, 480, 48),
-        "Drag a Mode on top of another to create a Hybrid\nMode. Use a long press to break a Hybrid Mode apart.",
+        if dragging.is_some() {
+            Rect::new(8, 82, 544, 48)
+        } else {
+            Rect::new(120, 82, 560, 48)
+        },
+        help,
         Look::Paragraph {
             font: BODY,
             color: p.text,
@@ -1703,10 +1748,6 @@ fn modes(ui: &UiState, l: &mut Layout) {
     triangle(l, CYCLE_TRACK.x, 190, true);
     triangle(l, CYCLE_TRACK.right(), 190, false);
 
-    let dragging = match ui.gesture {
-        Gesture::DragMode { from } => Some(usize::from(from)),
-        _ => None,
-    };
     let (slots, add) = cycle_row(&cycle);
     for (index, (mode, rect)) in cycle.modes.iter().zip(&slots).enumerate() {
         if dragging == Some(index) {
@@ -1747,7 +1788,11 @@ fn modes(ui: &UiState, l: &mut Layout) {
             SLOT.0,
             SLOT.1,
         );
-        mode_slot(l, &cycle, *mode, ghost, None, Some(p.accent));
+        // Over another slot, the ghost is amber when the drop makes no hybrid.
+        let onto = (slots.iter()).position(|slot| slot.contains(ui.pointer.0, ui.pointer.1));
+        let refused = onto.is_some_and(|onto| onto != from && cycle.refusal(from, onto).is_some());
+        let border = if refused { p.warning } else { p.accent };
+        mode_slot(l, &cycle, *mode, ghost, None, Some(border));
     }
 }
 
@@ -2260,6 +2305,9 @@ impl UiState {
         }
         let (slots, _) = cycle_row(&cycle);
         if let Some(onto) = slots.iter().position(|slot| slot.contains(x, y)) {
+            if let Some(refusal) = cycle.refusal(from, onto).filter(|_| from != onto) {
+                self.show_toast(refusal);
+            }
             return if cycle.merge(from, onto) {
                 cycle.command()
             } else {

@@ -4,10 +4,15 @@ The support file is a `.zip` with what we need to look into a bug report: versio
 states, the blocks of the loaded preset, extensions and recent logs. Tetrad never sends it
 anywhere. You download it and send it with your report.
 
+Tetrad sends no crash reports. When the unit shows "Something went wrong" (a DSP error) or
+"Corrupt Neural Capture", get the support file as below. In the Corrupt Neural Capture
+dialog, **SUPPORT FILE** opens the page.
+
 ## Get the support file
 
 1. Connect the unit to Wi-Fi (**Settings → System → Connection**).
-2. Open **Settings → Support → Send Report**. Turn on **Remote** if it is off. The page shows
+2. Open **Settings → Support → Support File** (stock: Send Report). Turn on **Remote** if it is
+   off. The page shows
    the address, for example `http://192.168.1.20`, a 4-digit PIN and a QR code.
 3. On a phone, scan the code. Or open the address in a browser on a computer or phone on the
    same network and enter the PIN.
@@ -16,6 +21,11 @@ anywhere. You download it and send it with your report.
 
 The file is usually smaller than 100 KB. See [remote.md](remote.md) for the Remote page and its
 PIN.
+
+The phone app gets it too: **Unit → Support file**.
+
+Cortex Control cannot get the logs from a unit with Tetrad: its log request is refused. Its
+gain calibration is refused too. Use the support file for a report.
 
 From a computer you can also use `curl`:
 

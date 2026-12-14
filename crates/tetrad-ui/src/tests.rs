@@ -465,7 +465,7 @@ fn menus_use_stock_labels_in_stock_order() {
             "Edit Details",
             "Copy Scene A",
             "Swap Scene A",
-            "Mappings",
+            "Mappings and MIDI Out",
             // The runtime label (`0x003bb9a0`, `0xa35818`), not the populate default.
             "Add to favorites",
             "Delete Preset",
@@ -2936,8 +2936,9 @@ fn device_list_groups_models_by_category_and_instrument_tab() {
 }
 
 /// (O) The picker and the Directory Plugin Presets leave out an unlicensed plugin: its models
-/// in their group and in search, and its folder. A licensed plugin that waits for activation
-/// stays; a hidden folder keeps the index of the next one intact.
+/// in their group and in search, and its folder. The picker says how many it hid and where a
+/// licence comes from. A licensed plugin that waits for activation stays; a hidden folder keeps
+/// the index of the next one intact.
 #[test]
 fn unlicensed_plugins_are_hidden_from_the_picker_and_directory() {
     let mut snapshot = rich();
@@ -2981,8 +2982,17 @@ fn unlicensed_plugins_are_hidden_from_the_picker_and_directory() {
         [1001, 1002, 1003].map(|id| shows(ui, Control::Picker(PickerControl::Model(id))))
     };
     assert_eq!(listed(&ui), [true, false, true]);
+    let note = |ui: &UiState| {
+        (ui.layout().items.iter())
+            .find(|item| item.label.contains("hidden"))
+            .map(|item| item.label.to_string())
+    };
+    let hidden = note(&ui).expect("the hidden plugin note");
+    assert!(hidden.starts_with("1 plugin model is hidden") && hidden.contains("My Account"));
     ui.picker.query = "amp".into();
     assert_eq!(listed(&ui), [true, false, true]);
+    ui.picker.query = "three".into();
+    assert_eq!(note(&ui), None);
 
     let mut ui = ui_with(snapshot);
     activate(&mut ui, Control::Navigate(Screen::Presets));
@@ -3359,7 +3369,9 @@ fn master_volume_overlay_assigns_outputs_and_times_out() {
 
 /// Modes configuration (manual §3): drag onto a slot merges a hybrid, drag into the row
 /// reorders, drag to the top right removes (one slot stays), hold splits a hybrid, the
-/// right edge swaps its rows, and the add menu appends a missing mode.
+/// right edge swaps its rows, and the add menu appends a missing mode. (O) Custom makes no
+/// hybrid, and a toast says why; a stock Stomp hybrid's rows swap, and its Stomp row splits
+/// into Custom.
 #[test]
 fn modes_configuration_drags_merge_reorder_remove_and_split() {
     use FootswitchMode::{Hybrid, Preset, Scene, Stomp};
@@ -3377,6 +3389,11 @@ fn modes_configuration_drags_merge_reorder_remove_and_split() {
     assert_eq!(
         drag(&mut ui, preset, scene),
         vec![cycle(vec![Hybrid, FootswitchMode::Custom], Scene, Preset)]
+    );
+    assert!(drag(&mut ui, custom, scene).is_empty());
+    assert_eq!(
+        ui.toast.as_ref().map(|toast| toast.text.as_str()),
+        Some("Custom has no Hybrid Mode: drag Preset onto Scene")
     );
     assert_eq!(
         drag(&mut ui, custom, (preset.0 - 100, preset.1)),
@@ -3412,7 +3429,11 @@ fn modes_configuration_drags_merge_reorder_remove_and_split() {
     // A 750 ms hold (`LONG_PRESS_MS`); the test used 500 ms before the stock value.
     assert_eq!(
         ui.handle_input(InputEvent::Tick { now_ms: 1_750 }),
-        vec![cycle(vec![Scene, Stomp, Preset], Scene, Stomp)]
+        vec![cycle(
+            vec![Scene, FootswitchMode::Custom, Preset],
+            Scene,
+            Stomp
+        )]
     );
     assert!(
         ui.handle_input(InputEvent::PointerUp { x: x - 40, y })
@@ -6331,9 +6352,10 @@ fn a_cpu_inhibit_flashes_the_header_status_and_the_popup_opens_on_tap() {
 }
 
 /// Corrupt Neural Capture (`0x54663c`): the names join with ", " (`0xa10c40`); an empty list
-/// shows nothing; SEND REPORT is disabled (no report service) and CANCEL closes.
+/// shows nothing; CANCEL closes. (O) Tetrad sends no reports: SUPPORT FILE, in place of SEND
+/// REPORT, opens the Support File page.
 #[test]
-fn the_corrupt_captures_dialog_lists_the_names_and_cancels() {
+fn the_corrupt_captures_dialog_lists_the_names_and_opens_the_support_file() {
     let mut ui = ui_with(rich());
     ui.show_corrupt_captures(Vec::new());
     assert_eq!(ui.overlay, None);
@@ -6344,13 +6366,37 @@ fn the_corrupt_captures_dialog_lists_the_names_and_cancels() {
             .iter()
             .any(|i| i.label == "Plexi, Bass DI")
     );
-    let report = ui
-        .hit_regions()
-        .into_iter()
-        .find(|r| r.label == "SEND REPORT");
-    assert!(report.is_some_and(|r| !r.enabled));
+    let regions = ui.hit_regions();
+    assert!(!regions.iter().any(|r| r.label == "SEND REPORT"));
+    let support = regions.iter().find(|r| r.label == "SUPPORT FILE");
+    assert!(support.is_some_and(|r| r.enabled));
     activate(&mut ui, Control::Dialog(DialogButton::Cancel));
     assert_eq!(ui.overlay, None);
+    ui.show_corrupt_captures(vec!["Plexi".into()]);
+    activate(&mut ui, Control::Dialog(DialogButton::Primary));
+    assert_eq!(ui.overlay, None);
+    assert_eq!(
+        ui.stack.last(),
+        Some(&Screen::Settings(SettingsPage::SupportFile))
+    );
+}
+
+/// (O) The DSP error dialog asks for no crash report, which Tetrad never sends: it names the
+/// support file page instead.
+#[test]
+fn the_dsp_error_dialog_points_to_the_support_file() {
+    let mut snapshot = rich();
+    snapshot.dsp_error = true;
+    let ui = ui_with(snapshot);
+    let labels: Vec<String> = (ui.layout().items.iter())
+        .map(|item| item.label.to_string())
+        .collect();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label.contains("Settings → Support → Support File"))
+    );
+    assert!(!labels.iter().any(|label| label.contains("crash report")));
 }
 
 /// Synthetic parameters 0..56 for a stock editor: knobs at 0.5, `on` toggles on, `off`

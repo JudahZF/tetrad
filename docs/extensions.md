@@ -145,9 +145,12 @@ can use it in scenes, stomps and [Mappings](mappings.md).
   record of the DSP block into the preset. Stock CorOS loads the preset and plays the stock
   block. Tetrad loads the preset and plays the DSP block again.
 - **Missing blocks.** If a preset uses a DSP block that is not installed (or its extension is
-  off), the stock block plays. Install or enable the extension: the DSP block comes back at
-  once. If you replace or remove the stock block in that slot first, the record goes at the
-  next save.
+  off), the stock block plays. When the preset loads, a message names the slot and what to
+  do, for example "Row 1 slot 3 plays the stock block: turn on DSP Examples in Extensions".
+  The Notices page lists each slot and block. Install or enable the extension: the DSP block
+  comes back at once. If you replace or remove the stock block in that slot first, the record
+  goes at the next save. A block of an extension that is on but not ready gets no message: the
+  extension's page shows why.
 - **CPU.** A DSP block uses DSP CPU like any other block. If a preset does not fit, Tetrad tells
   you, as for stock blocks. The CPU figures are estimates until they are measured on a unit.
 - Cortex Control gets the stock block when it reads the whole preset. A block edit on the
@@ -200,7 +203,7 @@ CPU and memory. On the test unit:
 | WaveNet nano | below 25% | 57 KB |
 | WaveNet feather | about 48% | 115 KB |
 | WaveNet lite | about 75% | 129 KB |
-| A2-Lite | about 29% (estimate) | 112 KB |
+| A2-Lite | about 20% (estimate) | 92 KB |
 
 Lite needs most of a core: put it in a row whose core is otherwise light, or the preset does not
 fit (as with a heavy stock amp). The trainer's **standard** size needs more DSP memory than one

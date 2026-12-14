@@ -176,7 +176,7 @@ export default function Connect() {
                   key={unit.kind === "wifi" ? unit.host : unit.id}
                   icon={unit.kind === "wifi" ? "wifi" : "bluetooth"}
                   title={unit.name}
-                  detail={<T size={11} mono tone="muted">{unit.kind === "wifi" ? `Wi-Fi Remote · ${unit.host}` : "Bluetooth · not in range"}</T>}
+                  detail={<T size={11} mono tone="muted">{unit.kind === "wifi" ? `Wi-Fi Remote · ${unit.host} · no Grid editing` : "Bluetooth · not in range"}</T>}
                   right={
                     <Button
                       icon="trash"
@@ -196,7 +196,7 @@ export default function Connect() {
       <Section>Wi-Fi</Section>
       <Card style={{ padding: 14, gap: 10 }}>
         <T size={12.5} tone="muted">
-          Turn on Remote in Settings › Tetrad › Remote. Type the address it shows, or paste the link of its QR code.
+          Turn on Remote in Settings › Tetrad › Remote. Type the address it shows, or paste the link of its QR code. Wi-Fi has the Library, Control and Unit tabs. Live Grid editing needs Bluetooth.
           {Platform.OS === "web" &&
             " In a browser this works only when the app and the unit's /api share one origin (a proxy): the unit takes no requests from other web pages."}
         </T>
@@ -220,7 +220,7 @@ export default function Connect() {
 
       <Button label="Try the demo unit" kind="panel" style={{ marginTop: 8 }} onPress={() => void enter(new DemoClient())} />
       <T size={11.5} tone="faint" center>
-        The demo has every feature, including Grid editing, with no Quad Cortex.
+        The demo is a unit in the app, not your Quad Cortex. It has every feature, including Grid editing, and changes nothing on a unit.
       </T>
 
       <PinPad
