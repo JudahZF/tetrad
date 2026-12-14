@@ -872,6 +872,9 @@ pub enum MappingControl {
     Values,
     /// Edit messages of a Send MIDI row: the Preset MIDI Out message editor.
     EditMessages,
+    /// (O) The Footswitches row of THIS PRESET: the Custom mode editor on THIS PRESET, page 1,
+    /// where the preset's Stomp-mode data and footswitch Preset MIDI Out lists are.
+    Footswitches,
 }
 
 /// Controls of the Custom footswitch mode: its Gig View tiles and the slot editor

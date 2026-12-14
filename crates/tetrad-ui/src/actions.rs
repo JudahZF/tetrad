@@ -994,9 +994,13 @@ impl UiState {
         }
         // M406: OK closes (`onOkButtonReleased`); CPU MONITOR closes and turns the CPU
         // monitor on (`onCpuMonButtonReleased` → `showCpuMonitor()`).
-        // CANCEL closes (`cancelButtonSlot`); SEND REPORT stays disabled (no report service).
+        // CANCEL closes (`cancelButtonSlot`). O: SUPPORT FILE, in place of SEND REPORT, opens
+        // the Support File page (Tetrad sends no reports).
         if let Overlay::CorruptCaptures { .. } = overlay {
-            return Vec::new();
+            return match button {
+                DialogButton::Primary => self.navigate(Screen::Settings(SettingsPage::SupportFile)),
+                _ => Vec::new(),
+            };
         }
         // OK also hides the header status (`globalEqDisableAccept` →
         // `globalEqGateStatusTimerSlot`).

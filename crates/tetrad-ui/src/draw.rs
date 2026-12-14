@@ -704,6 +704,17 @@ fn trailing_value(canvas: &mut Canvas, b: Rect, right: i32, value: &str, enabled
     width
 }
 
+/// (O) The label ink of a danger button on `fill`. Stock danger on section grey reads only
+/// 2.75:1 on the RGB565 screen, so the ink mixes toward `text` until it reads 4.5:1. The theme's
+/// colours and the stored data stay as they are.
+pub(crate) fn legible_danger(p: &Palette, fill: Rgb) -> Rgb {
+    (0..=255u8)
+        .step_by(15)
+        .map(|amount| p.danger.mix(p.text, amount))
+        .find(|ink| tetrad_theme::contrast(*ink, fill) >= 4.5)
+        .unwrap_or(p.text)
+}
+
 fn button(
     canvas: &mut Canvas,
     b: Rect,
@@ -731,6 +742,10 @@ fn button(
         (Some(color), true) => Some(color.mix(p.text, 40)),
         (None, true) => Some(p.surface),
         (fill, false) => fill,
+    };
+    let text = match (style, enabled, fill) {
+        (ButtonStyle::Danger, true, Some(fill)) => legible_danger(&p, fill),
+        _ => text,
     };
     if let Some(fill) = fill {
         canvas.round_rect(b, RADIUS, fill);

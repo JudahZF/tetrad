@@ -964,7 +964,26 @@ impl<P: Platform> Device<P> {
         for detail in links {
             self.notice(Subsystem::Preset, detail);
         }
+        self.warn_missing_blocks(&prepared.missing);
         Ok((expression, capturing))
+    }
+
+    /// (O) Slots whose extension DSP block is not installed, or whose extension is off, play
+    /// the stock placeholder: a toast and a notice say which and what to do. Only once the
+    /// extension store is read: before it, every community block looks missing, and the
+    /// store's first read loads the preset again (`sync_community`).
+    fn warn_missing_blocks(&mut self, missing: &[tetrad_preset::community::Missing]) {
+        let extensions = &self.bridges.extensions;
+        if missing.is_empty() || !extensions.store_loaded() {
+            return;
+        }
+        let owner = |key: &str| {
+            (extensions.installation(key)).map(|found| (found.name.clone(), found.enabled))
+        };
+        if let Some((toast, notice)) = super::community::missing_warning(missing, owner) {
+            self.bridges.remote.show_toast(toast);
+            self.notice(Subsystem::Extensions, notice);
+        }
     }
 
     /// The tail of a load and a recall, after the caller's `State` writes: the deployed
