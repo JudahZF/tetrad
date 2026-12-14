@@ -406,6 +406,8 @@ impl<P: Platform> Device<P> {
             state.history.refile(&before, after);
         }
         *state.clean.get_mut() = Some(clean);
+        // The file is written: the save button shows its tick.
+        state.preset_saves += 1;
         // Review r39 K6: the next Edit Details opens on the saved instrument (record `+0x5c`,
         // `0x7c4db8`); `NotSet` kept the stored one.
         if new_file || instrument != tetrad_ui::PreferredInstrument::NotSet {

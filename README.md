@@ -48,6 +48,9 @@ Your presets sound the same. At every boot you choose Tetrad or stock CorOS.
   block editors, settings, dialogs and keypads, in the stock look.
 - **Play live.** Footswitches, stomp and scene modes, scene copy, bank changes, expression
   pedals, tempo and tap tempo, the tuner, the metronome and the Looper.
+- **Presets and scenes.** Save as into any slot of any setlist, or into a new setlist. Choose
+  a scene from the Grid or Gig View, and give each scene a name and a colour. See
+  [docs/presets.md](docs/presets.md).
 - **Pedal Tuner.** Rock an expression pedal to the heel to open the tuner, and forward to close
   it. See [docs/pedal-tuner.md](docs/pedal-tuner.md).
 - **MIDI.** DIN and USB MIDI in and out, program changes, MIDI clock and Preset MIDI Out. Set
