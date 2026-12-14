@@ -3353,7 +3353,9 @@ fn master_volume_overlay_assigns_outputs_and_times_out() {
 
 /// Modes configuration (manual §3): drag onto a slot merges a hybrid, drag into the row
 /// reorders, drag to the top right removes (one slot stays), hold splits a hybrid, the
-/// right edge swaps its rows, and the add menu appends a missing mode.
+/// right edge swaps its rows, and the add menu appends a missing mode. (O) Custom makes no
+/// hybrid, and a toast says why; a stock Stomp hybrid's rows swap, and its Stomp row splits
+/// into Custom.
 #[test]
 fn modes_configuration_drags_merge_reorder_remove_and_split() {
     use FootswitchMode::{Hybrid, Preset, Scene, Stomp};
@@ -3371,6 +3373,11 @@ fn modes_configuration_drags_merge_reorder_remove_and_split() {
     assert_eq!(
         drag(&mut ui, preset, scene),
         vec![cycle(vec![Hybrid, FootswitchMode::Custom], Scene, Preset)]
+    );
+    assert!(drag(&mut ui, custom, scene).is_empty());
+    assert_eq!(
+        ui.toast.as_ref().map(|toast| toast.text.as_str()),
+        Some("Custom has no Hybrid Mode: drag Preset onto Scene")
     );
     assert_eq!(
         drag(&mut ui, custom, (preset.0 - 100, preset.1)),
@@ -3406,7 +3413,11 @@ fn modes_configuration_drags_merge_reorder_remove_and_split() {
     // A 750 ms hold (`LONG_PRESS_MS`); the test used 500 ms before the stock value.
     assert_eq!(
         ui.handle_input(InputEvent::Tick { now_ms: 1_750 }),
-        vec![cycle(vec![Scene, Stomp, Preset], Scene, Stomp)]
+        vec![cycle(
+            vec![Scene, FootswitchMode::Custom, Preset],
+            Scene,
+            Stomp
+        )]
     );
     assert!(
         ui.handle_input(InputEvent::PointerUp { x: x - 40, y })

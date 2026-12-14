@@ -2505,13 +2505,17 @@ fn stored_modes(mode: FootswitchMode, rows: tetrad_ui::HybridRows) -> Vec<Stored
     }
 }
 
-/// Upper row first (row order inferred, see `project::view_mode`). Only Preset and Scene
-/// make a hybrid: Custom has no half.
+/// Upper row first (row order inferred, see `project::view_mode`). Custom has no half. A
+/// Stomp row is a stored stock Stomp hybrid, which the Modes page keeps as it is.
 fn hybrid_mode(rows: tetrad_ui::HybridRows) -> Option<StoredMode> {
-    use FootswitchMode::{Preset, Scene};
+    use FootswitchMode::{Preset, Scene, Stomp};
     Some(match (rows.upper, rows.lower) {
         (Preset, Scene) => StoredMode::PresetScene,
         (Scene, Preset) => StoredMode::ScenePreset,
+        (Preset, Stomp) => StoredMode::PresetStomp,
+        (Scene, Stomp) => StoredMode::SceneStomp,
+        (Stomp, Preset) => StoredMode::StompPreset,
+        (Stomp, Scene) => StoredMode::StompScene,
         _ => return None,
     })
 }
@@ -2876,5 +2880,25 @@ mod tests {
             matches!(effect, Effect::Hal(Command::ElementLed(led)) if led.index == 10 && led.opaque > 0)
         });
         assert!(confirm_lit);
+    }
+
+    /// Every stored hybrid shows as rows that store it again, so an edit of the Modes page
+    /// keeps a stock Stomp hybrid as it is.
+    #[test]
+    fn hybrid_rows_store_the_hybrid_they_show() {
+        use StoredMode::*;
+        for stored in [
+            PresetScene,
+            PresetStomp,
+            ScenePreset,
+            SceneStomp,
+            StompPreset,
+            StompScene,
+        ] {
+            let core = super::super::actions::core_mode(stored).unwrap();
+            let (mode, rows) = project::view_mode(core);
+            assert_eq!(mode, FootswitchMode::Hybrid);
+            assert_eq!(hybrid_mode(rows.unwrap()), Some(stored));
+        }
     }
 }

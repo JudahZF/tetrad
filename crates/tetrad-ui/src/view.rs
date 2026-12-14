@@ -57,7 +57,7 @@ pub enum FootswitchMode {
     Stomp,
     Hybrid,
     /// (O) Tetrad's Custom mode ([`crate::CustomModeView`]): ten slots and pages, in the place
-    /// of Stomp, which the UI no longer shows.
+    /// of Stomp, which the UI shows only as a row of a stored stock hybrid.
     Custom,
 }
 
@@ -75,7 +75,8 @@ impl FootswitchMode {
 
 /// Hybrid mode row assignment. Upper row A–D, lower row E–H (stock `0x678304`,
 /// `0x65dbcc`): `upper` is the mode's first kind, `lower` the second. The default
-/// (Preset over Scene) is stock mode 3; Tetrad has no Stomp hybrid (O).
+/// (Preset over Scene) is stock mode 3. Tetrad makes no Stomp hybrid (O); a stored one keeps
+/// its Stomp row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HybridRows {
     pub upper: FootswitchMode,
