@@ -48,6 +48,60 @@ const MAX_CONFIG_BYTES: usize = 16 * 1024;
 const MAX_RECORD_BYTES: usize = 128 * 1024;
 /// Largest generated IR file. The IR arrives in one protocol frame.
 const MAX_IR_BYTES: usize = crate::protocol::MAX_FRAME;
+
+/// The most bytes of one kind of store file, and the error a bigger write gets. A file is read
+/// and written with the same `Limit` ([`read_bounded`], [`write_atomic`]), so the store never
+/// writes a file that a later read refuses (an install that reports success, then disappears
+/// at the next load).
+#[derive(Debug, Clone, Copy)]
+struct Limit {
+    max: usize,
+    over: &'static str,
+}
+
+const SOURCES: Limit = Limit {
+    max: 64 * 1024,
+    over: "the source list is over 64 KiB",
+};
+const CATALOG: Limit = Limit {
+    max: crate::catalog::MAX_CATALOG,
+    over: "the catalog is over 256 KiB",
+};
+const SIGNATURE: Limit = Limit {
+    max: crate::catalog::MAX_KEY_FILE,
+    over: "the catalog signature is over 1 KiB",
+};
+const RECORD: Limit = Limit {
+    max: MAX_RECORD_BYTES,
+    over: "the installation record is over 128 KiB",
+};
+const PACKAGE: Limit = Limit {
+    max: crate::package::MAX_PACKAGE,
+    over: "the package is over 4 MiB",
+};
+/// The module comes from the package; tetrad-app reads it back with the package limit.
+const MODULE: Limit = Limit {
+    max: crate::package::MAX_PACKAGE,
+    over: "the module is over 4 MiB",
+};
+/// Program files are run, not read back by the store; the package bounds each one.
+const APP_FILE: Limit = Limit {
+    max: crate::package::MAX_APP_FILE as usize,
+    over: "a program file is over 32 MiB",
+};
+const _: () = assert!(crate::package::MAX_APP_FILE <= u32::MAX as u64);
+const IR: Limit = Limit {
+    max: MAX_IR_BYTES,
+    over: "block IR is over 4 MiB",
+};
+const CONFIG: Limit = Limit {
+    max: MAX_CONFIG_BYTES,
+    over: "config",
+};
+const KV: Limit = Limit {
+    max: MAX_KV_BYTES,
+    over: "storage is over 256 KiB",
+};
 /// Longest variant name of generated IR.
 pub const MAX_VARIANT: usize = 48;
 const TEMP_SUFFIX: &str = ".tmp";
@@ -298,7 +352,7 @@ impl Store {
         let mut state = StoreState::default();
         remove_temp_files(&self.root, 4, &mut state.problems);
 
-        state.sources = match read_bounded(&self.sources_path(), 64 * 1024) {
+        state.sources = match read_bounded(&self.sources_path(), SOURCES) {
             Ok(None) => vec![Source::default_source()],
             Ok(Some(bytes)) => match serde_json::from_slice(&bytes) {
                 Ok(sources) => sources,
@@ -326,8 +380,8 @@ impl Store {
                 continue;
             }
             let (json_path, sig_path) = self.catalog_paths(&source.source);
-            let read = read_bounded(&json_path, crate::catalog::MAX_CATALOG)
-                .and_then(|json| Ok((json, read_bounded(&sig_path, 1024)?)));
+            let read = read_bounded(&json_path, CATALOG)
+                .and_then(|json| Ok((json, read_bounded(&sig_path, SIGNATURE)?)));
             match read {
                 Ok((None, _)) => {}
                 Ok((Some(json), Some(sig))) => match Catalog::verify(&json, &sig, &source.key) {
@@ -391,7 +445,7 @@ impl Store {
     /// Reads a record and checks its package. A missing or changed module file is
     /// rewritten from the package.
     fn load_installed(&self, path: &Path) -> Result<(Installed, Package)> {
-        let bytes = read_bounded(path, MAX_RECORD_BYTES)?.ok_or_else(|| StoreError::Corrupt {
+        let bytes = read_bounded(path, RECORD)?.ok_or_else(|| StoreError::Corrupt {
             path: path.to_owned(),
             reason: "vanished".into(),
         })?;
@@ -428,11 +482,9 @@ impl Store {
     /// Reads a release's package and checks it against the recorded SHA-256.
     pub fn package(&self, key: &InstallKey, release: &Release) -> Result<Package> {
         let path = self.package_path(key, &release.version);
-        let bytes = read_bounded(&path, crate::package::MAX_PACKAGE)?.ok_or_else(|| {
-            StoreError::Corrupt {
-                path: path.clone(),
-                reason: "package file is missing".into(),
-            }
+        let bytes = read_bounded(&path, PACKAGE)?.ok_or_else(|| StoreError::Corrupt {
+            path: path.clone(),
+            reason: "package file is missing".into(),
         })?;
         if sha256_hex(&bytes) != release.sha256 {
             return Err(StoreError::Corrupt {
@@ -446,16 +498,16 @@ impl Store {
     /// Writes the module file unless it already holds `module`.
     fn write_module(&self, key: &InstallKey, version: &Version, module: &str) -> Result<()> {
         let path = self.module_file(key, version);
-        match fs::read(&path) {
-            Ok(existing) if existing == module.as_bytes() => Ok(()),
-            _ => write_atomic(&path, module.as_bytes()),
+        match read_bounded(&path, MODULE) {
+            Ok(Some(existing)) if existing == module.as_bytes() => Ok(()),
+            _ => write_atomic(&path, module.as_bytes(), MODULE),
         }
     }
 
     /// Writes the source list and drops cached catalogs of sources no longer in it.
     pub fn save_sources(&self, sources: &[Source]) -> Result<()> {
         let json = serde_json::to_vec_pretty(sources).expect("sources serialize");
-        write_atomic(&self.sources_path(), &json)?;
+        write_atomic(&self.sources_path(), &json, SOURCES)?;
         let dir = self.root.join("catalogs");
         let keep: Vec<String> = sources.iter().map(|s| s.source.dir_name()).collect();
         let entries = match fs::read_dir(&dir) {
@@ -476,13 +528,13 @@ impl Store {
     /// Caches the exact verified bytes so [`Store::load`] can verify them again.
     pub fn save_catalog(&self, source: &SourceId, json: &[u8], signature: &[u8]) -> Result<()> {
         let (json_path, sig_path) = self.catalog_paths(source);
-        write_atomic(&sig_path, signature)?;
-        write_atomic(&json_path, json)
+        write_atomic(&sig_path, signature, SIGNATURE)?;
+        write_atomic(&json_path, json, CATALOG)
     }
 
     pub fn installed(&self, key: &InstallKey) -> Result<Option<Installed>> {
         let path = self.record_path(key);
-        let Some(bytes) = read_bounded(&path, MAX_RECORD_BYTES)? else {
+        let Some(bytes) = read_bounded(&path, RECORD)? else {
             return Ok(None);
         };
         serde_json::from_slice(&bytes)
@@ -498,13 +550,9 @@ impl Store {
             .ok_or_else(|| StoreError::NotInstalled(key.clone()))
     }
 
-    /// Refuses a record that [`Self::load`] could not read back.
     fn save_record(&self, installed: &Installed) -> Result<()> {
         let json = serde_json::to_vec_pretty(installed).expect("record serializes");
-        if json.len() > MAX_RECORD_BYTES {
-            return Err(StoreError::Limit("the installation record is over 128 KiB"));
-        }
-        write_atomic(&self.record_path(&installed.key), &json)
+        write_atomic(&self.record_path(&installed.key), &json, RECORD)
     }
 
     /// Installs or updates to the package of `entry`, verified against that signed entry, with
@@ -563,10 +611,10 @@ impl Store {
         }
 
         let path = self.package_path(&key, &entry.version);
-        match read_bounded(&path, crate::package::MAX_PACKAGE)? {
+        match read_bounded(&path, PACKAGE)? {
             Some(existing) if existing != package_bytes => return Err(StoreError::Conflict(path)),
             Some(_) => {}
-            None => write_atomic(&path, package_bytes)?,
+            None => write_atomic(&path, package_bytes, PACKAGE)?,
         }
         if let Some(module) = &package.module {
             self.write_module(&key, &entry.version, module)?;
@@ -575,7 +623,7 @@ impl Store {
             let dir = self.app_files_dir(&key, &entry.version);
             for file in &package.app_files {
                 let path = dir.join(&file.name);
-                write_atomic(&path, &files[&file.name])?;
+                write_atomic(&path, &files[&file.name], APP_FILE)?;
                 set_executable(&path, file.name == app.exec)?;
             }
         }
@@ -684,10 +732,7 @@ impl Store {
     ) -> Result<()> {
         let path = self.generated_path(key, block, variant)?;
         let json = ir.to_json()?;
-        if json.len() > MAX_IR_BYTES {
-            return Err(StoreError::Limit("block IR is over 4 MiB"));
-        }
-        write_atomic(&path, json.as_bytes())
+        write_atomic(&path, json.as_bytes(), IR)
     }
 
     /// Every cached IR of the installation, sorted by block and variant. An entry that does
@@ -708,7 +753,7 @@ impl Store {
                 let Some(variant) = variant else {
                     continue;
                 };
-                let ir = read_bounded(&path, MAX_IR_BYTES)
+                let ir = read_bounded(&path, IR)
                     .ok()
                     .flatten()
                     .and_then(|bytes| String::from_utf8(bytes).ok())
@@ -740,7 +785,7 @@ impl Store {
     /// defaults.
     pub fn config(&self, key: &InstallKey, manifest: &Manifest) -> Result<Value> {
         let path = self.config_path(key);
-        let Some(bytes) = read_bounded(&path, MAX_CONFIG_BYTES)? else {
+        let Some(bytes) = read_bounded(&path, CONFIG)? else {
             return Ok(manifest.default_config());
         };
         let corrupt = |reason: String| StoreError::Corrupt {
@@ -756,15 +801,12 @@ impl Store {
     /// Writes a config; validate it with [`Manifest::validate_config`] first.
     pub fn save_config(&self, key: &InstallKey, config: &Value) -> Result<()> {
         let json = serde_json::to_vec(config).expect("JSON value serializes");
-        if json.len() > MAX_CONFIG_BYTES {
-            return Err(StoreError::Limit("config"));
-        }
-        write_atomic(&self.config_path(key), &json)
+        write_atomic(&self.config_path(key), &json, CONFIG)
     }
 
     pub fn kv(&self, key: &InstallKey) -> Result<Map<String, Value>> {
         let path = self.kv_path(key);
-        let Some(bytes) = read_bounded(&path, MAX_KV_BYTES)? else {
+        let Some(bytes) = read_bounded(&path, KV)? else {
             return Ok(Map::new());
         };
         let kv: Map<String, Value> =
@@ -781,10 +823,7 @@ impl Store {
     pub fn save_kv(&self, key: &InstallKey, kv: &Map<String, Value>) -> Result<()> {
         check_kv(kv)?;
         let json = serde_json::to_vec(kv).expect("JSON value serializes");
-        if json.len() > MAX_KV_BYTES {
-            return Err(StoreError::Limit("storage is over 256 KiB"));
-        }
-        write_atomic(&self.kv_path(key), &json)
+        write_atomic(&self.kv_path(key), &json, KV)
     }
 }
 
@@ -799,7 +838,8 @@ fn check_kv(kv: &Map<String, Value>) -> Result<()> {
 }
 
 /// `None` when the file does not exist.
-fn read_bounded(path: &Path, max: usize) -> Result<Option<Vec<u8>>> {
+fn read_bounded(path: &Path, limit: Limit) -> Result<Option<Vec<u8>>> {
+    let max = limit.max;
     let file = match File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -842,7 +882,11 @@ fn sync_dir(dir: &Path) -> Result<()> {
         .map_err(io_error(dir))
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+/// Refuses, without writing, `bytes` that [`read_bounded`] with the same `limit` would refuse.
+fn write_atomic(path: &Path, bytes: &[u8], limit: Limit) -> Result<()> {
+    if bytes.len() > limit.max {
+        return Err(StoreError::Limit(limit.over));
+    }
     let dir = path.parent().expect("store paths have a parent");
     create_dirs(dir)?;
     let name = path
@@ -1032,6 +1076,34 @@ mod tests {
         assert!(state.installed.is_empty() && state.problems.is_empty());
     }
 
+    /// A source list that `load` could not read back is refused, and the saved list stays.
+    /// Before, it was written, and the next load fell back to the default source.
+    #[test]
+    fn a_source_list_over_the_read_limit_is_refused() {
+        let dir = TempDir::new();
+        let store = Store::open(&dir.0).unwrap();
+        let one = Source {
+            source: source(),
+            key: key(),
+            default: false,
+            enabled: true,
+        };
+        store.save_sources(std::slice::from_ref(&one)).unwrap();
+        let many: Vec<Source> = (0..1000)
+            .map(|i| Source {
+                source: format!("Owner{i}/repo").parse().unwrap(),
+                ..one.clone()
+            })
+            .collect();
+        assert!(matches!(
+            store.save_sources(&many),
+            Err(StoreError::Limit(_))
+        ));
+        let state = store.load();
+        assert!(state.problems.is_empty(), "{:?}", state.problems);
+        assert_eq!(state.sources, [one]);
+    }
+
     /// A names pack at the manifest limits installs, updates and still loads: the record keeps
     /// two such manifests.
     #[test]
@@ -1145,7 +1217,12 @@ mod tests {
             source: source(),
             id: entry.id.clone(),
         };
-        write_atomic(&store.package_path(&install_key, &entry.version), b"other").unwrap();
+        write_atomic(
+            &store.package_path(&install_key, &entry.version),
+            b"other",
+            PACKAGE,
+        )
+        .unwrap();
         assert!(matches!(
             store.install(&source(), &key(), &entry, &bytes, &AppFiles::new()),
             Err(StoreError::Conflict(_))
@@ -1171,7 +1248,7 @@ mod tests {
             .unwrap();
         installed.current.signer = revoked.fingerprint();
         let record = serde_json::to_vec(&installed).unwrap();
-        write_atomic(&store.record_path(&installed.key), &record).unwrap();
+        write_atomic(&store.record_path(&installed.key), &record, RECORD).unwrap();
         let state = store.load();
         assert!(state.installed.is_empty());
         assert_eq!(state.problems.len(), 1, "{:?}", state.problems);

@@ -56,6 +56,9 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Fixed
 
+- The extension store no longer writes a file that it cannot read back. Before, a very long
+  list of extension repositories saved, and at the next start Tetrad used only the default
+  repository. Now the change shows an error, and the saved list stays.
 - `tetrad-usb bootstrap` and the desktop installer work from Windows. Before, Windows sent the
   package about four times faster than the unit takes it, and the unit's updater refused it
   ("unit reported update failure before staging completed"). Now `tetrad-usb` sends at most
