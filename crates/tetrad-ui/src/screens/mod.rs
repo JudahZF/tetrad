@@ -53,6 +53,7 @@ pub(crate) use directory::PasteSlots;
 pub(crate) use directory::{Category, CloudGate, Directory, ListCache};
 /// The Grid header, also drawn behind the picker drawer (shot 076).
 use grid::header as main_bar;
+pub(crate) use preset_target::SaveTarget;
 
 pub(crate) use capture::{CaptureEdit, CaptureUi};
 pub(crate) use numeric::{NumericEntry, NumericPurpose};

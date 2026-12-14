@@ -1264,6 +1264,12 @@ fn a_custom_footswitch_mode_plays_pages_and_survives_a_restart() {
         }
     };
 
+    // A new unit has Fixed Controls on: this test plays Down and Up as Custom switches.
+    device.push(Event::Action(Action::ChangeSetting {
+        id: tetrad_ui::SettingId::CustomFixedControls,
+        value: tetrad_ui::SettingValue::Bool(false),
+    }));
+    assert!(device.step().is_none());
     // Preset → Scene → Custom.
     for _ in 0..2 {
         device.push(Event::Action(Action::CycleMode));

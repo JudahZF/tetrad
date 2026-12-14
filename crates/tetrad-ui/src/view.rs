@@ -57,7 +57,7 @@ pub enum FootswitchMode {
     Stomp,
     Hybrid,
     /// (O) Tetrad's Custom mode ([`crate::CustomModeView`]): ten slots and pages, in the place
-    /// of Stomp, which the UI no longer shows.
+    /// of Stomp, which the UI shows only as a row of a stored stock hybrid.
     Custom,
 }
 
@@ -75,7 +75,8 @@ impl FootswitchMode {
 
 /// Hybrid mode row assignment. Upper row A–D, lower row E–H (stock `0x678304`,
 /// `0x65dbcc`): `upper` is the mode's first kind, `lower` the second. The default
-/// (Preset over Scene) is stock mode 3; Tetrad has no Stomp hybrid (O).
+/// (Preset over Scene) is stock mode 3. Tetrad makes no Stomp hybrid (O); a stored one keeps
+/// its Stomp row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HybridRows {
     pub upper: FootswitchMode,
@@ -2090,6 +2091,15 @@ pub struct UiSnapshot {
     /// The load generation: the application bumps it when another preset file or slot loads.
     /// A Grid ⋮ Delete Preset confirm closes on a change (review r35 G1).
     pub preset_load: u64,
+    /// The save generation: the application bumps it after each preset save that wrote its
+    /// file (Save, Save As, Edit Details). The save button shows its tick on a change; an
+    /// undo, a load or a failed save does not change it.
+    pub preset_saves: u64,
+    /// The `SetlistItem::id` of the setlist whose slot `preset_id` holds the loaded file.
+    pub preset_setlist: Option<u64>,
+    /// The loaded preset's file is read-only (Factory Presets): Save opens Save As, and Edit
+    /// Details and Delete are greyed.
+    pub preset_read_only: bool,
     /// The loaded preset's sidecar `instrument_type`; the Save As PREFERRED INSTRUMENT
     /// page starts on it (`0x58ed3c` → `0x7e7c50`).
     pub preset_instrument: PreferredInstrument,
@@ -2330,6 +2340,9 @@ impl Default for UiSnapshot {
             favorite: false,
             preset_file: false,
             preset_load: 0,
+            preset_saves: 0,
+            preset_setlist: None,
+            preset_read_only: false,
             preset_instrument: PreferredInstrument::NotSet,
             favorite_presets: Vec::new(),
             cpu_percent: None,

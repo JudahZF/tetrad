@@ -9,7 +9,7 @@ use tetrad_assets::{Icon, IconSize, Rgb};
 
 use super::directory::ListQuery;
 use crate::layout::{BODY, CAPTION, GREY_VEIL, Layout, ListId, Look};
-use crate::render::{Align, HEIGHT, WIDTH};
+use crate::render::{Align, HEIGHT, WIDTH, wrap};
 use crate::state::PresetPane;
 use crate::*;
 
@@ -255,38 +255,40 @@ fn rail(ui: &UiState, l: &mut Layout) {
     );
 }
 
-/// Models listed for the open group and tab, or the search hits, by name (the shown name or
-/// the catalog name of a renamed model). Extensions
-/// lists the extension blocks of every category. Unlicensed plugin models are left out.
+/// Does `model` belong to the open group and tab, or match the search `query` (lower case) by
+/// name (the shown name or the catalog name of a renamed model)? Extensions lists the extension
+/// blocks of every category. The licence is not checked here.
+fn listed(picker: &crate::state::Picker, query: &str, model: &ModelEntry) -> bool {
+    let place = DeviceGroup::of(model.category);
+    if query.is_empty() && picker.group == Some(DeviceGroup::Extensions) {
+        model.extension && place.is_some()
+    } else if query.is_empty() {
+        place.is_some_and(|(group, instrument)| {
+            Some(group) == picker.group && (!group.has_bass() || instrument == picker.instrument)
+        })
+    } else {
+        let hit = |name: &str| name.to_lowercase().contains(query);
+        place.is_some() && (hit(&model.name) || model.catalog_name.as_deref().is_some_and(hit))
+    }
+}
+
+/// A model of a plugin that the unit has no licence for at all.
+fn unlicensed(ui: &UiState, model: &ModelEntry) -> bool {
+    (model.plugin).is_some_and(|plugin| ui.snapshot.unlicensed_plugins.contains(&plugin))
+}
+
+/// Models [`listed`] for the open group and tab, or the search hits. Unlicensed plugin models
+/// are left out.
 fn shown_models(ui: &UiState) -> Vec<&ModelEntry> {
     let picker = &ui.picker;
     let all = &ui.snapshot.models;
     let query = picker.query.to_lowercase();
-    let unlicensed = &ui.snapshot.unlicensed_plugins;
+    let unlicensed_plugins = &ui.snapshot.unlicensed_plugins;
     let pinned = &ui.snapshot.pinned_models;
     let sort = || {
         let mut models: Vec<(u16, &ModelEntry)> = (0u16..)
             .zip(all.iter())
-            .filter(|(_, model)| {
-                !model
-                    .plugin
-                    .is_some_and(|plugin| unlicensed.contains(&plugin))
-            })
-            .filter(|(_, model)| {
-                let place = DeviceGroup::of(model.category);
-                if query.is_empty() && picker.group == Some(DeviceGroup::Extensions) {
-                    model.extension && place.is_some()
-                } else if query.is_empty() {
-                    place.is_some_and(|(group, instrument)| {
-                        Some(group) == picker.group
-                            && (!group.has_bass() || instrument == picker.instrument)
-                    })
-                } else {
-                    let hit = |name: &str| name.to_lowercase().contains(&query);
-                    place.is_some()
-                        && (hit(&model.name) || model.catalog_name.as_deref().is_some_and(hit))
-                }
-            })
+            .filter(|(_, model)| !unlicensed(ui, model) && listed(picker, &query, model))
             .collect();
         // Pinned models first, in pin order (manual "BROWSING & LOADING VIRTUAL DEVICES").
         models.sort_by_cached_key(|(_, model)| {
@@ -300,11 +302,37 @@ fn shown_models(ui: &UiState) -> Vec<&ModelEntry> {
         instrument: picker.instrument,
         query: query.clone(),
         pinned: pinned.clone(),
-        unlicensed: unlicensed.clone(),
+        unlicensed: unlicensed_plugins.clone(),
     };
     (ui.list_cache.rows(&ui.snapshot, order, sort).iter())
         .map(|&index| &all[usize::from(index)])
         .collect()
+}
+
+/// (O) How many models [`shown_models`] leaves out for want of a licence. The list says so and
+/// where a licence comes from; the models stay hidden (README "Plugin licences").
+fn hidden_plugin_models(ui: &UiState) -> usize {
+    if ui.snapshot.unlicensed_plugins.is_empty() {
+        return 0;
+    }
+    let query = ui.picker.query.to_lowercase();
+    (ui.snapshot.models.iter())
+        .filter(|model| unlicensed(ui, model) && listed(&ui.picker, &query, model))
+        .count()
+}
+
+/// What the end of the list says about the hidden plugin models.
+fn hidden_note(hidden: usize) -> String {
+    let models = if hidden == 1 {
+        "model is"
+    } else {
+        "models are"
+    };
+    format!(
+        "{hidden} plugin {models} hidden: this unit has no licence for them. Get the plugin on \
+         your Neural DSP account, sign in at Settings → My Account, then update the licences \
+         in Cortex Control."
+    )
 }
 
 /// Model in the block being replaced.
@@ -403,10 +431,16 @@ fn devices(ui: &UiState, l: &mut Layout) {
     let searching = !picker.query.is_empty();
     // Search hits and extension blocks mix categories, so each row names its category.
     let captions = searching || picker.group == Some(DeviceGroup::Extensions);
+    let hidden = hidden_plugin_models(ui);
+    let note = (hidden > 0).then(|| hidden_note(hidden));
+    let note_width = list.width - 32;
+    let note_height = note.as_deref().map_or(0, |note| {
+        wrap(note, CAPTION, note_width as f32).len() as u32 * CAPTION.size.line_px() + 32
+    });
     l.scroll(
         ListId::PickerModels,
         list,
-        models.len() as u32 * MODEL_ROW,
+        models.len() as u32 * MODEL_ROW + note_height,
         ui.offset(ListId::PickerModels),
         |l, top| {
             let shown = l.shown_rows(top, MODEL_ROW, models.len());
@@ -427,9 +461,15 @@ fn devices(ui: &UiState, l: &mut Layout) {
                     captions,
                 );
             }
+            if let Some(note) = &note {
+                let y = top + (models.len() as u32 * MODEL_ROW) as i32 + 16;
+                let bounds = Rect::new(list.x + 16, y, note_width, note_height - 32);
+                l.paragraph(bounds, note.as_str(), CAPTION, p.muted);
+            }
         },
     );
-    if models.is_empty() {
+    // With every model hidden, the note says why the list is empty.
+    if models.is_empty() && note.is_none() {
         let text = match picker.group {
             _ if searching => "No results",
             Some(DeviceGroup::Plugins) => "No plugins installed",

@@ -45,3 +45,11 @@ Regenerate synthetic UI screenshots after UI changes:
 ```sh
 cargo run --locked -p tetrad-ui --example render_owned -- readme docs/images
 ```
+
+To check the scene list in Gig View and the colour picker in the scene editor, render each
+screen with the synthetic preset.
+
+```sh
+cargo run --locked -p tetrad-ui --example render_owned -- gig-scenes /tmp/gig-scenes.png
+cargo run --locked -p tetrad-ui --example render_owned -- draft /tmp/scene-editor.png
+```

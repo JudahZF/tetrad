@@ -150,9 +150,9 @@ pub struct FootswitchContext {
     pub gig_view_access: bool,
     /// From the product and the mode cycle; the caller updates it when the cycle changes.
     pub bank_size: BankSize,
-    /// (O) A Custom footswitch mode (an extension's) is on over `mode`: the ten switches
-    /// A..=H, DOWN and TEMPO are its slots and UP is the page switch. `mode` stays the stored
-    /// stock mode.
+    /// (O) The Custom footswitch mode is on over `mode` (stock Stomp): A..=H are its slots,
+    /// and without [`Self::custom_fixed`] DOWN and TEMPO too, with UP as the page switch.
+    /// `mode` stays the stored stock mode.
     pub custom: bool,
     /// (O) Up and Down step the other way: Up to the previous bank or preset, Down to the
     /// next.
@@ -337,10 +337,8 @@ impl FootswitchContext {
             return None;
         }
         Some(
-            // (O) The Custom mode (fixed controls) steps the preset, also over a stored hybrid.
-            if self.overlay.is_some()
-                || (!self.custom && self.mode.includes(FootswitchKind::Preset))
-            {
+            // (O) The Custom mode (fixed controls) steps the preset, as stock Stomp mode does.
+            if self.overlay.is_some() || self.mode.includes(FootswitchKind::Preset) {
                 FootswitchAction::StepBank(step)
             } else {
                 FootswitchAction::StepPreset(step)
@@ -362,9 +360,8 @@ impl FootswitchContext {
     /// hybrids 6 and 8 in the overlay) the slot is the letter;
     /// with split banks in pure PRESET mode, E–H reach the next bank of four, as the Gig
     /// View fills its tiles with `bank·4 + pos` (`0x660c78`; footswitch path inferred).
-    /// (O) The Custom mode plays all eight letters, also over a stored hybrid.
     fn preset_slot(&self, letter: u8) -> u32 {
-        if !self.custom && self.mode.is_hybrid() && self.mode.includes(FootswitchKind::Preset) {
+        if self.mode.is_hybrid() && self.mode.includes(FootswitchKind::Preset) {
             u32::from(letter % 4)
         } else {
             u32::from(letter)
@@ -508,16 +505,6 @@ mod tests {
             Some(FootswitchAction::CycleMode)
         );
 
-        // A stored hybrid with PRESET plays as Custom too: a short press steps the preset.
-        let hybrid = FootswitchContext {
-            mode: FootswitchMode::PresetStomp,
-            ..fixed
-        };
-        assert_eq!(
-            hybrid.release(Footswitch::UP, 0, false, &mut chord),
-            Some(FootswitchAction::StepPreset(1))
-        );
-
         // While the bank overlay shows, a letter chooses from it. Its release stays quiet,
         // also when the overlay closed while the letter was held.
         let overlay = FootswitchContext {
@@ -533,17 +520,6 @@ mod tests {
             Some(FootswitchAction::PreviewPreset(17))
         );
         assert_eq!(fixed.release(b, 0, false, &mut chord), None);
-        // Over a stored hybrid too, all eight letters choose: F is slot 5, not 1.
-        let f = Footswitch::of_stomp(stomp_of(5));
-        let hybrid_overlay = FootswitchContext {
-            mode: FootswitchMode::PresetStomp,
-            ..overlay
-        };
-        assert_eq!(
-            hybrid_overlay.press(f, 0, &mut chord),
-            Some(FootswitchAction::PreviewPreset(21))
-        );
-        assert_eq!(hybrid_overlay.release(f, 0, false, &mut chord), None);
         assert_eq!(
             fixed.release(b, 0, false, &mut chord),
             Some(FootswitchAction::CustomRelease(1))

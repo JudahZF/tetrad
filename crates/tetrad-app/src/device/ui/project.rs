@@ -247,6 +247,7 @@ pub(super) fn snapshot(state: &State, local: &Local) -> UiSnapshot {
         scene_copy: state.perform.scene_clipboard.is_some(),
         notice: local.notice.clone(),
         dsp_error: state.dsp_fault.is_some_and(|fault| fault.dialog),
+        preset_saves: state.preset_saves,
         ..UiSnapshot::default()
     };
     project_tempo_settings(state, &mut snapshot.settings);
@@ -269,6 +270,23 @@ pub(super) fn snapshot(state: &State, local: &Local) -> UiSnapshot {
             snapshot.preset_id = Some(u64::from(index));
             snapshot.preset_title = preset.name.clone().unwrap_or_else(|| "NEW PRESET".into());
             snapshot.preset_file = current.path.is_some();
+            // (O) A file in the Factory Library cannot be saved in place.
+            let factory = super::super::FACTORY_SETLIST;
+            snapshot.preset_read_only = settings.last_preset.setlist.as_deref() == Some(factory)
+                || (current.path.as_deref()).is_some_and(|path| {
+                    path.strip_prefix(factory)
+                        .is_some_and(|rest| rest.starts_with('/'))
+                });
+            // No stored setlist is the first user setlist (`preset::setlist`).
+            let key = settings.last_preset.setlist.as_deref();
+            snapshot.preset_setlist = (local.library)
+                .and_then(|library| {
+                    (library.setlists.iter().take(MAX_LIST_ITEMS)).position(|setlist| match key {
+                        Some(key) => setlist.path == key || setlist.name == key,
+                        None => setlist.path != factory,
+                    })
+                })
+                .map(|id| id as u64);
             snapshot.preset_instrument = state.preset_instrument;
             snapshot.can_undo = state.history.can_undo();
             snapshot.can_redo = state.history.can_redo();
@@ -382,22 +400,21 @@ fn unlicensed_plugins(state: &State) -> BTreeSet<u32> {
 }
 
 /// tetrad-core mode → mode chip and hybrid rows. Hybrid rows: first named mode on the upper
-/// row (A–D), second on the lower row (E–H) (stock `0x65dbcc`, `0x678304`).
-/// A stored mode as the UI shows it. Stock Stomp mode, and a stored Stomp hybrid, play as
-/// Custom (`custom::plays_custom`).
-fn view_mode(mode: CoreMode) -> (FootswitchMode, Option<HybridRows>) {
-    use FootswitchMode::{Custom, Preset, Scene};
+/// row (A–D), second on the lower row (E–H) (stock `0x65dbcc`, `0x678304`). Stock Stomp mode
+/// plays as Custom (`custom::plays_custom`); a stored Stomp hybrid keeps its stock Stomp row.
+pub(super) fn view_mode(mode: CoreMode) -> (FootswitchMode, Option<HybridRows>) {
+    use FootswitchMode::{Custom, Preset, Scene, Stomp};
     let rows = |upper, lower| (FootswitchMode::Hybrid, Some(HybridRows { upper, lower }));
     match mode {
         CoreMode::Preset => (Preset, None),
         CoreMode::Scene => (Scene, None),
+        CoreMode::Stomp => (Custom, None),
         CoreMode::PresetScene => rows(Preset, Scene),
         CoreMode::ScenePreset => rows(Scene, Preset),
-        CoreMode::Stomp
-        | CoreMode::PresetStomp
-        | CoreMode::SceneStomp
-        | CoreMode::StompPreset
-        | CoreMode::StompScene => (Custom, None),
+        CoreMode::PresetStomp => rows(Preset, Stomp),
+        CoreMode::SceneStomp => rows(Scene, Stomp),
+        CoreMode::StompPreset => rows(Stomp, Preset),
+        CoreMode::StompScene => rows(Stomp, Scene),
     }
 }
 
