@@ -161,7 +161,8 @@ version over USB.
 1. On a branch, set `version` in `[workspace.package]` of `Cargo.toml`, for example `0.1.0`,
    and run `cargo update --workspace` to update `Cargo.lock`. The desktop installer has its own
    lockfile: run `cargo update --workspace --manifest-path installer/Cargo.toml` to update
-   `installer/Cargo.lock`, or the installer does not build with `--locked`. In each lockfile,
+   `installer/Cargo.lock`, or the installer does not build with `--locked`. CI fails when
+   `installer/Cargo.lock` is out of date. In each lockfile,
    only the versions of the Tetrad crates change. The Grid shows the version, so
    `cargo test --locked -p tetrad-ui` fails on three hashes of `GOLDEN` in
    `crates/tetrad-ui/src/tests_frames.rs`: put in the hashes that the test prints.
