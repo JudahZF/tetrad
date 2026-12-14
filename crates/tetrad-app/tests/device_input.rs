@@ -226,6 +226,99 @@ fn custom_fixed_controls_step_presets_with_up_and_down() {
     assert_eq!(actions(&stomp(&mut input, &mut state, B, 0)), [&release]);
 }
 
+/// Once every footswitch is up, `Input` keeps nothing of earlier presses: whatever ran before
+/// (mode and Fixed Controls changes, the bank overlay, holds), each Custom press then has its
+/// release. A press that ends by another path than its release must clear all of its state
+/// (quiet release, long press, hold, Custom mask); 5bea897 fixed one that left its quiet
+/// release, and the next release in Custom was lost.
+#[test]
+fn released_switches_leave_no_press_state() {
+    const SWITCHES: [u8; 11] = [A, B, 2, 3, DOWN, 5, 6, G, H, TEMPO, UP];
+    const LETTERS: [u8; 8] = [A, B, 2, 3, 5, 6, G, H];
+    for seed in 1..=300_u64 {
+        let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let mut next = |n: u64| {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng % n
+        };
+        let (mut input, mut state) = (Input::new(), qc(FootswitchMode::Stomp));
+        let mut down: Vec<u8> = Vec::new();
+        let mut log = Vec::new();
+        for _ in 0..40 {
+            let footswitch = &mut state.performance.footswitch;
+            match next(7) {
+                0 | 1 if down.len() < SWITCHES.len() => {
+                    let free: Vec<u8> =
+                        SWITCHES.into_iter().filter(|s| !down.contains(s)).collect();
+                    let switch = free[next(free.len() as u64) as usize];
+                    down.push(switch);
+                    log.push(format!("press {switch}"));
+                    stomp(&mut input, &mut state, switch, 1);
+                }
+                2 | 3 if !down.is_empty() => {
+                    let switch = down.swap_remove(next(down.len() as u64) as usize);
+                    log.push(format!("release {switch}"));
+                    stomp(&mut input, &mut state, switch, 0);
+                }
+                4 => {
+                    footswitch.custom = !footswitch.custom;
+                    log.push(format!("custom {}", footswitch.custom));
+                }
+                5 => {
+                    footswitch.custom_fixed = !footswitch.custom_fixed;
+                    log.push(format!("fixed {}", footswitch.custom_fixed));
+                }
+                _ => {
+                    footswitch.overlay = match footswitch.overlay {
+                        Some(_) => None,
+                        None => Some(BankOverlay {
+                            bank: 1,
+                            highlighted: None,
+                        }),
+                    };
+                    log.push(format!("overlay {}", footswitch.overlay.is_some()));
+                    if let Some(due) = input.hold_deadline() {
+                        log.push("hold".into());
+                        input.on_hold_expired(&mut state, due);
+                    }
+                }
+            }
+        }
+        for switch in down.drain(..) {
+            log.push(format!("release {switch}"));
+            stomp(&mut input, &mut state, switch, 0);
+        }
+        assert_eq!(state.performance.held, 0, "seed {seed}: {log:?}");
+        let footswitch = &mut state.performance.footswitch;
+        (
+            footswitch.custom,
+            footswitch.custom_fixed,
+            footswitch.overlay,
+        ) = (true, false, None);
+        for letter in LETTERS {
+            let press: Vec<Action> = actions(&stomp(&mut input, &mut state, letter, 1))
+                .into_iter()
+                .cloned()
+                .collect();
+            let release: Vec<Action> = actions(&stomp(&mut input, &mut state, letter, 0))
+                .into_iter()
+                .cloned()
+                .collect();
+            let [Action::CustomSlot { slot, .. }] = press[..] else {
+                panic!("seed {seed}, letter {letter}: press gave {press:?}; {log:?}");
+            };
+            let ended = Action::CustomSlot {
+                slot,
+                pressed: false,
+                origin: Origin::Footswitch,
+            };
+            assert_eq!(release, [ended], "seed {seed}, letter {letter}: {log:?}");
+        }
+    }
+}
+
 /// Stock gtest `testQCTunerAccess` (`0x43c288`): while the Tuner shows, one TEMPO click
 /// closes it; the press is not a tap (`0x20db38` resets the count) and starts no hold.
 #[test]
