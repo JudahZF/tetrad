@@ -79,6 +79,9 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Fixed
 
+- The extension store no longer writes a file that it cannot read back. Before, a very long
+  list of extension repositories saved, and at the next start Tetrad used only the default
+  repository. Now the change shows an error, and the saved list stays.
 - Saving presets and editing scenes ([docs/presets.md](docs/presets.md)):
   - The save tick shows only after a save that wrote the file. Before, it also showed after an
     undo back to the saved preset, and it did not show after a Save As into a new slot. A new
