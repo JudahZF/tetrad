@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use hidapi::{HidApi, HidDevice};
 use thiserror::Error;
 
+use crate::pace::Pacer;
 use crate::{
     Answer, FrameError, MessageError, Op, REPORT_BYTES, Reassembler, Reply, Request, decode,
     encode, is_tetrad, reports,
@@ -43,6 +44,7 @@ pub struct Link {
     device: HidDevice,
     reassembler: Reassembler,
     next_id: u32,
+    pacer: Pacer,
 }
 
 impl Link {
@@ -59,6 +61,7 @@ impl Link {
             device: info.open_device(&api)?,
             reassembler: Reassembler::new(MAX_REPLY_BYTES),
             next_id: 1,
+            pacer: Pacer::default(),
         })
     }
 
@@ -78,7 +81,9 @@ impl Link {
             out[1..].copy_from_slice(&report);
             // The unit stalls the status stage of every SET_REPORT but takes the data (C, USB
             // probe 2026-10-22; Cortex Control gets the same stall), so a write error means
-            // nothing. A lost link shows as a timeout below.
+            // nothing. A lost link shows as a timeout below. The stall does not slow every host
+            // down, so the pacer keeps the reports within the unit's rate.
+            self.pacer.wait();
             let _ = self.device.write(&out);
         }
         let deadline = Instant::now() + timeout;

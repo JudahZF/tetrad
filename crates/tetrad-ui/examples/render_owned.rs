@@ -483,7 +483,7 @@ const THEMED: [&str; 6] = ["grid", "params", "gig", "presets", "settings", "appe
 
 fn usage() -> Box<dyn Error> {
     format!(
-        "usage: render_owned [{VIEWS}] [out.png] | render_owned readme <dir> | render_owned themes <dir>"
+        "usage: render_owned [{VIEWS}|custom-gig-fixed|custom-edit-fixed|custom-inherited|modes-drag|modes-stomp|up-down] [out.png] | render_owned readme <dir> | render_owned themes <dir>"
     )
     .into()
 }
@@ -778,7 +778,18 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
         }
         view if view.starts_with("custom-") => {
             snapshot.mappings = mappings_fixture()?;
-            snapshot.custom = Some(std::sync::Arc::new(custom_fixture()?));
+            let mut custom = custom_fixture()?;
+            // Fixed Controls on: Down and Tap are touch only; H has only a double press.
+            if view.ends_with("-fixed") {
+                custom.fixed_controls = true;
+                let h = &mut custom.playing[0].slots[7];
+                let double = std::mem::take(h);
+                *h = CustomSlotView {
+                    double: Some(Box::new(double)),
+                    ..CustomSlotView::default()
+                };
+            }
+            snapshot.custom = Some(std::sync::Arc::new(custom));
             snapshot.footswitch_mode = Some(FootswitchMode::Custom);
         }
         view if view.starts_with("map-") => {
@@ -1127,7 +1138,7 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
         }
         view if view.starts_with("custom-") => {
             ui.show(Screen::Gig);
-            if view != "custom-gig" {
+            if !view.starts_with("custom-gig") {
                 activate(&mut ui, Control::Custom(CustomControl::Edit));
                 activate(&mut ui, Control::Custom(CustomControl::Select(3)));
             }
@@ -1160,11 +1171,23 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
                     let combo = Control::Custom(CustomControl::Gesture(Gesture::Combo(2)));
                     activate(&mut ui, combo);
                 }
-                "custom-preset" => {
+                "custom-preset" | "custom-inherited" => {
                     activate(
                         &mut ui,
                         Control::Custom(CustomControl::Scope(LayoutScope::Preset)),
                     );
+                    if view == "custom-inherited" {
+                        activate(&mut ui, Control::Custom(CustomControl::Select(1)));
+                    }
+                }
+                // Switch D's label, colour and actions are in the ALL PRESETS layout.
+                "custom-edit" => {
+                    let all = CustomControl::Scope(tetrad_ui::LayoutScope::Global);
+                    activate(&mut ui, Control::Custom(all));
+                    activate(&mut ui, Control::Custom(CustomControl::Select(3)));
+                }
+                "custom-edit-fixed" => {
+                    activate(&mut ui, Control::Custom(CustomControl::Select(8)));
                 }
                 _ => {}
             }
@@ -2248,19 +2271,25 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
             ui.set_snapshot(snapshot)?;
             ui.handle_input(InputEvent::MasterVolume { percent: 75 });
         }
-        "modes" | "modes-hybrid" | "modes-add" => {
+        "modes" | "modes-hybrid" | "modes-stomp" | "modes-drag" | "modes-add" => {
             let mut snapshot = ui.snapshot().clone();
             snapshot.allowed_modes = match view {
-                "modes" => vec![
+                "modes" | "modes-drag" => vec![
                     FootswitchMode::Preset,
                     FootswitchMode::Scene,
                     FootswitchMode::Custom,
                 ],
-                "modes-hybrid" => vec![FootswitchMode::Preset, FootswitchMode::Hybrid],
+                "modes-hybrid" | "modes-stomp" => {
+                    vec![FootswitchMode::Preset, FootswitchMode::Hybrid]
+                }
                 _ => vec![FootswitchMode::Scene],
             };
+            // A stock Stomp hybrid (stored by stock CorOS) keeps its Stomp row.
             snapshot.hybrid = HybridRows {
-                upper: FootswitchMode::Scene,
+                upper: match view {
+                    "modes-stomp" => FootswitchMode::Stomp,
+                    _ => FootswitchMode::Scene,
+                },
                 lower: FootswitchMode::Preset,
             };
             ui.set_snapshot(snapshot)?;
@@ -2268,6 +2297,29 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
             menu_item(&mut ui, MenuAction::ModesConfiguration);
             if view == "modes-add" {
                 activate(&mut ui, Control::Mode(ModeControl::Add));
+            }
+            // Custom dragged over Preset: no hybrid, so the slot shows amber.
+            if view == "modes-drag" {
+                let hit = |ui: &UiState, index| {
+                    let control = Control::Mode(ModeControl::Slot(index));
+                    (ui.hit_regions().into_iter())
+                        .find(|region| region.control == control)
+                        .map(|region| region.bounds.center())
+                        .ok_or("no mode slot")
+                };
+                let (from, onto) = (hit(&ui, 2)?, hit(&ui, 0)?);
+                ui.handle_input(InputEvent::PointerDown {
+                    x: from.0,
+                    y: from.1,
+                });
+                ui.handle_input(InputEvent::PointerMove {
+                    x: from.0 - 60,
+                    y: from.1,
+                });
+                ui.handle_input(InputEvent::PointerMove {
+                    x: onto.0,
+                    y: onto.1,
+                });
             }
         }
         "double-press" => {
@@ -2281,8 +2333,10 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
             ui.set_snapshot(snapshot)?;
             ui.show(Screen::Settings(SettingsPage::DoublePressCombo));
         }
-        "brightness" | "bypass" | "scene-bypass" | "factory" | "about" | "appearance" => {
+        "brightness" | "bypass" | "scene-bypass" | "up-down" | "factory" | "about"
+        | "appearance" => {
             let page = match view {
+                "up-down" => SettingsPage::UpDownSwitches,
                 "brightness" => SettingsPage::Brightness,
                 "appearance" => SettingsPage::Appearance,
                 "bypass" => SettingsPage::GlobalBypass,
@@ -3396,7 +3450,7 @@ fn custom_fixture() -> Result<CustomModeView, UiError> {
     ];
     first[5].detail = "PC 12 · Ch 1 · Toggle".into();
     first[5].engaged = true;
-    first[3].detail = "Bypass · Momentary · +1".into();
+    first[3].detail = "Bypass · Momentary · +1 more".into();
     first[3].custom_label = Some("Delay".into());
     first[3].swatch = Some(4);
     let tuner = SlotAction::System(SystemAction::Tuner);
@@ -3475,5 +3529,6 @@ fn custom_fixture() -> Result<CustomModeView, UiError> {
         notice: None,
         double_press: DOUBLE_PRESS,
         combo_press: COMBO_PRESS,
+        fixed_controls: false,
     })
 }

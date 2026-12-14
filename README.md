@@ -135,7 +135,7 @@ with Rust 1.95 or later.
    ```
 
    It downloads the latest stable release, checks its signature and sends it to the unit (about
-   6 minutes). The stock updater on the unit then stops with **error code 212**. This is
+   8 minutes). The stock updater on the unit then stops with **error code 212**. This is
    expected.
 3. **Restart and choose.** Restart the unit and touch **Tetrad** on the boot screen.
 

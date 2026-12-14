@@ -853,10 +853,12 @@ impl SettingsPage {
                     0,
                     "Always overwrite bypass state (default).",
                 ),
+                // (O) Stock names Stomp Mode: in Tetrad, the preset's Stomp switches play on A–H
+                // of page 1 of Custom Mode and on the Stomp row of a stock Hybrid Mode.
                 Radio(
                     S::SceneBypassBehavior,
                     1,
-                    "Do not overwrite bypass state when changing\nbypass state via footswitches in Stomp Mode\n(including Hybrid Stomp Mode) or MIDI. Changes\nmade with the touchscreen will be saved.",
+                    "Do not overwrite bypass state when the preset's\nStomp switches change it: A–H on page 1 of Custom\nMode, a Stomp Hybrid Mode row, or MIDI CC#35 to 42.\nTouchscreen, Mappings and Custom action changes are saved.",
                 ),
                 Radio(
                     S::SceneBypassBehavior,
@@ -868,6 +870,10 @@ impl SettingsPage {
             Self::StompModeBypass => &[
                 Text(
                     "A global setting for whether footswitches are automatically assigned to blocks' bypass settings. If you enable auto-assign, blocks will be assigned to footswitches in the order they are added to The Grid.",
+                ),
+                // (O) Where the Stomp assignments play in Tetrad.
+                Text(
+                    "In Tetrad, these assignments play on A to H of page 1 in Custom Mode, and on the Stomp row of a Hybrid Mode.",
                 ),
                 Setting(S::StompModeAutoAssign),
             ],
@@ -891,7 +897,10 @@ impl SettingsPage {
                 ),
                 Setting(S::InvertUpDown),
                 Text(
-                    "Fixed Controls in Custom Mode: Down, Tap and Up work as in the other modes. Only A to H are switches of the page. Press Down and Tap together to change the mode.",
+                    "Fixed Controls in Custom Mode (on for a new unit): Up and Down change the preset, Tap is tap tempo and the tuner, and Down + Tap changes the mode, as in the other modes. Only A to H are switches of the page.",
+                ),
+                Text(
+                    "Off: Down and Tap are switches of the page. Up goes to the next page, and a hold of Up changes the mode.",
                 ),
                 Setting(S::CustomFixedControls),
             ],
