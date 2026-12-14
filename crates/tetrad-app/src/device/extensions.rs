@@ -692,6 +692,11 @@ impl Extensions {
         self.slots.get(key).map(|slot| &slot.installation)
     }
 
+    /// The store has been read: [`Self::installation`] now knows every installed extension.
+    pub fn store_loaded(&self) -> bool {
+        self.repositories.loaded
+    }
+
     pub fn state(&self, key: &str) -> Option<&RunState> {
         self.slots.get(key).map(|slot| &slot.state)
     }

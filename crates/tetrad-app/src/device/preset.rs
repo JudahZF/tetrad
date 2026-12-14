@@ -238,6 +238,9 @@ pub struct Prepared {
     /// A full [`Update::Redeploy`] for the first preset; later loads follow the stock
     /// reuse-or-redeploy rule (`Deployment::load`).
     pub update: Update,
+    /// (O) Community blocks of the preset that are not installed: their slots keep the stock
+    /// placeholder ([`restore_community`]).
+    pub missing: Vec<community::Missing>,
 }
 
 /// (O) Issue #17: the models of plugins with no licence at all load no DSP code. Their blocks
@@ -287,7 +290,7 @@ pub fn prepare_stored(
     dormant: BTreeSet<ModelId>,
 ) -> Result<Prepared, PresetError> {
     // Before the migration, which would empty a slot with an unknown model ID.
-    restore_community(&mut preset, specs);
+    let missing = restore_community(&mut preset, specs);
     let migration = preset.migrate(&DeviceCatalog(specs))?;
     let bytes = preset.to_bytes();
     let limits = tetrad_preset::Limits::default();
@@ -338,6 +341,7 @@ pub fn prepare_stored(
         imported,
         deployment,
         update,
+        missing,
     })
 }
 

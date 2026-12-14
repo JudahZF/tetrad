@@ -4,6 +4,7 @@ import { router, useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { BUILTIN_THEMES } from "@/lib/themes";
+import { connectionLine } from "@/lib/unit/client";
 import type { ReleaseChannel, ThemeEntry } from "@/lib/unit/types";
 import { shareFile } from "@/state/files";
 import { useToast } from "@/state/toast";
@@ -22,8 +23,6 @@ const CHANNEL_HELP: Record<ReleaseChannel, string> = {
   stable: "Stable: tested releases.",
   nightly: "Nightly: the newest build of main. It is not tested and can have bugs that stop the sound.",
 };
-
-const TRANSPORT = { bluetooth: "Bluetooth (experimental)", wifi: "Wi-Fi Remote", demo: "Demo" } as const;
 
 function Swatch({ theme, on, onPress }: { theme: ThemeEntry; on: boolean; onPress: () => void }) {
   const palette = usePalette();
@@ -104,11 +103,11 @@ export default function Unit() {
           <T size={15} weight="bold" lines={1}>
             {client.name}
           </T>
-          <T size={11} mono tone="muted" lines={1}>
-            {[client.version && `Tetrad ${client.version}`, TRANSPORT[client.transport]].filter(Boolean).join(" · ")}
+          <T size={11} mono tone="muted" lines={2}>
+            {[client.version && `Tetrad ${client.version}`, connectionLine(client)].filter(Boolean).join(" · ")}
           </T>
         </View>
-        <Pill label="Connected" tone="ok" />
+        {client.transport === "demo" ? <Pill label="Demo" tone="wait" /> : <Pill label="Connected" tone="ok" />}
       </Card>
 
       <Section>Theme</Section>
@@ -154,7 +153,7 @@ export default function Unit() {
         <Row icon="plugin" title="Extensions" detail="Install, update, turn on and off" chevron onPress={() => router.push("/extensions")} />
         <Row icon="info" title="Notices" detail="What the unit reported lately" chevron onPress={() => router.push("/notices")} />
         <Row icon="bluetooth" title="Bluetooth" detail="Host mode and MIDI over Bluetooth are set on the unit: Settings › Tetrad › Bluetooth" />
-        <Row icon="envelope" title="Send Report" detail="The support file, for a bug report" right={sending ? <Spinner /> : undefined} disabled={sending} onPress={() => void report()} />
+        <Row icon="envelope" title="Support file" detail="Save it and send it with your bug report. Tetrad sends nothing by itself." right={sending ? <Spinner /> : undefined} disabled={sending} onPress={() => void report()} />
       </Rows>
 
       <Section>Extension pages</Section>

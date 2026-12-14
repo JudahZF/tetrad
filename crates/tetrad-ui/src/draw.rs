@@ -282,67 +282,6 @@ fn paint(canvas: &mut Canvas, item: &Item, pressed: bool) {
             enabled,
             pressed,
         ),
-        Look::Row {
-            hue,
-            icon,
-            value,
-            chevron,
-            selected,
-        } => {
-            let fill = if *selected || pressed {
-                p.surface
-            } else {
-                p.panel
-            };
-            canvas.round_rect(b, RADIUS, fill);
-            let text = match (*selected, enabled) {
-                (_, false) => p.faint,
-                (true, true) => p.accent,
-                (false, true) => p.text,
-            };
-            let mut x = b.x + 14;
-            if let Some(hue) = hue {
-                canvas.circle(
-                    x as f32 + 5.0,
-                    b.y as f32 + b.height as f32 / 2.0,
-                    5.0,
-                    *hue,
-                );
-                x += 20;
-            }
-            if let Some(icon) = icon {
-                let size = IconSize::Medium;
-                canvas.icon(
-                    *icon,
-                    size,
-                    x,
-                    b.y + (b.height as i32 - size.px() as i32) / 2,
-                    text,
-                );
-                x += size.px() as i32 + 14;
-            }
-            let mut right = b.right() - 12;
-            if *chevron {
-                let size = IconSize::Small;
-                canvas.icon(
-                    Icon::Forward,
-                    size,
-                    right - size.px() as i32,
-                    b.y + (b.height as i32 - size.px() as i32) / 2,
-                    p.faint,
-                );
-                right -= size.px() as i32 + 8;
-            }
-            let value_width = trailing_value(canvas, b, right, value, enabled);
-            let text_width = (right - value_width - 12 - x).max(0) as u32;
-            canvas.text(
-                Rect::new(x, b.y, text_width, b.height),
-                label,
-                BODY,
-                text,
-                Align::Left,
-            );
-        }
         Look::Switch { on } => switch(canvas, b, *on, enabled),
         Look::Block {
             hue,
@@ -704,6 +643,17 @@ fn trailing_value(canvas: &mut Canvas, b: Rect, right: i32, value: &str, enabled
     width
 }
 
+/// (O) The label ink of a danger button on `fill`. Stock danger on section grey reads only
+/// 2.75:1 on the RGB565 screen, so the ink mixes toward `text` until it reads 4.5:1. The theme's
+/// colours and the stored data stay as they are.
+pub(crate) fn legible_danger(p: &Palette, fill: Rgb) -> Rgb {
+    (0..=255u8)
+        .step_by(15)
+        .map(|amount| p.danger.mix(p.text, amount))
+        .find(|ink| tetrad_theme::contrast(*ink, fill) >= 4.5)
+        .unwrap_or(p.text)
+}
+
 fn button(
     canvas: &mut Canvas,
     b: Rect,
@@ -731,6 +681,10 @@ fn button(
         (Some(color), true) => Some(color.mix(p.text, 40)),
         (None, true) => Some(p.surface),
         (fill, false) => fill,
+    };
+    let text = match (style, enabled, fill) {
+        (ButtonStyle::Danger, true, Some(fill)) => legible_danger(&p, fill),
+        _ => text,
     };
     if let Some(fill) = fill {
         canvas.round_rect(b, RADIUS, fill);

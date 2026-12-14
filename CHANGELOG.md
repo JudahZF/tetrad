@@ -33,6 +33,29 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Changed
 
+- Clearer status and help:
+  - Settings → Support → **Send Report** is now **Support File**. The page says that Tetrad
+    sends no reports, and that Cortex Control cannot get the logs or calibrate the gain
+    ([docs/support.md](docs/support.md)). The phone app's Unit row is **Support file** too.
+  - The DSP error dialog no longer asks for a crash report. It names Settings → Support →
+    Support File. In the Corrupt Neural Capture dialog, the disabled SEND REPORT is now
+    **SUPPORT FILE**, which opens that page.
+  - CorOS Updates names the Tetrad version that stays, and says that the next boot starts stock
+    CorOS once, then Tetrad. Tetrad Updates shows the running CorOS version
+    ([docs/updates.md](docs/updates.md)).
+  - The Grid ⋮ item is **Mappings and MIDI Out**. Its Footswitches row opens the Custom mode on
+    THIS PRESET, page 1, where the footswitch MIDI Out lists are. The caption and the note of a
+    mapping say if you must save the preset or if the unit saved it at once
+    ([docs/mappings.md](docs/mappings.md)).
+  - The block list says how many plugin models it hid because the unit has no licence for
+    them, and how to get one. The models stay hidden.
+  - When a preset loads, a message names each slot that plays the stock block because its
+    extension DSP block is not installed or its extension is off, and the extension to install
+    or turn on ([docs/extensions.md](docs/extensions.md#dsp-blocks)).
+  - Danger buttons, such as REMOVE and PAGE OFF, draw their label lighter, so it reads 4.5:1 on
+    their grey. Themes and their colours do not change ([docs/themes.md](docs/themes.md#rules)).
+  - Phone app: Connect says what Wi-Fi and the demo can do. Rig and Unit show the unit, the
+    transport and whether the Grid edits the unit live. The demo shows as the demo.
 - **Neural Amp Modeler A2** blocks (A2-Lite) use about a third less DSP CPU and less DSP memory:
   an estimated 20% of a core (was 29%) and 92 KB (was 112 KB). More of them fit on a core, and
   next to heavier blocks. They sound the same. The new DSP code is not yet measured on a unit.
@@ -59,6 +82,20 @@ All notable changes to Tetrad are in this file. The version numbers follow
 - The extension store no longer writes a file that it cannot read back. Before, a very long
   list of extension repositories saved, and at the next start Tetrad used only the default
   repository. Now the change shows an error, and the saved list stays.
+- Saving presets and editing scenes ([docs/presets.md](docs/presets.md)):
+  - The save tick shows only after a save that wrote the file. Before, it also showed after an
+    undo back to the saved preset, and it did not show after a Save As into a new slot. A new
+    edit or a load now removes it.
+  - Save As no longer offers Factory Presets, which cannot take a preset. It now shows the
+    setlist and the first empty slot it saves to. You can choose another setlist or slot, or
+    make a new setlist. It asks before it replaces a preset, and it keeps your typed name when
+    you go back or the save fails.
+  - A Factory preset is saved as a copy: Save opens Save As, and Edit Details and Delete Preset
+    are grey.
+  - The Delete Preset question names the slot, the preset and its setlist.
+  - The scene letter in Gig View opens the scene list, as on the Grid, in every mode.
+  - The scene editor has colour swatches. It saves only the names and colours you changed, so
+    the other scenes keep their stored data.
 - `tetrad-usb bootstrap` and the desktop installer work from Windows. Before, Windows sent the
   package about four times faster than the unit takes it, and the unit's updater refused it
   ("unit reported update failure before staging completed"). Now `tetrad-usb` sends at most
