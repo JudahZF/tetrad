@@ -149,6 +149,8 @@ step() {
 
 NEED_REBOOT=0
 UI_STOPPED=0
+# The export-settings archive while it is incomplete: only a file this run created.
+PARTIAL=
 
 reboot_unit() {
     say "Restart the unit (/opt/neuraldsp/zenreboot). A UI shows again in about one minute."
@@ -163,6 +165,7 @@ reboot_unit() {
 # Runs on every exit, also after a failed step: a stopped UI or a change must not stay
 # without a restart unless you asked for that with --no-reboot.
 on_exit() {
+    [ -z "$PARTIAL" ] || rm -f "$PARTIAL"
     if [ "$NEED_REBOOT" = 1 ]; then
         if [ "$REBOOT" = 1 ]; then
             reboot_unit || true
@@ -466,33 +469,29 @@ EOF
             say "[dry-run] the archive goes to $out (mode 600)"
             exit 0
         fi
-        # Only clean up a file this invocation created. Another export can
-        # pick the same name between the initial check and this open.
+        # Create the file exclusively first: another export can pick the same name after the
+        # check above, and its file is not ours to remove. From here on_exit removes ours
+        # until the transfer is complete, also after Ctrl-C.
+        (umask 077 && set -C && : >"$out") 2>/dev/null || die "$out exists here; nothing was replaced"
+        PARTIAL=$out
         code=0
-        (
-            umask 077
-            set -C
-            exec 3>"$out"
-            ssh_run "$read_settings" </dev/null >&3 || {
-                status=$?
-                rm -f "$out"
-                exit "$status"
-            }
-        ) || code=$?
+        ssh_run "$read_settings" </dev/null >>"$out" || code=$?
         if [ "$code" != 0 ]; then
             case $code in
                 255) die "export-settings: the SSH connection failed (see docs/install.md, 'SSH problems')" ;;
                 *) die "export-settings failed on the unit (exit $code); no file was kept" ;;
             esac
         fi
+        PARTIAL=
         say "Saved $out ($(wc -c <"$out" | tr -d ' ') bytes)."
         say "It holds your Bluetooth pairing keys, Remote keys and SSH keys. Only you can read it; keep it private."
         ;;
     erase-settings)
         check_unit "$INSTALLED"
         say "This erases in $D: themes, mappings, footswitch layouts and settings, Bluetooth"
-        say "pairings, Remote keys, extension files and data, and the update channel."
-        say "It keeps the Tetrad binary, the launcher, SSH access and the installed extensions."
+        say "pairings, Remote keys, extension files and program data (assets, program-data),"
+        say "and the update channel. It keeps the Tetrad binary, the launcher, SSH access, and"
+        say "the installed extensions with their settings and stored data (extensions)."
         say "Stock data (presets, IRs, captures, stock settings) does not change."
         say "Make a copy first: scripts/install.sh export-settings"
         if [ "$YES" = 0 ] && [ "$DRY_RUN" = 0 ]; then

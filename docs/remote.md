@@ -167,7 +167,7 @@ using.
   received backup waits (restore or discard it first) or while another backup runs (cloud,
   Cortex Control or Remote). Turning Remote off or on removes the backup files of this page, unless
   Bluetooth runs: the Tetrad app uses the same backup
-  ([bluetooth.md](bluetooth.md#the-tetrad-app-link)).
+  ([bluetooth.md](bluetooth.md#the-tetrad-app-link)). A restart of Tetrad removes them too.
 
 
 ## Themes

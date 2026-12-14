@@ -5,10 +5,10 @@
  */
 
 import { router } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { backupSaver } from "@/lib/unit/backup";
 import type { BackupStatus } from "@/lib/unit/types";
-import { FILE_PIECE } from "@/lib/unit/client";
+import { FILE_PIECE, type UnitClient } from "@/lib/unit/client";
 import { formatBytes, holdFile, pickFiles } from "@/state/files";
 import { errorText, useToast } from "@/state/toast";
 import { useClient } from "@/state/unit";
@@ -27,11 +27,25 @@ const STATE_TEXT: Record<BackupStatus["state"], string> = {
 /** After the share sheet: it closes the same way whether the file was kept or not. */
 const HELD_TEXT = "The share sheet closed. If you kept the file, discard the unit's copy. If not, share it again.";
 
+/**
+ * One saver per unit client, not per screen: it owns the phone copy, so Discard and Share again
+ * still find it after the screen closes and opens again.
+ */
+const savers = new WeakMap<UnitClient, ReturnType<typeof backupSaver>>();
+function saverFor(client: UnitClient) {
+  let saver = savers.get(client);
+  if (!saver) {
+    saver = backupSaver(client, (name, bytes) => holdFile(name, bytes, "application/gzip"));
+    savers.set(client, saver);
+  }
+  return saver;
+}
+
 export default function Backup() {
   const client = useClient();
   const toast = useToast();
   const status = useLoad(() => client.backup(), client);
-  const saver = useMemo(() => backupSaver(client, (name, bytes) => holdFile(name, bytes, "application/gzip")), [client]);
+  const saver = saverFor(client);
   const [progress, setProgress] = useState<string | null>(null);
   const data = status.data;
   const state = data?.state;

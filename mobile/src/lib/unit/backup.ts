@@ -34,8 +34,10 @@ export async function readBackup(client: Pick<UnitClient, "backupPiece">, size: 
 
 /** Saves the unit's packed backup to the phone; see the module comment. */
 export function backupSaver(client: Client, hold: Hold) {
-  let held: { key: string; file: HeldFile } | null = null;
-  const keyOf = (ready: BackupStatus) => `${ready.name}\n${ready.size}`;
+  // Keyed on the unit's pack id, not the name and size: those can repeat after a discard and a
+  // new pack. A unit that sends no pack id gets a new download on every save.
+  let held: { pack: number | null; file: HeldFile } | null = null;
+  const holds = (ready: BackupStatus) => held !== null && ready.pack != null && held.pack === ready.pack;
   const drop = () => {
     held?.file.discard();
     held = null;
@@ -43,18 +45,17 @@ export function backupSaver(client: Client, hold: Hold) {
 
   return {
     /** The phone holds the file of this packed backup, so a save shares it with no download. */
-    holds: (ready: BackupStatus) => held?.key === keyOf(ready),
+    holds,
 
     /** Reads the backup (unless the phone holds it) and opens the share sheet. */
     async save(ready: BackupStatus, progress: (read: number) => void) {
       if (ready.state !== "ready" || !ready.name || !ready.size) throw new Error("No backup is packed on the unit");
-      const key = keyOf(ready);
-      let file = held?.key === key ? held.file : null;
+      let file = held && holds(ready) ? held.file : null;
       if (!file) {
         const bytes = await readBackup(client, ready.size, progress);
         drop();
         file = await hold(ready.name, bytes);
-        held = { key, file };
+        held = { pack: ready.pack ?? null, file };
       }
       await file.share();
     },

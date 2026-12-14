@@ -124,7 +124,7 @@ pairing is done.
 "/api/backup/file?offset=0"}`. It needs no Remote PIN, and Remote need not be on. The page itself
 and the dev-build routes (updates, keys, the log) answer `not found`.
 A backup made over the link stays on the unit until the app discards it, as on the Remote page.
-It also goes when Bluetooth and Remote are both off.
+It also goes when Bluetooth and Remote are both off, and when Tetrad restarts.
 
 Every op except `hello` and `auth` needs the PIN first. An extension pushes an event with
 `scope.ble.notify(value)`; it arrives as a message with no `id`:

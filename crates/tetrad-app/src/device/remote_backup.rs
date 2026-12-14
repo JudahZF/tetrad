@@ -38,6 +38,8 @@ enum Slot {
     Ready {
         name: String,
         size: u64,
+        /// [`BackupPage::pack`] of this archive.
+        pack: u32,
     },
     Receiving {
         name: String,
@@ -63,6 +65,9 @@ pub struct BackupPage {
     error: Option<String>,
     /// The id of the last received backup ([`RemoteRestore::id`]).
     received: u64,
+    /// The id of the last packed archive. A new pack, also after a restart, gets another id,
+    /// so a client that holds an older copy with the same name and size does not reuse it.
+    pack: u32,
 }
 
 impl BackupPage {
@@ -99,13 +104,17 @@ impl BackupPage {
         Ok(())
     }
 
-    /// The answer of every Backup call: `state`, and `name`, `size`, `received` and `error`
-    /// when they apply (`null` when not).
+    /// The answer of every Backup call: `state`, and `name`, `size`, `received`, `pack` and
+    /// `error` when they apply (`null` when not). `pack` names one packed archive.
     fn status(&self) -> Value {
+        let pack = match self.slot {
+            Slot::Ready { pack, .. } => Some(pack),
+            _ => None,
+        };
         let (state, name, size, received) = match &self.slot {
             Slot::Idle => ("idle", None, None, None),
             Slot::Creating => ("creating", None, None, None),
-            Slot::Ready { name, size } => ("ready", Some(name), Some(*size), None),
+            Slot::Ready { name, size, .. } => ("ready", Some(name), Some(*size), None),
             Slot::Receiving { name, received } => ("receiving", Some(name), None, Some(*received)),
             Slot::Received { name, size } => ("received", Some(name), Some(*size), None),
             Slot::Restoring { name, size } => ("restoring", Some(name), Some(*size), None),
@@ -116,6 +125,7 @@ impl BackupPage {
             "name": name,
             "size": size,
             "received": received,
+            "pack": pack,
             "error": self.error,
         })
     }
@@ -347,8 +357,9 @@ impl<P: Platform> Device<P> {
                 match files.size(Path::new(REMOTE_ARCHIVE)) {
                     Ok(Some(size)) => {
                         let name = self.backup_file_name();
+                        let pack = self.next_pack();
                         let notice = format!("Remote: backup {name} packed ({size} bytes)");
-                        (Slot::Ready { name, size }, None, notice)
+                        (Slot::Ready { name, size, pack }, None, notice)
                     }
                     Ok(None) => {
                         let reason = "the packed backup is missing".to_owned();
@@ -402,7 +413,11 @@ impl<P: Platform> Device<P> {
         let in_use = self.bridges.remote.running() || self.bridges.bluetooth.running();
         if !in_use && self.bridges.remote.backup.busy().is_ok() {
             self.remove_backup_files();
-            self.bridges.remote.backup = BackupPage::default();
+            let pack = self.bridges.remote.backup.pack;
+            self.bridges.remote.backup = BackupPage {
+                pack,
+                ..BackupPage::default()
+            };
         }
     }
 
@@ -415,6 +430,17 @@ impl<P: Platform> Device<P> {
         for error in failed {
             self.notice(Subsystem::Remote, format!("Remote: {error}"));
         }
+    }
+
+    /// A random id, so that it differs from the ids of an earlier run, else one more than the
+    /// last. Never the last id again.
+    fn next_pack(&mut self) -> u32 {
+        let last = self.bridges.remote.backup.pack;
+        let pack = (self.platform.random_u32())
+            .filter(|&pack| pack != last)
+            .unwrap_or(last.wrapping_add(1));
+        self.bridges.remote.backup.pack = pack;
+        pack
     }
 
     /// `QC-Backup-YYYYMMDD-HHMM.tar.gz` in UTC, as cloud backups are named, or

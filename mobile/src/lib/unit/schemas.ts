@@ -64,6 +64,8 @@ export const BackupStatus: z.ZodType<T.BackupStatus> = z.object({
   name: z.string().nullable(),
   size: z.number().nullable(),
   received: z.number().nullable(),
+  // An older Tetrad sends no pack id: then the app reads the backup again on every save.
+  pack: z.number().nullable().default(null),
   error: z.string().nullable(),
 });
 

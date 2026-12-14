@@ -331,15 +331,32 @@ fn the_app_downloads_a_backup_while_remote_is_off() {
         },
         notes: Vec::new(),
     };
+    let notice = Input::Service(ServiceNotice::Backup(Ok(done.clone())));
+    device.platform().inputs.borrow_mut().push(notice);
+    for _ in 0..5 {
+        device.step();
+    }
+    let first = ask(&mut device, remote(2, "GET", "/api/backup"));
+    assert_eq!(first["state"], "ready");
+    let (_, body) = exchange(&mut device, remote(3, "GET", "/api/backup/file?offset=0"));
+    assert_eq!(body, b"\x1f\x8bbackup");
+
+    // Another client discards and packs again: same name and size, but another `pack`, so
+    // the app does not share its older copy as this one.
+    ask(&mut device, remote(4, "POST", "/api/backup/discard"));
+    ask(&mut device, remote(5, "POST", "/api/backup/create"));
+    files.put(REMOTE_ARCHIVE, b"\x1f\x8bbackuq".to_vec());
     let notice = Input::Service(ServiceNotice::Backup(Ok(done)));
     device.platform().inputs.borrow_mut().push(notice);
     for _ in 0..5 {
         device.step();
     }
+    let second = ask(&mut device, remote(6, "GET", "/api/backup"));
+    assert_eq!(second["state"], "ready");
     assert_eq!(
-        ask(&mut device, remote(2, "GET", "/api/backup"))["state"],
-        "ready"
+        (&second["name"], &second["size"]),
+        (&first["name"], &first["size"])
     );
-    let (_, body) = exchange(&mut device, remote(3, "GET", "/api/backup/file?offset=0"));
-    assert_eq!(body, b"\x1f\x8bbackup");
+    assert!(second["pack"].is_u64());
+    assert_ne!(second["pack"], first["pack"]);
 }

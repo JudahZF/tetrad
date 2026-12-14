@@ -39,7 +39,7 @@ The unit keeps the packed backup of the Remote page and the Tetrad app until you
 **Discard**. A browser or the phone's share sheet does not tell Tetrad if you kept the file. So
 check that the file is saved, then discard the unit's copy. If it is not saved, touch **Save**
 (Remote) or **Share again** (app). The unit does not pack it again. The copy also goes when both
-Remote and Bluetooth are off.
+Remote and Bluetooth are off, and when Tetrad restarts.
 
 To restore, use the same tool:
 
@@ -81,7 +81,7 @@ UI, so that Tetrad writes nothing meanwhile, and restarts the unit at the end.
 | --- | --- |
 | Themes, appearance, mappings, footswitch layouts and settings | The Tetrad binary and the `launcher` folder (boot hook, boot selector state, `launch.log`) |
 | Bluetooth pairings, Remote keys and the Remote and Bluetooth switches | SSH access: your keys, the password and the SSH switch |
-| Extension files and program data (`assets`, `program-data`), the update channel and every other file in the folder | The installed extensions and their sources (`extensions`) |
+| Extension files and program data (`assets`, `program-data`), the update channel and every other file in the folder | The installed extensions, their sources, their settings and their stored data (`extensions`) |
 
 After the restart Tetrad starts with its default settings. Stock data (presets, IRs, captures,
 stock settings, plugin licences) does not change. To turn SSH off, use **Settings → Tetrad →

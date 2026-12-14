@@ -83,7 +83,7 @@
   let working = false;
   /** The last status of the unit's backup. */
   let current = { state: "idle" };
-  /** The name of the packed backup that this page last gave to the browser. */
+  /** The pack id of the backup that this page last gave to the browser. */
   let handed = null;
 
   /** The state of the unit's backup: what waits for a save, what waits for RESTORE, and the outcome of a restore. */
@@ -93,7 +93,7 @@
     $("backup-ready").hidden = !ready;
     if (ready) {
       $("backup-ready-text").textContent = body.name + " (" + bytes(body.size) + ") is packed on the unit.";
-      $("backup-save").textContent = handed === body.name ? "Save again" : "Save";
+      $("backup-save").textContent = handed !== null && handed === body.pack ? "Save again" : "Save";
     }
     $("backup-save").disabled = working;
     $("backup-ready-discard").disabled = working;
@@ -141,7 +141,7 @@
   };
 
   /** Reads the packed backup from the unit and gives it to the browser. The unit keeps its copy. */
-  const fetchReady = async ({ name, size }) => {
+  const fetchReady = async ({ name, size, pack }) => {
     const bar = $("backup-down");
     const pieces = [];
     bar.hidden = false;
@@ -156,7 +156,7 @@
       bar.value = offset / size;
     }
     save(new Blob(pieces, { type: "application/gzip" }), name);
-    handed = name;
+    handed = pack ?? null;
     say("backup-down-message", "Your browser got " + name + " (" + bytes(size) + "). Check that it is in your downloads, then discard the unit's copy. If it is not there, touch Save again.", true);
   };
 

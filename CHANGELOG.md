@@ -111,10 +111,11 @@ All notable changes to Tetrad are in this file. The version numbers follow
   ([docs/backup.md](docs/backup.md#what-a-library-backup-holds)):
   - The Remote page and the Tetrad app no longer drop the unit's backup after a download. A
     browser or share sheet cannot tell if you kept the file, and before, they said "Saved" even
-    after a cancel. Now the unit keeps the backup until you touch **Discard**. **Save** (Remote)
-    or **Share again** (app) gives the same file again, with no new pack. The unit refuses new
-    backups and uploads while a download waits. If an upload stops, touch **Discard** to
-    clear the partial file and try again.
+    after a cancel. Now the unit keeps the backup until you touch **Discard**, until both Remote
+    and Bluetooth are off, or until Tetrad restarts. **Save** (Remote) or **Share again** (app)
+    gives the same file again, with no new pack. The unit refuses new backups and uploads
+    while a download waits. If an upload stops, touch **Discard** to clear the partial file and
+    try again.
   - Remote and the app say what a backup holds and what it does not: each preset's own
     mappings and Custom switches are in it; Tetrad's settings, Global mappings, the ALL PRESETS
     switches, pairings, keys and Wi-Fi networks are not. The cloud Backups page says that a
@@ -125,7 +126,7 @@ All notable changes to Tetrad are in this file. The version numbers follow
     settings, Bluetooth pairings and keys stay. The screen and its question now say so.
   - `scripts/install.sh export-settings` copies Tetrad's settings, pairings and keys to a
     private file on your computer. `erase-settings` erases them on the unit and keeps the
-    binary, the launcher, SSH access and the installed extensions
+    binary, the launcher, SSH access and the installed extensions with their settings and data
     ([docs/backup.md](docs/backup.md#erase-tetrads-settings)).
 
 ## [0.1.3](https://github.com/JudahZF/tetrad/releases/tag/v0.1.3) (2026-12-08)
