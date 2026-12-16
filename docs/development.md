@@ -29,9 +29,13 @@ For custom USB signing keys, generate a key with `scripts/dev-update.sh key <pem
 
 ## Corpus tests
 
-- **Published extensions:** `scripts/fetch-extensions.sh /tmp/extensions`, then
-  `TETRAD_EXTENSIONS_DIR=/tmp/extensions cargo test --locked --workspace` (absolute path required;
-  skips when unset).
+- **Extensions (SDK v2):** the tests run API 10 packages only. Build and stage the repository's
+  own extensions with `scripts/stage-extensions.sh DIR`, then run
+  `TETRAD_EXTENSIONS_DIR=DIR cargo test --locked --workspace` (absolute path required; skips when
+  unset).
+- **Published catalog:** `scripts/check-published-extensions.sh DIR [OWNER/REPO]` fetches the
+  repository with `scripts/fetch-extensions.sh`, checks the catalog signature, checks its API 10
+  packages, and checks that Tetrad refuses its packages of older APIs.
 - **Stock corpus (`#[ignore]`):** set `QC_CORPUS_DIR` to a local folder with `rootfs/`,
   `rootfs/media/p4/`, `plain/`, and `presets/`, then run
   `QC_CORPUS_DIR=/path/to/corpus cargo test --locked --workspace -- --include-ignored`.

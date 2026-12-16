@@ -943,6 +943,8 @@ fn extension_runner(module: &Path) -> ExitCode {
     let limits = tetrad_extensions::runner::Limits {
         #[cfg(target_os = "linux")]
         slice_clock: tetrad_sys::process::thread_cpu_time,
+        #[cfg(target_os = "linux")]
+        finish_confinement: tetrad_sys::process::limit_runner_processes,
         ..tetrad_extensions::runner::Limits::default()
     };
     match tetrad_extensions::runner::run(&source, input, &mut std::io::stdout().lock(), limits) {

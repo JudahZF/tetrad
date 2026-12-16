@@ -312,10 +312,17 @@ impl Midi {
 
     /// One message an extension sends, as the controller sends any message.
     pub fn transmit(&self, message: &MidiMessage, state: &State) -> Result<Vec<Effect>, MidiError> {
-        let Some(controller) = self.controller.as_ref() else {
-            return Ok(Vec::new());
-        };
-        route(controller.transmit(message), state).read_only()
+        let controller = self
+            .controller
+            .as_ref()
+            .ok_or(MidiError::Unsupported("MIDI not ready"))?;
+        let outputs = controller.transmit(message);
+        if outputs.is_empty() {
+            return Err(MidiError::Unsupported(
+                "no MIDI output supports this message",
+            ));
+        }
+        route(outputs, state).read_only()
     }
 
     /// Runs one controller step, routes its outputs and re-arms the clock timer.

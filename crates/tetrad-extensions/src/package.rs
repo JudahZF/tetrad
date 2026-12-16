@@ -1,18 +1,6 @@
-//! The `.tetradext` package: one UTF-8 JSON document.
-//!
-//! - Format 1: `{format: 1, manifest, module?}`, one bundled, self-contained ES module.
-//! - Format 2: `{format: 2, manifest, module?, blocks?}`. `blocks` maps each static block ID
-//!   of the manifest to its qcdsp IR.
-//!
-//! - Format 3: `{format: 3, manifest, module?, blocks?, remotePage}`. `remotePage` is the HTML of
-//!   the extension's Remote tab ([`MAX_PAGE`] bytes at most); the manifest's `remote` needs it.
-//! - Format 4: `{format: 4, manifest, module?, blocks?, remotePage?, appFiles}`. `appFiles` pins
-//!   each file of the manifest's `app` by name, size and SHA-256. The files are release assets
-//!   next to the package ([`Package::app_asset_name`]), so a large program does not make the
-//!   package large; the signed catalog pins the package, and the package pins the files.
-//!
-//! A data-only package ([`Manifest::data_only`]: themes, model names or static blocks, no code)
-//! has no module. Every IR is checked with qcdsp when a package is decoded or encoded.
+//! The SDK v2 package uses a single format for modules and data-only packages.
+//! The signed catalog pins the package. For native apps, the package also pins the
+//! separate program files by name, size and SHA-256. Every block is validated with qcdsp.
 
 use std::collections::BTreeMap;
 
@@ -20,22 +8,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::manifest::{Manifest, ManifestError};
 
-/// The format [`Package::encode`] writes for a package with blocks.
-pub const PACKAGE_FORMAT: u32 = 2;
-/// The format of a package with a Remote page.
-pub const PACKAGE_FORMAT_PAGE: u32 = 3;
+/// All API 10 packages use the same envelope, including those without a module.
+pub const PACKAGE_FORMAT: u32 = 4;
 /// Largest Remote page in bytes.
 pub const MAX_PAGE: usize = 256 * 1024;
-/// The format of a package with a program.
-pub const PACKAGE_FORMAT_APP: u32 = 4;
 /// Most program files of one package.
 pub const MAX_APP_FILES: usize = 16;
 /// Largest program file in bytes.
 pub const MAX_APP_FILE: u64 = 32 * 1024 * 1024;
 /// Largest sum of the program files in bytes.
 pub const MAX_APP_BYTES: u64 = 64 * 1024 * 1024;
-/// The format of a package without blocks, which every host reads.
-pub const PACKAGE_FORMAT_NO_BLOCKS: u32 = 1;
 /// Largest package in bytes. The IR of a large block can take most of it.
 pub const MAX_PACKAGE: usize = 4 * 1024 * 1024;
 pub const PACKAGE_SUFFIX: &str = ".tetradext";
@@ -43,8 +25,7 @@ pub const PACKAGE_SUFFIX: &str = ".tetradext";
 #[derive(Debug, Clone, PartialEq)]
 pub struct Package {
     pub manifest: Manifest,
-    /// ES module source whose default export has `activate(ctx)`. `None` only in a
-    /// data-only package.
+    /// Bundled SDK definition. Absent for data-only packages and native programs.
     pub module: Option<String>,
     /// The validated IR of every static block, by block ID.
     pub blocks: BTreeMap<String, qcdsp::Block>,
@@ -111,18 +92,12 @@ pub enum PackageError {
          settings, commands or capabilities can omit it)"
     )]
     EmptyModule,
-    #[error("format 1 packages cannot hold blocks")]
-    BlocksNeedFormat2,
     #[error("block {0:?}: {1}")]
     Block(String, String),
-    #[error("a remote page needs a package of format {PACKAGE_FORMAT_PAGE}")]
-    PageNeedsFormat3,
     #[error("the manifest has a remote tab but the package has no page, or the reverse")]
     PageMismatch,
     #[error("the remote page is over the {MAX_PAGE} byte limit")]
     PageTooLarge,
-    #[error("program files need a package of format {PACKAGE_FORMAT_APP}")]
-    AppNeedsFormat4,
     #[error("program files: {0}")]
     AppFiles(&'static str),
 }
@@ -133,21 +108,8 @@ impl Package {
             return Err(PackageError::TooLarge(bytes.len()));
         }
         let envelope: Envelope = serde_json::from_slice(bytes)?;
-        match envelope.format {
-            PACKAGE_FORMAT_NO_BLOCKS if !envelope.blocks.is_empty() => {
-                return Err(PackageError::BlocksNeedFormat2);
-            }
-            PACKAGE_FORMAT_NO_BLOCKS
-            | PACKAGE_FORMAT
-            | PACKAGE_FORMAT_PAGE
-            | PACKAGE_FORMAT_APP => {}
-            other => return Err(PackageError::Format(other)),
-        }
-        if envelope.format < PACKAGE_FORMAT_PAGE && envelope.remote_page.is_some() {
-            return Err(PackageError::PageNeedsFormat3);
-        }
-        if envelope.format < PACKAGE_FORMAT_APP && !envelope.app_files.is_empty() {
-            return Err(PackageError::AppNeedsFormat4);
+        if envelope.format != PACKAGE_FORMAT {
+            return Err(PackageError::Format(envelope.format));
         }
         let blocks = envelope
             .blocks
@@ -160,7 +122,7 @@ impl Package {
             .collect::<Result<_, PackageError>>()?;
         let package = Self {
             manifest: envelope.manifest,
-            module: envelope.module.filter(|m| !m.trim().is_empty()),
+            module: envelope.module,
             blocks,
             remote_page: envelope.remote_page,
             app_files: envelope.app_files,
@@ -171,17 +133,8 @@ impl Package {
 
     pub fn encode(&self) -> Result<Vec<u8>, PackageError> {
         self.validate()?;
-        let format = if !self.app_files.is_empty() {
-            PACKAGE_FORMAT_APP
-        } else if self.remote_page.is_some() {
-            PACKAGE_FORMAT_PAGE
-        } else if self.blocks.is_empty() {
-            PACKAGE_FORMAT_NO_BLOCKS
-        } else {
-            PACKAGE_FORMAT
-        };
         let bytes = serde_json::to_vec(&EnvelopeRef {
-            format,
+            format: PACKAGE_FORMAT,
             manifest: &self.manifest,
             module: self.module.as_deref(),
             blocks: &self.blocks,
@@ -303,10 +256,10 @@ mod tests {
     fn package() -> Package {
         Package {
             manifest: serde_json::from_value(json!({
-                "id": "tetrad.test", "name": "Test", "version": "0.1.0", "api": 1
+                "id": "tetrad.test", "name": "Test", "version": "0.1.0", "api": 10
             }))
             .unwrap(),
-            module: Some("export default { activate() {} };".into()),
+            module: Some("export default {};".into()),
             blocks: BTreeMap::new(),
             remote_page: None,
             app_files: Vec::new(),
@@ -317,7 +270,7 @@ mod tests {
     fn blocks_only() -> Package {
         Package {
             manifest: serde_json::from_value(json!({
-                "id": "tetrad.blocks", "name": "Blocks", "version": "1.0.0", "api": 2,
+                "id": "tetrad.blocks", "name": "Blocks", "version": "1.0.0", "api": 10,
                 "blocks": [{"id": "gain", "name": "Gain", "category": "utility"}]
             }))
             .unwrap(),
@@ -340,11 +293,7 @@ mod tests {
     fn round_trip_and_bounds() {
         let p = package();
         let bytes = p.encode().unwrap();
-        assert_eq!(
-            envelope(&p)["format"],
-            json!(1),
-            "a module-only package stays format 1"
-        );
+        assert_eq!(envelope(&p)["format"], PACKAGE_FORMAT);
         assert_eq!(Package::decode(&bytes).unwrap().encode().unwrap(), bytes);
         assert_eq!(p.file_name(), "tetrad.test-0.1.0.tetradext");
 
@@ -353,9 +302,18 @@ mod tests {
             Package::decode(&huge),
             Err(PackageError::TooLarge(_))
         ));
-        let mut v = envelope(&p);
-        v["format"] = json!(5);
-        assert!(matches!(decode(&v), Err(PackageError::Format(5))));
+        for unsupported in [1, 2, 3, 5] {
+            let mut v = envelope(&p);
+            v["format"] = json!(unsupported);
+            assert!(matches!(decode(&v), Err(PackageError::Format(_))));
+        }
+        // A legacy app already used this envelope. Check its API as well.
+        let mut old = envelope(&doom());
+        old["manifest"]["api"] = json!(7);
+        assert!(matches!(
+            decode(&old),
+            Err(PackageError::Manifest(ManifestError::Api(7)))
+        ));
         let empty = Package {
             module: Some(" \n".into()),
             ..p.clone()
@@ -369,7 +327,7 @@ mod tests {
     fn blocks_only_package_round_trips() {
         let p = blocks_only();
         let v = envelope(&p);
-        assert_eq!(v["format"], json!(2));
+        assert_eq!(v["format"], PACKAGE_FORMAT);
         assert!(v.get("module").is_none());
         let decoded = decode(&v).unwrap();
         assert!(decoded.module.is_none());
@@ -378,7 +336,10 @@ mod tests {
 
         let mut with_empty_module = v.clone();
         with_empty_module["module"] = json!("");
-        assert!(decode(&with_empty_module).unwrap().module.is_none());
+        assert!(matches!(
+            decode(&with_empty_module),
+            Err(PackageError::EmptyModule)
+        ));
     }
 
     #[test]
@@ -394,12 +355,6 @@ mod tests {
         refuse(&|v| v["blocks"]["other"] = v["blocks"]["gain"].clone());
         refuse(&|v| v["blocks"]["gain"]["output"] = json!(99));
         refuse(&|v| v["blocks"]["gain"]["version"] = json!(4));
-        // Format 1 cannot carry blocks.
-        let error = refuse(&|v| {
-            v["format"] = json!(1);
-            v["module"] = json!("export default { activate() {} };");
-        });
-        assert!(matches!(error, PackageError::BlocksNeedFormat2));
         // A generated block needs a module and the capability, and has no IR in the package.
         refuse(&|v| {
             v["manifest"]["capabilities"] = json!(["blocks"]);
@@ -408,19 +363,19 @@ mod tests {
         refuse(&|v| {
             v["manifest"]["capabilities"] = json!(["blocks"]);
             v["manifest"]["blocks"][0]["generated"] = json!(true);
-            v["module"] = json!("export default { activate() {} };");
+            v["module"] = json!("export default {};");
         });
         // A module-less package cannot have settings, commands or capabilities.
         refuse(&|v| v["manifest"]["capabilities"] = json!(["storage"]));
         refuse(&|v| v["manifest"]["commands"] = json!([{"id": "go", "label": "Go"}]));
     }
 
-    /// Every package of the published default repository: `TETRAD_EXTENSIONS_DIR` is a folder
-    /// that `scripts/fetch-extensions.sh` filled (CI does). Skips without it.
+    /// The directory contains the built SDK v2 packages in CI. A separate check
+    /// against the signed repository can also contain historical releases.
     #[test]
-    fn published_default_packages_still_decode() {
+    fn only_sdk_v2_packages_decode() {
         let Some(dir) = std::env::var_os("TETRAD_EXTENSIONS_DIR") else {
-            eprintln!("skipped: set TETRAD_EXTENSIONS_DIR (scripts/fetch-extensions.sh)");
+            eprintln!("skipped: set TETRAD_EXTENSIONS_DIR (scripts/stage-extensions.sh)");
             return;
         };
         let dir = std::path::Path::new(&dir).join("packages");
@@ -431,11 +386,11 @@ mod tests {
                 continue;
             }
             let bytes = std::fs::read(&path).unwrap();
-            let package =
+            let envelope: Value = serde_json::from_slice(&bytes).unwrap();
+            if envelope["manifest"]["api"] == crate::manifest::API_VERSION {
                 Package::decode(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            // API 1 packages keep their format 1 shape; API 2 packages may have blocks.
-            if package.manifest.api == 1 {
-                assert!(package.blocks.is_empty());
+            } else {
+                assert!(Package::decode(&bytes).is_err(), "{}", path.display());
             }
             decoded += 1;
         }
@@ -468,11 +423,14 @@ mod tests {
     #[test]
     fn data_only_packages_carry_themes_and_nothing_else() {
         let decode = |manifest: serde_json::Value| {
-            let bytes = serde_json::to_vec(&json!({ "format": 1, "manifest": manifest })).unwrap();
+            let bytes =
+                serde_json::to_vec(&json!({ "format": PACKAGE_FORMAT, "manifest": manifest }))
+                    .unwrap();
             Package::decode(&bytes)
         };
         let dusk = json!({ "id": "dusk", "name": "Dusk", "colors": { "accent": "#ff8fab" } });
-        let base = json!({ "id": "judah.dusk-pack", "name": "Dusk", "version": "1.0.0", "api": 1 });
+        let base =
+            json!({ "id": "judah.dusk-pack", "name": "Dusk", "version": "1.0.0", "api": 10 });
         let with = |extra: serde_json::Value| {
             let mut manifest = base.clone();
             manifest
@@ -504,21 +462,19 @@ mod tests {
         ));
     }
 
-    /// A manifest with a Remote tab: both the capability and the title, API 6, and the page in
-    /// a format 3 package.
     fn tab_manifest() -> Manifest {
         serde_json::from_value(json!({
-            "id": "tetrad.tabbed", "name": "Tabbed", "version": "1.0.0", "api": 6,
+            "id": "tetrad.tabbed", "name": "Tabbed", "version": "1.0.0", "api": 10,
             "capabilities": ["remote"], "remote": {"title": "Models"}
         }))
         .unwrap()
     }
 
     #[test]
-    fn a_remote_page_makes_a_format_3_package_and_round_trips() {
+    fn a_remote_page_round_trips() {
         let pack = Package {
             manifest: tab_manifest(),
-            module: Some("export default { activate() {} };".into()),
+            module: Some("export default {};".into()),
             blocks: BTreeMap::new(),
             remote_page: Some("<p>hi</p>".into()),
             app_files: Vec::new(),
@@ -526,16 +482,14 @@ mod tests {
         let bytes = pack.encode().unwrap();
         assert_eq!(
             serde_json::from_slice::<Value>(&bytes).unwrap()["format"],
-            3
+            PACKAGE_FORMAT
         );
         assert_eq!(Package::decode(&bytes).unwrap(), pack);
-        // A package without a page stays format 1 for hosts that know nothing of pages.
-        assert_eq!(envelope(&package())["format"], 1);
     }
 
     #[test]
     fn a_remote_tab_and_its_page_go_together() {
-        let module = Some("export default { activate() {} };".to_string());
+        let module = Some("export default {};".to_string());
         let mut pack = Package {
             manifest: tab_manifest(),
             module,
@@ -557,7 +511,7 @@ mod tests {
             remote_page: Some("<p>hi</p>".into()),
             ..Package {
                 manifest: tab_manifest(),
-                module: Some("export default { activate() {} };".into()),
+                module: Some("export default {};".into()),
                 blocks: BTreeMap::new(),
                 remote_page: Some("<p>hi</p>".into()),
                 app_files: Vec::new(),
@@ -566,14 +520,14 @@ mod tests {
         value["format"] = json!(2);
         assert!(matches!(
             Package::decode(&serde_json::to_vec(&value).unwrap()),
-            Err(PackageError::PageNeedsFormat3)
+            Err(PackageError::Format(2))
         ));
     }
 
     fn doom() -> Package {
         Package {
             manifest: serde_json::from_value(json!({
-                "id": "tetrad.doom", "name": "DOOM", "version": "0.1.0", "api": 7,
+                "id": "tetrad.doom", "name": "DOOM", "version": "0.1.0", "api": 10,
                 "app": {"label": "Play DOOM", "exec": "qcdoom"}
             }))
             .unwrap(),
@@ -629,6 +583,6 @@ mod tests {
         assert!(matches!(stray.encode(), Err(PackageError::AppFiles(_))));
         let mut old = v.clone();
         old["format"] = json!(3);
-        assert!(matches!(decode(&old), Err(PackageError::AppNeedsFormat4)));
+        assert!(matches!(decode(&old), Err(PackageError::Format(3))));
     }
 }

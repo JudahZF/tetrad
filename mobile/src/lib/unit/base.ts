@@ -42,7 +42,7 @@ export abstract class BaseClient {
   presetEdit(_loadId: number, _edit: Edit): Promise<Preset> {
     return this.lacks("preset");
   }
-  presetSave(): Promise<Preset> {
+  presetSave(_loadId: number): Promise<Preset> {
     return this.lacks("preset");
   }
   blocks(): Promise<BlockModel[]> {

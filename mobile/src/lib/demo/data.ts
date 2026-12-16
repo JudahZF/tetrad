@@ -88,11 +88,14 @@ export const demoNotices = (): T.NoticesReply => ({
 });
 
 export const demoExtensions = (): T.ExtensionsList => ({
+  pendingConfirmation: null,
+  pendingReview: null,
   installed: [
     {
       key: "JudahZF/tetrad-extensions:tetrad.nam-a2", name: "Neural Amp Modeler A2", version: "0.2.0",
       description: "Plays NAM A2 models as amp blocks.", source: "JudahZF/tetrad-extensions", enabled: true,
       state: "running", fault: null, update: null, duplicates: [], commands: [], settings: [], status: ["2 models ready"],
+      permissions: ["Build DSP blocks"], targets: [],
       blocks: [{ name: "Deluxe Clean", detail: "A2", ready: true }, { name: "JCM800 Edge", detail: "A2", ready: true }],
       log: [], themes: [], mode: null, app: null,
     },
@@ -100,6 +103,7 @@ export const demoExtensions = (): T.ExtensionsList => ({
       key: "JudahZF/tetrad-extensions:midi-mapper", name: "MIDI Mapper", version: "0.3.0",
       description: "Maps MIDI from any channel to actions.", source: "JudahZF/tetrad-extensions", enabled: true,
       state: "running", fault: null, update: "0.3.1", duplicates: [],
+      permissions: ["Receive MIDI", "Fire mapping triggers"], targets: [],
       commands: [{ id: "reset", label: "Reset learned CCs" }],
       settings: [
         { key: "channel", label: "Channel", kind: "number", value: 3, min: 1, max: 16 },

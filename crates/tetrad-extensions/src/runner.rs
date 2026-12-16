@@ -71,6 +71,8 @@ pub struct Limits {
     pub build_handler: Duration,
     /// Longest activation, including its awaited host calls.
     pub activation: Duration,
+    /// Called once after starting the trusted input thread and before creating QuickJS.
+    pub finish_confinement: fn() -> std::io::Result<()>,
     /// Most host calls in flight.
     pub pending_calls: usize,
     /// Most events queued behind the running handler.
@@ -90,6 +92,7 @@ impl Default for Limits {
             build_slice: Duration::from_secs(2),
             build_handler: Duration::from_secs(5),
             activation: Duration::from_secs(3),
+            finish_confinement: || Ok(()),
             pending_calls: 32,
             queued_events: 256,
         }
@@ -116,7 +119,9 @@ pub fn run(
     output: &mut impl Write,
     limits: Limits,
 ) -> Result<(), RunnerError> {
-    let frames = spawn_reader(input);
+    let frames =
+        spawn_reader(input).map_err(|e| RunnerError::Fault(format!("start input reader: {e}")))?;
+    (limits.finish_confinement)().map_err(|e| RunnerError::Fault(format!("confine: {e}")))?;
     let mut runner = Runner::new(limits, output)?;
     let result = runner.main(source, &frames);
     if let Err(RunnerError::Fault(message) | RunnerError::Protocol(message)) = &result {
@@ -128,10 +133,12 @@ pub fn run(
 }
 
 /// Host frames, decoded on their own thread so the engine thread can wait with a deadline.
-fn spawn_reader(mut input: impl BufRead + Send + 'static) -> Receiver<Result<HostMessage, String>> {
-    let (tx, rx) = mpsc::channel();
+fn spawn_reader(
+    mut input: impl BufRead + Send + 'static,
+) -> std::io::Result<Receiver<Result<HostMessage, String>>> {
+    let (tx, rx) = mpsc::sync_channel(2);
     let reader = std::thread::Builder::new().stack_size(64 * 1024);
-    let spawned = reader.spawn(move || {
+    reader.spawn(move || {
         let mut line = Vec::new();
         loop {
             line.clear();
@@ -154,10 +161,8 @@ fn spawn_reader(mut input: impl BufRead + Send + 'static) -> Receiver<Result<Hos
                 return;
             }
         }
-    });
-    // Without a reader the channel closes at once and the runner sees a disconnected host.
-    drop(spawned);
-    rx
+    })?;
+    Ok(rx)
 }
 
 /// State the JavaScript natives share with the engine loop.
@@ -234,7 +239,8 @@ enum Phase {
     },
     Running {
         busy: Option<Busy>,
-        queue: VecDeque<(u64, Event)>,
+        queue: VecDeque<(u64, String, bool)>,
+        queued_bytes: usize,
     },
 }
 
@@ -338,6 +344,7 @@ impl<'w, W: Write> Runner<'w, W> {
                 protocol,
                 extension,
                 config,
+                targets,
             } => {
                 if !matches!(self.phase, Phase::WaitingForActivate) {
                     return Err(RunnerError::Protocol("second Activate".into()));
@@ -347,14 +354,24 @@ impl<'w, W: Write> Runner<'w, W> {
                         "host protocol {protocol}, runner protocol {PROTOCOL_VERSION}"
                     )));
                 }
-                self.activate(source, &extension, &config)?;
+                self.activate(source, &extension, &config, &targets)?;
             }
             HostMessage::Event { scope, event } => match &mut self.phase {
-                Phase::Running { queue, .. } => {
-                    if queue.len() >= self.limits.queued_events {
+                Phase::Running {
+                    queue,
+                    queued_bytes,
+                    ..
+                } => {
+                    let build = matches!(event, Event::BuildBlock { .. });
+                    let event = serde_json::to_string(&event)
+                        .map_err(|e| RunnerError::Protocol(e.to_string()))?;
+                    if queue.len() >= self.limits.queued_events
+                        || *queued_bytes + event.len() > protocol::MAX_FRAME + 512 * 1024
+                    {
                         return Err(RunnerError::Fault("event queue overflow".into()));
                     }
-                    queue.push_back((scope, event));
+                    *queued_bytes += event.len();
+                    queue.push_back((scope, event, build));
                 }
                 _ => return Err(RunnerError::Protocol("event before activation".into())),
             },
@@ -378,20 +395,25 @@ impl<'w, W: Write> Runner<'w, W> {
         source: &str,
         extension: &ExtensionInfo,
         config: &Json,
+        targets: &[crate::manifest::TargetSpec],
     ) -> Result<(), RunnerError> {
         let shared = self.shared.clone();
         let limit = self.limits.pending_calls;
         let extension = serde_json::to_string(extension).unwrap_or_default();
+        let targets = serde_json::to_string(targets).unwrap_or_default();
         let config = serde_json::to_string(config).unwrap_or_default();
-        let promise = self.enter(|ctx| {
+        // Loading the host's bridge must not consume the extension's first CPU slice.
+        self.enter(|ctx| {
             install_natives(&ctx, shared, limit)?;
-            ctx.eval::<(), _>(PRELUDE)?;
+            ctx.eval::<(), _>(PRELUDE)
+        })?;
+        let promise = self.enter(|ctx| {
             // No module loader is installed, so the bundle cannot import anything at run time.
             let (module, evaluated) = Module::declare(ctx.clone(), "extension", source)?.eval()?;
             evaluated.finish::<()>()?;
             let definition: Value = module.namespace()?.get("default")?;
             let activate: Function = ctx.globals().get("__tetrad_activate")?;
-            let promise: Promise = activate.call((definition, extension, config))?;
+            let promise: Promise = activate.call((definition, extension, config, targets))?;
             Ok(Persistent::save(&ctx, promise))
         })?;
         self.phase = Phase::Activating {
@@ -462,12 +484,18 @@ impl<'w, W: Write> Runner<'w, W> {
                     self.phase = Phase::Running {
                         busy: None,
                         queue: VecDeque::new(),
+                        queued_bytes: 0,
                     };
                 }
             }
         }
         loop {
-            let Phase::Running { busy, queue } = &mut self.phase else {
+            let Phase::Running {
+                busy,
+                queue,
+                queued_bytes,
+            } = &mut self.phase
+            else {
                 return Ok(());
             };
             let done = std::mem::take(&mut self.shared.borrow_mut().done);
@@ -497,11 +525,12 @@ impl<'w, W: Write> Runner<'w, W> {
                 }
                 return Ok(());
             }
-            let Some((scope, event)) = queue.pop_front() else {
+            let Some((scope, event, build)) = queue.pop_front() else {
                 return Ok(());
             };
-            let (handler, slice) = match event {
-                Event::BuildBlock { .. } => (self.limits.build_handler, self.limits.build_slice),
+            *queued_bytes -= event.len();
+            let (handler, slice) = match build {
+                true => (self.limits.build_handler, self.limits.build_slice),
                 _ => (self.limits.handler, self.limits.slice),
             };
             *busy = Some(Busy {
@@ -509,10 +538,9 @@ impl<'w, W: Write> Runner<'w, W> {
                 until: Instant::now() + handler,
                 slice,
             });
-            let event = serde_json::to_string(&event).unwrap_or_default();
             self.enter(|ctx| {
                 let dispatch: Function = ctx.globals().get("__tetrad_dispatch")?;
-                dispatch.call::<_, ()>((scope as f64, event))
+                dispatch.call::<_, ()>((scope.to_string(), event))
             })?;
             self.pump()?;
         }
@@ -594,7 +622,7 @@ fn install_natives<'js>(
         "call",
         Function::new(
             ctx.clone(),
-            move |ctx: Ctx<'js>, method: String, scope: Option<f64>, params: String| {
+            move |ctx: Ctx<'js>, method: String, scope: Option<String>, params: String| {
                 let (promise, resolve, reject) = ctx.promise()?;
                 let mut shared = calls.borrow_mut();
                 let id = shared.next_id + 1;
@@ -606,13 +634,25 @@ fn install_natives<'js>(
                     .and_then(|params| {
                         protocol::encode(&RequestFrame {
                             id,
-                            scope: scope.map(|s| s as u64),
+                            scope: scope.as_deref().and_then(|s| s.parse().ok()),
                             method: &method,
                             params: &params,
                         })
                         .map_err(|_| "parameters are over the frame size limit")
                     });
+                let max = match method.as_str() {
+                    protocol::PUBLISH_BLOCK => protocol::MAX_FRAME + 1,
+                    "storage.set" => 256 * 1024 + 1024,
+                    _ => 64 * 1024,
+                };
                 let line = match line {
+                    Ok(line) if line.len() > max => {
+                        let exception =
+                            Exception::from_message(ctx.clone(), "request is too large")?;
+                        exception.set("code", "limitExceeded")?;
+                        reject.call::<_, ()>((exception,))?;
+                        return Ok(promise);
+                    }
                     Ok(line) if shared.pending.len() < pending_limit => line,
                     failed => {
                         let message = failed.err().unwrap_or("too many host calls in flight");
@@ -665,8 +705,10 @@ fn install_natives<'js>(
         "done",
         Function::new(
             ctx.clone(),
-            move |scope: f64, error: Option<String>, result: Option<String>| {
-                shared.borrow_mut().done.push((scope as u64, error, result));
+            move |scope: String, error: Option<String>, result: Option<String>| {
+                if let Ok(scope) = scope.parse() {
+                    shared.borrow_mut().done.push((scope, error, result));
+                }
             },
         )?,
     )?;

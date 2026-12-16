@@ -47,7 +47,7 @@ impl Fetch for Web {
 fn repository() -> Web {
     let manifest = json!({
         "id": "test.mapper", "name": "Test Mapper", "version": "1.0.0",
-        "description": "Maps CC to gain.", "api": 1, "capabilities": [],
+        "description": "Maps CC to gain.", "api": 10, "capabilities": [],
         "settings": [
             { "key": "channel", "label": "MIDI channel", "kind": "choice", "default": 0,
               "options": [{ "value": 2, "label": "2" }, { "value": 3, "label": "3" }] },
@@ -56,7 +56,7 @@ fn repository() -> Web {
     });
     let package = Package {
         manifest: serde_json::from_value(manifest).unwrap(),
-        module: Some("export default { activate() {} };".into()),
+        module: Some("export default {};".into()),
         blocks: Default::default(),
         remote_page: None,
         app_files: Vec::new(),
@@ -67,7 +67,7 @@ fn repository() -> Web {
         "format": 1,
         "extensions": [{
             "id": "test.mapper", "name": "Test Mapper", "version": "1.0.0",
-            "description": "Maps CC to gain.", "api": 1,
+            "description": "Maps CC to gain.", "api": 10,
             "asset": {
                 "tag": "v1",
                 "name": "test.mapper-1.0.0.tetradext",
@@ -98,7 +98,7 @@ fn repository() -> Web {
 }
 
 fn view(device: &Device<Sim>) -> ExtensionsView {
-    device.bridges().extensions.view(&device.state().community)
+    device.bridges().extensions.view(device.state())
 }
 
 /// Steps the device (the runner and the store worker are real threads) until `done` holds.

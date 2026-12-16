@@ -423,6 +423,12 @@ pub(crate) enum ExtensionsPage {
     List,
     /// The detail page of the installation with this key.
     Detail(String),
+    /// The preset picker keeps stable keys across snapshot refreshes.
+    Target {
+        key: String,
+        target: String,
+        block: Option<String>,
+    },
     /// Repositories.
     Sources,
 }
@@ -1099,7 +1105,7 @@ impl UiState {
             self.overlay = None;
         }
         self.follow_rows(&old);
-        self.follow_extensions();
+        self.follow_extensions(&old);
         self.follow_mappings(&old.mappings);
         self.page = self.page.min(self.last_page());
         self.param_page = self.param_page.min(self.last_param_page());
@@ -2010,6 +2016,10 @@ impl UiState {
         self.cancel_pointer();
         match gesture {
             Gesture::Press {
+                control: Some(Control::Extension(ExtensionControl::Slider(index))),
+                ..
+            } => self.release_extension_slider(index, x, y),
+            Gesture::Press {
                 control: Some(control),
                 long_fired: false,
                 ..
@@ -2631,6 +2641,23 @@ impl UiState {
         if self.screen() == Screen::Settings(SettingsPage::MidiPedals)
             && self.pedal_channel.take().is_some()
         {
+            return Vec::new();
+        }
+        if self.screen() == Screen::Settings(SettingsPage::Extensions) {
+            if self.snapshot.extensions.pending_review.is_some() {
+                return self.extension_control(ExtensionControl::Review(false));
+            }
+            if self.snapshot.extensions.pending_confirm.is_some() {
+                return self.extension_control(ExtensionControl::Confirm(false));
+            }
+        }
+        if self.screen() == Screen::Settings(SettingsPage::Extensions)
+            && let ExtensionsPage::Target { key, block, .. } = &mut self.extensions
+        {
+            if block.take().is_none() {
+                self.extensions = ExtensionsPage::Detail(key.clone());
+            }
+            self.reset_scroll(ListId::SettingsPage);
             return Vec::new();
         }
         // An extension's detail page and Repositories go back to the Extensions list.

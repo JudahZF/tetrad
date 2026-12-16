@@ -21,5 +21,12 @@ thiserror.workspace = true
 qcdsp = { path = "../../qcdsp/crates/qcdsp" }
 tetrad-theme.workspace = true
 
+[dev-dependencies]
+# tests/contracts.rs reads the serde types to generate sdk/generated/ on the build host.
+# These versions are already in Cargo.lock.
+proc-macro2 = "=1.0.107"
+quote = "=1.0.47"
+syn = { version = "=2.0.119", features = ["full"] }
+
 [lints]
 workspace = true

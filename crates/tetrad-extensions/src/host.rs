@@ -6,6 +6,8 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 
 use crate::protocol::{self, HostMessage, MAX_FRAME, RunnerMessage};
@@ -36,6 +38,7 @@ pub enum HostError {
 pub struct RunnerProcess {
     child: Child,
     frames: SyncSender<Vec<u8>>,
+    queued: Arc<AtomicUsize>,
 }
 
 impl RunnerProcess {
@@ -43,7 +46,7 @@ impl RunnerProcess {
     /// `sink` runs on the reader thread for every message and once for the exit.
     pub fn spawn(
         mut command: Command,
-        sink: impl Fn(RunnerOutput) + Send + 'static,
+        sink: impl Fn(RunnerOutput, usize) + Send + 'static,
     ) -> Result<Self, HostError> {
         let mut child = command
             .stdin(Stdio::piped())
@@ -55,13 +58,30 @@ impl RunnerProcess {
             return Err(HostError::Stopped);
         };
         let (frames, queue) = mpsc::sync_channel(WRITE_QUEUE);
-        std::thread::spawn(move || write_frames(stdin, &queue));
+        let queued = Arc::new(AtomicUsize::new(0));
+        let size = queued.clone();
+        std::thread::spawn(move || write_frames(stdin, &queue, &size));
         std::thread::spawn(move || read_frames(stdout, &sink));
-        Ok(Self { child, frames })
+        Ok(Self {
+            child,
+            frames,
+            queued,
+        })
     }
 
     pub fn send(&self, message: &HostMessage) -> Result<(), HostError> {
-        match self.frames.try_send(protocol::encode(message)?) {
+        let frame = protocol::encode(message)?;
+        // Leave room for one full asset and normal traffic, independent of frame count.
+        let len = frame.len();
+        if self.queued.fetch_add(len, Ordering::Relaxed) > MAX_FRAME + 512 * 1024 - len {
+            self.queued.fetch_sub(len, Ordering::Relaxed);
+            return Err(HostError::Full);
+        }
+        let sent = self.frames.try_send(frame);
+        if sent.is_err() {
+            self.queued.fetch_sub(len, Ordering::Relaxed);
+        }
+        match sent {
             Ok(()) => Ok(()),
             Err(TrySendError::Full(_)) => Err(HostError::Full),
             Err(TrySendError::Disconnected(_)) => Err(HostError::Stopped),
@@ -90,8 +110,9 @@ impl Drop for RunnerProcess {
     }
 }
 
-fn write_frames(mut stdin: ChildStdin, queue: &mpsc::Receiver<Vec<u8>>) {
+fn write_frames(mut stdin: ChildStdin, queue: &mpsc::Receiver<Vec<u8>>, queued: &AtomicUsize) {
     while let Ok(frame) = queue.recv() {
+        queued.fetch_sub(frame.len(), Ordering::Relaxed);
         if stdin
             .write_all(&frame)
             .and_then(|()| stdin.flush())
@@ -102,7 +123,7 @@ fn write_frames(mut stdin: ChildStdin, queue: &mpsc::Receiver<Vec<u8>>) {
     }
 }
 
-fn read_frames(stdout: impl Read, sink: &impl Fn(RunnerOutput)) {
+fn read_frames(stdout: impl Read, sink: &impl Fn(RunnerOutput, usize)) {
     let mut reader = BufReader::new(stdout);
     let mut line = Vec::new();
     let reason = loop {
@@ -117,11 +138,11 @@ fn read_frames(stdout: impl Read, sink: &impl Fn(RunnerOutput)) {
         }
         line.pop();
         match protocol::decode::<RunnerMessage>(&line) {
-            Ok(message) => sink(RunnerOutput::Message(message)),
+            Ok(message) => sink(RunnerOutput::Message(message), line.len()),
             Err(error) => break format!("bad runner frame: {error}"),
         }
     };
-    sink(RunnerOutput::Exited(reason));
+    sink(RunnerOutput::Exited(reason), 0);
 }
 
 /// A runner on a thread of this process, over in-memory pipes: for tests and desktop tools.
@@ -134,7 +155,7 @@ impl RunnerThread {
     pub fn spawn(
         source: String,
         limits: crate::runner::Limits,
-        sink: impl Fn(RunnerOutput) + Send + 'static,
+        sink: impl Fn(RunnerOutput, usize) + Send + 'static,
     ) -> Result<Self, HostError> {
         let (input, frames) = std::io::pipe()?;
         let (output, mut writer) = std::io::pipe()?;

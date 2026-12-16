@@ -1,9 +1,9 @@
 {
   "id": "tetrad.model-names",
   "name": "Model Names",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Test fixture and example: display names for three models, no code. The keys are model IDs; the names here are placeholders. Package it with `tetrad-ext package`; there is nothing to build.",
-  "api": 9,
+  "api": 10,
   "modelNames": {
     "1001": "Example Amp One",
     "1002": "Example Amp Two",

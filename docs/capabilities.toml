@@ -50,7 +50,7 @@ gaps = "Gain calibration and the log request are refused. Capture over Cortex Co
 
 [[capability]]
 id = "usb_link"
-what = "The Tetrad link over the USB HID interface, next to Cortex Control: version, screenshot, notices, the install of a signed Tetrad release, and messages to extensions with the usb capability (docs/usb.md)."
+what = "The Tetrad link over the USB HID interface, next to Cortex Control: version, screenshot, notices, the install of a signed Tetrad release, and messages to extensions with the usb permission (docs/usb.md)."
 tested = "unit"
 gaps = "Tested on a unit with Cortex Control 4.1.0 under Proton on Linux; macOS and Windows hosts are not tested. Extension messages are tested on the host only. One tetrad-usb at a time."
 
@@ -103,9 +103,9 @@ gaps = "USB MIDI only on the unit (no DIN). No load-a-chosen-preset or set-tempo
 
 [[capability]]
 id = "extensions"
-what = "TypeScript extensions in a confined runner process, installed from Ed25519-signed GitHub repositories; MIDI Mapper offers a second MIDI channel to Mappings."
+what = "TypeScript extensions (SDK v2, extension API 10 only) in a confined runner process, installed from Ed25519-signed GitHub repositories after the user allows their permissions on the unit; per-preset controls the user chooses; MIDI Mapper offers a second MIDI channel to Mappings."
 tested = "unit"
-gaps = "Install from the published default repository not yet tested on the unit (staged store only)."
+gaps = "Install from the published default repository not yet tested on the unit (staged store only). SDK v2 (API 10, permission review, per-preset controls, Update required) is tested on the host only."
 
 [[capability]]
 id = "dsp_extension_blocks"
@@ -121,7 +121,7 @@ gaps = "Tested on the test unit and on the units of a few testers. Not tested on
 
 [[capability]]
 id = "extension_apps"
-what = "A native program in an extension package (API 7, manifest `app`): its files are release assets pinned by the package, and the extension's page starts it. While it runs, Tetrad presents no frames and drops footswitch, knob and TEMPO input; a 2 s touch or the power button stops it. DOOM (qcDOOM) is the example, in the default repository."
+what = "A native program in an extension package (manifest `app`): its files are release assets pinned by the package, and the extension's page starts it. While it runs, Tetrad presents no frames and drops footswitch, knob and TEMPO input; a 2 s touch or the power button stops it. DOOM (qcDOOM) is the example, in the default repository."
 tested = "unit"
 gaps = "On the test unit DOOM started from its page, drew, and quit with the 2 s hold (also over the Play button, without a new start); it was a dev build with DOOM staged by hand. Not tested: the install from the published repository, playing with the footswitches, the power button stop and the footswitch LEDs."
 
