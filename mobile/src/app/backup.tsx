@@ -1,7 +1,8 @@
 /**
  * Backup: the unit packs a backup and the phone keeps it; or the phone sends one back for the
  * unit to restore. The share sheet does not say whether the file was kept, so the unit's copy
- * stays until a Discard (lib/unit/backup.ts).
+ * stays until a Discard (lib/unit/backup.ts). The unit also drops it when Remote and Bluetooth
+ * are both off, and when Tetrad restarts.
  */
 
 import { router } from "expo-router";
@@ -28,15 +29,17 @@ const STATE_TEXT: Record<BackupStatus["state"], string> = {
 const HELD_TEXT = "The share sheet closed. If you kept the file, discard the unit's copy. If not, share it again.";
 
 /**
- * One saver per unit client, not per screen: it owns the phone copy, so Discard and Share again
- * still find it after the screen closes and opens again.
+ * One saver per unit, not per screen or client: it owns the phone copy, so Discard and Share
+ * again still find it after the screen closes or the phone reconnects. The pack id check in the
+ * saver keeps a wrong match from sharing another backup.
  */
-const savers = new WeakMap<UnitClient, ReturnType<typeof backupSaver>>();
+const savers = new Map<string, ReturnType<typeof backupSaver>>();
 function saverFor(client: UnitClient) {
-  let saver = savers.get(client);
+  const unit = `${client.transport}\n${client.name}`;
+  let saver = savers.get(unit);
   if (!saver) {
-    saver = backupSaver(client, (name, bytes) => holdFile(name, bytes, "application/gzip"));
-    savers.set(client, saver);
+    saver = backupSaver((name, bytes) => holdFile(name, bytes, "application/gzip"));
+    savers.set(unit, saver);
   }
   return saver;
 }
@@ -73,8 +76,7 @@ export default function Backup() {
 
   const save = () =>
     run(async () => {
-      if (!data) return;
-      await saver.save(data, (read) => setProgress(`${formatBytes(read)} of ${formatBytes(data.size ?? 0)}`));
+      status.set(await saver.save(client, (read, size) => setProgress(`${formatBytes(read)} of ${formatBytes(size)}`)));
     });
 
   const upload = () =>
@@ -128,7 +130,11 @@ export default function Backup() {
           <Row
             icon="download"
             title={held ? "Share again" : "Save to the phone"}
-            detail={held ? "The phone still has the file: no new download" : "The unit keeps its copy until you discard it"}
+            detail={
+              held
+                ? "The phone still has the file: no new download"
+                : "The unit keeps its copy until you discard it. It also drops it when Remote and Bluetooth are both off, or when Tetrad restarts."
+            }
             disabled={!!progress}
             onPress={() => void save()}
           />
@@ -140,7 +146,7 @@ export default function Backup() {
             title="Discard"
             detail={state === "ready" ? "Drops the packed backup on the unit and the phone's copy. Save it first." : state === "receiving" ? "Cancel the unfinished upload so you can try again" : "Drops the backup that waits on the unit"}
             disabled={!!progress}
-            onPress={() => void run(async () => status.set(await saver.discard()))}
+            onPress={() => void run(async () => status.set(await saver.discard(client)))}
           />
         )}
       </Rows>

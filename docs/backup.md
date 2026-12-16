@@ -83,7 +83,8 @@ UI, so that Tetrad writes nothing meanwhile, and restarts the unit at the end.
 | Bluetooth pairings, Remote keys and the Remote and Bluetooth switches | SSH access: your keys, the password and the SSH switch |
 | Extension files and program data (`assets`, `program-data`), the update channel and every other file in the folder | The installed extensions, their sources, their settings and their stored data (`extensions`) |
 
-After the restart Tetrad starts with its default settings. Stock data (presets, IRs, captures,
+The boot selection does not change: after the restart the unit starts what it started before.
+If that is Tetrad, it starts with its default settings. Stock data (presets, IRs, captures,
 stock settings, plugin licences) does not change. To turn SSH off, use **Settings → Tetrad →
 SSH**. To remove Tetrad and its folder, use `scripts/install.sh uninstall`
 ([install.md](install.md#8-uninstall)).

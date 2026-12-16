@@ -513,6 +513,7 @@ sync
 echo 'qc: kept bin, launcher, ssh, ssh.json and extensions'
 EOF
 )"
-        say "Done. After the restart Tetrad starts with its default settings."
+        say "Done. The settings, pairings and keys listed above are erased."
+        say "The boot selection did not change: the unit starts what it started before."
         ;;
 esac
