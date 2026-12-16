@@ -1,6 +1,8 @@
 //! Recovery: the Factory Reset page body, the boot Recovery screen that reuses it (manual
 //! §12, A + H held at startup; layout I), the locked reset progress screen and the backup
-//! restore overlay. Stock strings `0xa3cfe8`..`0xa3d384` with %1 = Quad Cortex.
+//! restore overlay. Stock strings `0xa3cfe8`..`0xa3d384` with %1 = Quad Cortex (C), except the
+//! Factory Reset text: "all user data" is "all stock user data", and a last sentence says that
+//! Tetrad's folder stays (O; docs/backup.md).
 
 use crate::layout::{BODY, ButtonStyle, LARGE, LOADING_VEIL, Layout, Look, MEDIUM, MEDIUM_BOLD};
 use crate::render::{Align, HEIGHT, WIDTH};
@@ -19,7 +21,7 @@ const OPTIONS: [(DeviceAction, &str, ButtonStyle, &str); 2] = [
         DeviceAction::FactoryReset,
         "FACTORY RESET",
         ButtonStyle::Danger,
-        "Factory Reset will remove all user data and the device will\nbe restored to factory settings.",
+        "Factory Reset will remove all stock user data and the device\nwill be restored to factory settings. Tetrad's own settings,\nBluetooth pairings and keys stay.",
     ),
 ];
 

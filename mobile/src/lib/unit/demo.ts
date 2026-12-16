@@ -53,7 +53,8 @@ export class DemoClient extends BaseClient implements UnitClient {
   private learning: T.RowRef | null = null;
   private notice: string | null = null;
   private focus: T.RowRef | null = null;
-  private backupState: T.BackupStatus = { state: "idle", name: null, size: null, received: null, error: null };
+  private backupPacks = 0;
+  private backupState: T.BackupStatus = { state: "idle", name: null, size: null, received: null, pack: null, error: null };
   private readonly pending = new Map<string, Uint8Array[]>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
 
@@ -302,9 +303,9 @@ export class DemoClient extends BaseClient implements UnitClient {
   backupCreate() {
     return this.answer(() => {
       if (this.backupState.state === "received") refuse("A backup waits on the unit: restore or discard it first");
-      this.backupState = { state: "creating", name: null, size: null, received: null, error: null };
+      this.backupState = { state: "creating", name: null, size: null, received: null, pack: null, error: null };
       this.later(1500, () => {
-        this.backupState = { state: "ready", name: "QC-Backup-demo.tar.gz", size: DEMO_BACKUP.length, received: null, error: null };
+        this.backupState = { state: "ready", name: "QC-Backup-demo.tar.gz", size: DEMO_BACKUP.length, received: null, pack: ++this.backupPacks, error: null };
       });
       return this.backupState;
     });
@@ -324,15 +325,15 @@ export class DemoClient extends BaseClient implements UnitClient {
       if (offset === 0 && bytes[0] !== 0x1f) refuse("A backup is a .tar.gz file");
       const size = have + bytes.length;
       this.backupState = last
-        ? { state: "received", name, size, received: null, error: null }
-        : { state: "receiving", name, size: null, received: size, error: null };
+        ? { state: "received", name, size, received: null, pack: null, error: null }
+        : { state: "receiving", name, size: null, received: size, pack: null, error: null };
       return this.backupState;
     });
   }
 
   backupDiscard() {
     return this.answer(() => {
-      this.backupState = { state: "idle", name: null, size: null, received: null, error: null };
+      this.backupState = { state: "idle", name: null, size: null, received: null, pack: null, error: null };
       return this.backupState;
     });
   }

@@ -275,6 +275,19 @@ pub(super) fn backups(ui: &UiState, l: &mut Layout, pane: Rect) {
         if can_create { p.text } else { p.faint },
         Align::Center,
     );
+    // (O) What the backup holds: Tetrad's folder is not in the stock backup set (docs/backup.md).
+    let scope = Rect::new(
+        create.right() + 16,
+        create.y,
+        (pane.right() - create.right() - 16).max(0) as u32,
+        create.height,
+    );
+    l.paragraph(
+        scope,
+        "Holds the library and stock settings. Not Tetrad's settings or Wi-Fi.",
+        CAPTION,
+        p.muted,
+    );
 }
 
 const MONTHS: [&str; 12] = [

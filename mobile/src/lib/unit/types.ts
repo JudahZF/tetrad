@@ -91,6 +91,8 @@ export interface BackupStatus {
   name: string | null;
   size: number | null;
   received: number | null;
+  /** The id of the packed archive while `state` is `ready`: a new pack gets another id. */
+  pack: number | null;
   error: string | null;
 }
 

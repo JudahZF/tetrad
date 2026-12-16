@@ -208,10 +208,14 @@ The script does these steps:
 1. `tetrad-launcher.sh disarm`: stock CorOS from the next boot on.
 2. `tetrad-launcher.sh remove-hook`: `S80drvinit` becomes the stock file again, byte for byte (md5
    `688ddb2805f34c69a8a1d7d173a406b7`).
-3. It asks if it must also delete `/media/p4/tetrad` (binary, launcher, logs, boot choice).
+3. It asks if it must also delete `/media/p4/tetrad` (binary, launcher, logs, and all of
+   Tetrad's settings, pairings and keys).
    Add `--yes` to delete with no question. With no answer the folder stays. Without the hook,
    nothing runs the files in it.
 4. It restarts the unit.
+
+To keep Tetrad and erase only its settings, pairings and keys, use `erase-settings`
+([backup.md](backup.md#erase-tetrads-settings)).
 
 ## 9. Recovery
 
