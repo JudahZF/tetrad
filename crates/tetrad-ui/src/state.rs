@@ -794,6 +794,9 @@ pub struct UiState {
     pub(crate) list_cache: crate::screens::ListCache,
     /// The Grid scene dropdown is open (scene badge, manual "SCENES DROPDOWN").
     pub(crate) scene_menu: bool,
+    /// The Main Menu's category and shortcuts as the menu shows them. A change shows at once
+    /// and is sent as [`UiCommand::SetMainMenu`]; a new stored value in the snapshot replaces it.
+    pub(crate) main_menu: crate::MainMenuView,
     /// Pedal tab of the expression assignment screen.
     pub(crate) expression_pedal: ExpressionPedal,
     /// Linked parameter whose MIN RANGE / MAX RANGE the expression screen shows.
@@ -899,6 +902,7 @@ impl Default for UiState {
             directory: crate::screens::Directory::default(),
             list_cache: crate::screens::ListCache::default(),
             scene_menu: false,
+            main_menu: crate::MainMenuView::default(),
             expression_pedal: ExpressionPedal::Exp1,
             expression_param: None,
             knob_tap: None,
@@ -979,6 +983,9 @@ impl UiState {
         if s.preset_saves != old.preset_saves {
             self.saved_until = self.now + SAVED_FLASH_MS;
             self.save_as_name = None;
+        }
+        if s.main_menu != old.main_menu {
+            self.main_menu = s.main_menu.clone();
         }
         let networks_changed = s.wifi.networks != old.wifi.networks;
         let discard = Some(Overlay::Confirm(Confirm::DiscardCapture));
@@ -2147,6 +2154,32 @@ impl UiState {
             let pinned = !self.snapshot.pinned_models.contains(&model);
             return vec![UiCommand::PinModel { model, pinned }];
         }
+        // CorOS 4.2.0: hold a Main Menu item to pin it as a shortcut, or hold a shortcut to
+        // remove it. (O) A hold on an item that is pinned removes it too.
+        if let Gesture::Press {
+            control: Some(control @ (Control::Menu(_) | Control::MenuShortcut(_))),
+            origin,
+            at,
+            long_fired: false,
+        } = self.gesture
+            && self.now.saturating_sub(at) >= LONG_PRESS_MS
+            && self.overlay == Some(Overlay::Menu(MenuKind::Main))
+            && self.keyboard.is_none()
+            && let Some(item) = match control {
+                Control::Menu(action) => MenuItem::from_action(action),
+                Control::MenuShortcut(item) => Some(item),
+                _ => None,
+            }
+        {
+            self.pressed = None;
+            self.gesture = Gesture::Press {
+                control: Some(control),
+                origin,
+                at,
+                long_fired: true,
+            };
+            return self.toggle_shortcut(item);
+        }
         // Manual "INPUT & OUTPUT BLOCKS": hold an input or output tile for its editor. An
         // output routed to another row has none.
         if let Gesture::Press {
@@ -2241,6 +2274,20 @@ impl UiState {
         self.overlay_tick()
     }
 
+    /// Pins `item` as a Main Menu shortcut, or removes it when it is one.
+    fn toggle_shortcut(&mut self, item: MenuItem) -> Vec<UiCommand> {
+        let shortcuts = &mut self.main_menu.shortcuts;
+        if shortcuts.contains(item) {
+            shortcuts.unpin(item);
+        } else if shortcuts.pin(item).is_err() {
+            self.show_toast(format!(
+                "{MAX_SHORTCUTS} shortcuts is the limit. Hold a shortcut to remove it."
+            ));
+            return Vec::new();
+        }
+        vec![UiCommand::SetMainMenu(self.main_menu.clone())]
+    }
+
     /// Long-press routes. Returns whether the press was consumed.
     fn long_press(&mut self, control: Control) -> bool {
         if self.keyboard.is_some() || self.overlay.is_some() {
@@ -2313,6 +2360,13 @@ impl UiState {
                             }]
                         })
                         .unwrap_or_default();
+                }
+                Screen::Grid | Screen::Gig
+                    if !self.assign_mode()
+                        && !self.snapshot.bank_preview_active
+                        && knob.get() < 8 =>
+                {
+                    return self.relative_midi(knob.get(), delta);
                 }
                 screen @ (Screen::Tempo | Screen::Tuner) => {
                     return match crate::screens::panel_knob(screen, knob) {

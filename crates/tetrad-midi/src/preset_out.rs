@@ -9,7 +9,7 @@ pub const SLOTS: usize = 12;
 /// Sources 0..=7 are stomp footswitches A..H, 8 and 9 are the expression pedals.
 pub const SOURCES: usize = 10;
 
-/// Stock `MidiMessageInfo.type` values (selector "None", "CC", "CC Toggle", "PC").
+/// Stock `MidiMessageInfo.type` values (selector "None", "CC Absolute", "CC Toggle", "CC Relative", "PC").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum MidiOutKind {
     #[default]
@@ -21,6 +21,9 @@ pub enum MidiOutKind {
     /// param1 = bank CC#0 value, param2 = bank CC#32 value, param3 = program;
     /// `u32::MAX` leaves a part out.
     ProgramChange,
+    /// (C) Quad Cortex Control 4.2.0 uses selector 11 for CC Relative
+    /// (macOS x86_64, 0x947fb8 and 0x94a357). Only encoder turns send it.
+    ControlRelative,
     /// Internal kind 4: one DIN timing-clock byte. The editor never offers it.
     Clock,
     /// Stored but unknown; stock sends nothing for it.
@@ -36,6 +39,7 @@ impl MidiOutKind {
             2 => Self::ControlToggle,
             3 => Self::ProgramChange,
             4 => Self::Clock,
+            11 => Self::ControlRelative,
             other => Self::Unknown(other),
         }
     }
@@ -47,6 +51,7 @@ impl MidiOutKind {
             Self::ControlToggle => 2,
             Self::ProgramChange => 3,
             Self::Clock => 4,
+            Self::ControlRelative => 11,
             Self::Unknown(raw) => raw,
         }
     }
@@ -127,7 +132,9 @@ impl MidiOutSlot {
             })
         };
         Ok(match self.kind {
-            MidiOutKind::None | MidiOutKind::Unknown(_) => Vec::new(),
+            MidiOutKind::None | MidiOutKind::Unknown(_) | MidiOutKind::ControlRelative => {
+                Vec::new()
+            }
             MidiOutKind::ControlChange => vec![cc(self.param1, self.param2)?],
             MidiOutKind::ControlToggle => {
                 let value = if toggle_low { self.param2 } else { self.param3 };

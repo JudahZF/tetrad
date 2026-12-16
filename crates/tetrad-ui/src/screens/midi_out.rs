@@ -26,7 +26,6 @@ const PEDALS: [(MidiOutTarget, &str, i32); 2] = [
 const PEDAL: Rgb = Rgb(0x0a, 0x0a, 0x0a);
 const CLEAR: Rect = Rect::new(610, 10, 66, 42);
 const CARD: Rect = Rect::new(8, 366, 784, 106);
-const CELL_WIDTH: i32 = 157;
 const LIST: Rect = Rect::new(8, 92, 784, 266);
 const LIST_ROW: i32 = 44;
 const ENTRY_ROW: u32 = 52;
@@ -252,6 +251,18 @@ fn messages(ui: &UiState, target: MidiOutTarget) -> &[MidiOutMessage] {
 fn kinds(target: MidiOutTarget) -> &'static [MidiMessageKind] {
     match target {
         MidiOutTarget::OnLoad => &[MidiMessageKind::Cc, MidiMessageKind::Pc],
+        MidiOutTarget::Footswitch(_)
+        | MidiOutTarget::Slot {
+            slot: 0..=7,
+            gesture: Gesture::Press,
+            b: false,
+            ..
+        } => &[
+            MidiMessageKind::Cc,
+            MidiMessageKind::CcToggle,
+            MidiMessageKind::CcRelative,
+            MidiMessageKind::Pc,
+        ],
         _ => &[
             MidiMessageKind::Cc,
             MidiMessageKind::CcToggle,
@@ -262,7 +273,8 @@ fn kinds(target: MidiOutTarget) -> &'static [MidiMessageKind] {
 
 fn kind_label(kind: MidiMessageKind) -> &'static str {
     match kind {
-        MidiMessageKind::Cc => "CC",
+        MidiMessageKind::Cc => "CC Absolute",
+        MidiMessageKind::CcRelative => "CC Relative",
         MidiMessageKind::CcToggle => "CC Toggle",
         MidiMessageKind::Pc => "PC",
     }
@@ -272,6 +284,7 @@ fn kind_label(kind: MidiMessageKind) -> &'static str {
 fn value_labels(kind: MidiMessageKind) -> &'static [&'static str] {
     match kind {
         MidiMessageKind::Cc => &["CC#", "VALUE"],
+        MidiMessageKind::CcRelative => &["CC#"],
         MidiMessageKind::CcToggle => &["CC#", "MIN VALUE", "MAX VALUE"],
         MidiMessageKind::Pc => &["BANK CC#0", "BANK CC#32", "PROGRAM#"],
     }
@@ -364,6 +377,12 @@ fn editor(ui: &UiState, l: &mut Layout, target: MidiOutTarget, selected: usize) 
 
 /// "Timeline: Pattern — Pattern Engine", or the pedal's program change notes.
 fn describe(pedal: &tetrad_openmidi::Device, message: &MidiOutMessage) -> String {
+    if message.kind == MidiMessageKind::CcRelative {
+        return format!(
+            "{} · Turn the switch to send changes around 64",
+            pedal.model
+        );
+    }
     if message.kind == MidiMessageKind::Pc {
         return pedal.program_notes().map_or_else(
             || format!("{}: program change", pedal.model),
@@ -557,12 +576,15 @@ fn card(l: &mut Layout, messages: &[MidiOutMessage], selected: usize) {
         ));
     }
     for (column, (label, field, value)) in fields.into_iter().enumerate() {
-        let cell = Rect::new(
-            CARD.x + column as i32 * CELL_WIDTH,
-            CARD.y,
-            CELL_WIDTH as u32,
-            CARD.height,
-        );
+        // Leave room for the full message type between the two touch targets.
+        const TYPE_WIDTH: u32 = 216;
+        const FIELD_WIDTH: u32 = (CARD.width - TYPE_WIDTH) / 4;
+        let (x, width) = if column == 0 {
+            (0, TYPE_WIDTH)
+        } else {
+            (TYPE_WIDTH + (column as u32 - 1) * FIELD_WIDTH, FIELD_WIDTH)
+        };
+        let cell = Rect::new(CARD.x + x as i32, CARD.y, width, CARD.height);
         if column > 0 {
             l.push(
                 Rect::new(cell.x - 1, cell.y + 8, 2, cell.height - 16),
@@ -579,7 +601,7 @@ fn card(l: &mut Layout, messages: &[MidiOutMessage], selected: usize) {
         );
         super::stepper(
             l,
-            Rect::new(cell.x + 8, cell.y + 50, cell.width - 16, 44),
+            Rect::new(cell.x + 4, cell.y + 50, cell.width - 8, 44),
             Control::MidiOut(MidiOutControl::Step(field, -1)),
             Control::MidiOut(MidiOutControl::Step(field, 1)),
             value,
@@ -642,6 +664,7 @@ fn with_entry(mut message: MidiOutMessage, entry: &tetrad_openmidi::Control) -> 
     }
     let range = entry.min..=entry.max;
     message.values = match message.kind {
+        MidiMessageKind::CcRelative => [Some(entry.cc), None, None],
         MidiMessageKind::CcToggle => [Some(entry.cc), Some(entry.min), Some(entry.max)],
         _ => {
             let value = message.values[1].filter(|value| range.contains(value));
@@ -652,6 +675,41 @@ fn with_entry(mut message: MidiOutMessage, entry: &tetrad_openmidi::Control) -> 
 }
 
 impl UiState {
+    /// (O) Custom follows the playing page. The other performance modes
+    /// use the preset's A–H lists. Turning a knob never fires a press.
+    pub(crate) fn relative_midi(&self, switch: u8, delta: i32) -> Vec<UiCommand> {
+        let slot = usize::from(switch);
+        let send = |message: &MidiOutMessage| {
+            (message.kind == MidiMessageKind::CcRelative).then_some(UiCommand::RelativeMidi {
+                switch,
+                channel: message.channel,
+                controller: message.values[0]?,
+                delta,
+            })
+        };
+        match self.snapshot.footswitch_mode {
+            Some(FootswitchMode::Custom) => self
+                .snapshot
+                .custom
+                .as_ref()
+                .and_then(|mode| mode.playing.get(usize::from(mode.page)))
+                .and_then(|page| page.slots.get(slot))
+                .into_iter()
+                .flat_map(|slot| &slot.actions)
+                .filter(|action| action.action == SlotAction::SendMidi)
+                .flat_map(|action| &action.messages)
+                .filter_map(send)
+                .collect(),
+            Some(FootswitchMode::Scene | FootswitchMode::Stomp | FootswitchMode::Hybrid) => {
+                self.snapshot.preset_midi.footswitches[slot]
+                    .iter()
+                    .filter_map(send)
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     pub(crate) fn midi_out(&mut self, control: MidiOutControl) -> Vec<UiCommand> {
         if let MidiOutControl::Target(target) = control {
             self.midi_edit = Some((target, 0));
@@ -816,6 +874,10 @@ mod tests {
             step(foot, message, MidiField::Kind, 1).kind,
             MidiMessageKind::CcToggle
         );
+        let relative = step(foot, message, MidiField::Kind, 2);
+        assert_eq!(relative.kind, MidiMessageKind::CcRelative);
+        assert_eq!(relative.values, [Some(127), None, None]);
+        assert!(!kinds(MidiOutTarget::Expression1).contains(&MidiMessageKind::CcRelative));
         let pc = step(on_load, message, MidiField::Kind, 1);
         assert_eq!(pc.kind, MidiMessageKind::Pc);
         assert_eq!(pc.values, [Some(127), Some(0), Some(0)]);

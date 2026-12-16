@@ -1044,6 +1044,7 @@ impl<P: Platform> Device<P> {
         self.load_remote();
         self.load_bluetooth();
         self.load_boot_selector();
+        self.load_main_menu();
         let ssh = self.load_ssh();
         self.apply(Ok::<_, super::DeviceError>(ssh));
         let now = tetrad_dsp_host::session::Clock::now(&self.clock);

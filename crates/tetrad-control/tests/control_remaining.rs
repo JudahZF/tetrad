@@ -10,11 +10,11 @@ use tetrad_control::codecs::{
     GainCalHeadphonesParameter, GainCalOutputPortId, GainCalParameter, GainCalibrationMessage,
     GainCalibrationOutput, GeneralMIDIMessage, GeneralMIDIMessages, GeneralSettingsMessage,
     IOMeterMessage, LicenseItem, LicenseMessage, LicenseUpdateStatus, MIDISettingsMessage,
-    MasterVolumeAssignmentOptions, MessageAction, MidiMessageInfo, ModeMessage, Model, ModelPreset,
-    ModelPresetMessage, Param, ParamValue, PowerOptions, ProtoEnum, RawMessageBytes,
-    RecallPresetMessage, RecallPresetReason, ResetCommsBuffersMessage, SceneBlockBypass,
-    SetTestPresetInputOutputPortsMessage, SetTestPresetSplitMixPointsMessage, StorageInfo,
-    StorageInfoEntity, StorageInfoType, UndoRedoMessage, WireValue,
+    MasterVolumeAssignmentOptions, MessageAction, MidiMessageInfo, MidiThruMode, ModeMessage,
+    Model, ModelPreset, ModelPresetMessage, Param, ParamValue, PowerOptions, ProtoEnum,
+    RawMessageBytes, RecallPresetMessage, RecallPresetReason, ResetCommsBuffersMessage,
+    SceneBlockBypass, SetTestPresetInputOutputPortsMessage, SetTestPresetSplitMixPointsMessage,
+    StorageInfo, StorageInfoEntity, StorageInfoType, UndoRedoMessage, WireValue,
 };
 use tetrad_control::scene::SceneWireError;
 use tetrad_control::{Envelope, Error};
@@ -355,6 +355,25 @@ fn cloud_login_token_debug_redacts_and_duplicate_tokens_merge() {
         message.encode(limits()).unwrap(),
         b"\x1a\x02me\x22\x17\x0a\x08secret-a\x12\x08secret-r\x18\xd0\x0f"
     );
+}
+
+#[test]
+fn midi_thru_retains_explicit_off_merge_and_unknown_values() {
+    for (number, mode) in [
+        (0, MidiThruMode::Off.into()),
+        (1, MidiThruMode::On.into()),
+        (2, MidiThruMode::Merge.into()),
+        (73, EnumValue::Unknown(73)),
+    ] {
+        check(
+            9,
+            &[0xd0, 0x02, number],
+            ControlMessage::GeneralSettings(GeneralSettingsMessage {
+                midi_thru: Some(mode),
+                ..Default::default()
+            }),
+        );
+    }
 }
 
 #[test]

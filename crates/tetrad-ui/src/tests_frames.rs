@@ -153,11 +153,11 @@ const STEPS: [Step; 14] = [
 ];
 
 /// Frame hashes of [`STEPS`] from the renderer with original Tetrad device block glyphs,
-/// the Grid header, row pads, the "Tetrad" version line under the grid and the ⋮ menu's
-/// "Mappings and MIDI Out" row.
+/// the Grid header, row pads, the "Tetrad" version line under the grid and the full-screen
+/// Main Menu (CorOS 4.2.0).
 const GOLDEN: [u64; 14] = [
     0x5eebe101183a94f5,
-    0x1c69324f5cf151d1,
+    0x396aa57ed8d5ca95,
     0x5eebe101183a94f5,
     0x5962cb401c8355e5,
     0x2e5a5be15edbadeb,
@@ -246,9 +246,9 @@ fn themes_repaint_fully_and_leave_no_stock_chrome() {
     }
 }
 
-/// The ⋮ menu by touch, twice, drawn after every pointer event as the device does: each partial
-/// frame equals the full render. A press outside the open menu closes it at once, as Qt closes
-/// a popup (stock: ~50 ms after the press); its release then changes nothing.
+/// The Main Menu by touch, twice, drawn after every pointer event as the device does: each
+/// partial frame equals the full render. The ⋮ button opens the full-screen menu on its
+/// release; its ✕ (in the same corner) closes it on its release.
 #[test]
 fn menu_taps_draw_like_full_renders() {
     let mut ui = start();
@@ -258,24 +258,21 @@ fn menu_taps_draw_like_full_renders() {
         ("press", InputEvent::PointerDown { x: 765, y: 24 }, false),
         ("open", InputEvent::PointerUp { x: 765, y: 24 }, true),
         (
-            "press outside",
+            "press close",
             InputEvent::PointerDown { x: 765, y: 24 },
-            false,
+            true,
         ),
-        ("release", InputEvent::PointerUp { x: 765, y: 24 }, false),
+        ("close", InputEvent::PointerUp { x: 765, y: 24 }, false),
     ];
     // The second round reopens the menu from its kept frame.
     for (name, event, open) in events.iter().chain(&events).cloned() {
         ui.handle_input(event);
-        let rects = renderer.render(&ui);
+        renderer.render(&ui);
         assert!(
             renderer.frame() == &ui.render(),
             "{name}: partial frame differs"
         );
         assert_eq!(ui.overlay_open(), open, "{name}");
-        if name == "release" {
-            assert!(rects.is_empty(), "{name}: {rects:?}");
-        }
     }
 }
 

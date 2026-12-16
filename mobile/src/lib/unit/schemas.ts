@@ -235,7 +235,7 @@ const SlotActionView: z.ZodType<T.SlotActionView> = z.discriminatedUnion("kind",
 // A part that a preset leaves out is null in any place (`project.rs`, `part`).
 const MidiValues = z.tuple([z.number().nullable(), z.number().nullable(), z.number().nullable()]);
 const MidiMessage: z.ZodType<T.MidiMessage> = z.object({
-  kind: z.enum(["cc", "ccToggle", "pc"]),
+  kind: z.enum(["cc", "ccToggle", "ccRelative", "pc"]),
   channel: z.number(),
   values: MidiValues,
 });

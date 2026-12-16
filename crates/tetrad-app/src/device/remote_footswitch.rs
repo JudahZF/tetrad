@@ -147,7 +147,7 @@ enum Action {
     Nothing,
 }
 
-/// A message as the MIDI Out editor makes it: CC (CC#, value), CC Toggle (CC#, min, max) or
+/// A MIDI Out message: CC Absolute (CC#, value), CC Relative (CC#), CC Toggle (CC#, min, max) or
 /// PC (bank CC#0, bank CC#32, program; a bank can be `null`).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -162,6 +162,7 @@ struct Message {
 enum Kind {
     Cc,
     CcToggle,
+    CcRelative,
     Pc,
 }
 
@@ -503,12 +504,14 @@ fn midi_message(message: Message) -> Result<MidiOutMessage, String> {
     }
     let [a, b, c] = message.values;
     let (kind, values) = match message.kind {
+        Kind::CcRelative => (MidiMessageKind::CcRelative, [a, None, None]),
         Kind::Cc => (MidiMessageKind::Cc, [a, b, None]),
         Kind::CcToggle => (MidiMessageKind::CcToggle, [a, b, c]),
         Kind::Pc => (MidiMessageKind::Pc, [a, b, c]),
     };
     let needed = match kind {
         MidiMessageKind::Cc => [true, true, false],
+        MidiMessageKind::CcRelative => [true, false, false],
         MidiMessageKind::CcToggle => [true; 3],
         // The banks are optional.
         MidiMessageKind::Pc => [false, false, true],
@@ -565,6 +568,7 @@ fn action_view(view: &CustomActionView) -> Value {
             .map(|message| {
                 let kind = match message.kind {
                     MidiMessageKind::Cc => "cc",
+                    MidiMessageKind::CcRelative => "ccRelative",
                     MidiMessageKind::CcToggle => "ccToggle",
                     MidiMessageKind::Pc => "pc",
                 };

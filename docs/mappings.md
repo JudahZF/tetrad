@@ -1,7 +1,7 @@
 # Mappings
 
 Mappings is one page for everything that a pedal, a MIDI message or an extension does on your
-Quad Cortex. Open it from the Grid: **⋮ → Mappings and MIDI Out**. In Tetrad it replaces the
+Quad Cortex. Open it from the Grid: **⋮ → Preset → Mappings and MIDI Out**. In Tetrad it replaces the
 stock **Preset MIDI Out** item. The footswitches are on the [Custom mode](footswitch-modes.md)
 page: the **Footswitches and their MIDI Out** row at the top of THIS PRESET opens THIS PRESET,
 page 1, where the preset's Stomp blocks and footswitch MIDI Out lists are.
@@ -174,10 +174,53 @@ ignores and keeps when it saves the preset.
 ## MIDI
 
 - MIDI triggers on the **QC's own MIDI channel** (Settings → Device → MIDI) can use any CC or
-  note that the stock MIDI map does not use. The stock map keeps CC 0–2, 32, 35–62, 64, 120,
+  note outside the fixed CorOS 4.1 map. That map keeps CC 0–2, 32, 35–62, 64, 120,
   123 and program changes; Tetrad refuses those for a mapping.
 - To use **another MIDI channel**, install the MIDI Mapper extension (see
   [extensions.md](extensions.md)). It reserves its channel and offers it as a trigger type.
+
+### CorOS 4.2 commands
+
+On the unit's MIDI channel, **CC 63** with value 0 loads the previous preset in the
+current setlist. Value 1 loads the next one. It wraps at the ends.
+
+**CC 65, 66, 67 and 68** control rows 1, 2, 3 and 4. Use the value to choose the action.
+
+| Target | Off | On |
+| --- | --- | --- |
+| Input gate | 0–4 | 5–9 |
+| Block in slot 1 | 10–14 (bypass) | 15–19 (enable) |
+| Blocks in slots 2–8 | Add 10 per slot, up to 80–84 | Add 10 per slot, up to 85–89 |
+| Output mute | 90–94 | 95–99 |
+| Output solo | 100–104 | 105–109 |
+
+Empty slots do nothing. Mute and solo need an output destination. A mapping on
+CC 63 or 65–68 takes priority for all values. LEARN also takes priority.
+
+**Looper X changed direction.** On both supported builds, Tetrad now uses the
+CorOS 4.2 values for **CC 48**. Values 0–63 close the editor and 64–127 open it.
+Reverse the values on a controller set up for CorOS 4.1. The OpenMIDI pedal list
+for a Quad Cortex still describes the older values.
+
+Settings → Device → MIDI groups input and output controls. Tap a MIDI jack in
+I/O Settings to change the same channel, duplicate PC, clock, Thru and USB settings.
+
+### Send relative CC
+
+Open **Footswitches and their MIDI Out**. Add **Send MIDI** to the press of A–H.
+In its first list, choose **CC Relative**, the channel and the CC number. Save the
+preset. Turn MIDI Thru off. Turn the switch without pressing it on the Grid or in
+Gig View, with editors closed.
+
+Scene, Stomp and Hybrid use the preset's footswitch list. Custom uses the playing
+page. A turn sends a value below 64 for a decrease or above 64 for an increase.
+Faster turns give bigger steps. Tetrad skips 64. A press sends no relative CC.
+Use **CC Absolute** for a fixed value on press. Stock CorOS 4.1 predates the relative
+message type.
+
+<p align="center">
+  <img src="images/midi-relative.png" width="600" alt="Footswitch A sends CC 21 on channel 3 when turned">
+</p>
 
 ## Not built yet
 

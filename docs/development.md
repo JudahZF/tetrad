@@ -4,6 +4,8 @@ Host CI checks live in `.github/workflows/ci.yml`. Clone with
 `git clone --recurse-submodules` (or run `git submodule update --init --recursive`) for the
 `qcdsp/` and `qc-dev/` submodules.
 
+To compare ZenUI tables in a downloaded update, see the [offline firmware check](coros-4.2.md#what-needs-the-firmware).
+
 ## Device (ARM) build
 
 Only the device build runs on a unit (`cargo build` builds for the host CPU):

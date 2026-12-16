@@ -110,6 +110,68 @@ fn save(
     preset::save(library, current, specs, &request).unwrap()
 }
 
+/// A newer stamp alone does not prevent playback. Refuse only when importing would
+/// discard a new block or a new parameter, including when a file changed before Save.
+#[test]
+fn newer_coros_models_survive_a_refused_load_and_save() {
+    let specs = specs();
+    let (_root, mut library) = library("newer-coros");
+    let mut current = new_current(&library, &specs);
+    let path = save(&mut library, &mut current, &specs, 0, "Live", 1_600_000_000).path;
+    let mut stored = library.load(&path).unwrap();
+    let mut newer = Preset::try_from(&stored.document).unwrap();
+    newer.modified_version = vec!["4.2.0".into()];
+    newer.chains[0].models[1].hash = Some(u32::MAX); // Stock empty slot.
+    let prepare = |preset| preset::prepare(preset, &specs, false, None, Default::default());
+    assert!(prepare(newer.clone()).is_ok());
+
+    let mut new_device = newer.clone();
+    new_device.chains[0].models[2].hash = Some(99_999);
+    assert!(matches!(
+        prepare(new_device.clone()),
+        Err(preset::PresetError::Preset(
+            tetrad_preset::Error::NewerModel(99_999)
+        ))
+    ));
+    new_device.modified_version = current.preset.modified_version.clone();
+    assert!(prepare(new_device).unwrap().preset.chains[0].models[2].is_empty());
+
+    let output = &mut newer.chains[0].output_control[0];
+    output.params.push(output.params[0].clone());
+    assert!(matches!(
+        prepare(newer.clone()),
+        Err(preset::PresetError::Preset(
+            tetrad_preset::Error::NewerModel(23000)
+        ))
+    ));
+    stored
+        .document
+        .modify(|preset| {
+            *preset = newer;
+            Ok(())
+        })
+        .unwrap();
+    library.save(&mut stored).unwrap();
+    let request = SaveRequest {
+        slot: &PresetRef {
+            setlist: None,
+            index: 0,
+        },
+        name: "Live",
+        now: SystemTime::UNIX_EPOCH,
+        account_name: "",
+        account_id: "",
+        creator: Creator::Quad,
+    };
+    assert!(matches!(
+        preset::save(&mut library, &mut current, &specs, &request),
+        Err(preset::PresetError::Preset(
+            tetrad_preset::Error::NewerModel(23000)
+        ))
+    ));
+    assert_eq!(library.load(&path).unwrap().raw(), stored.raw());
+}
+
 /// Review w2c-io R1: a grid edit stores string parameters as text and keeps MUTE, so a cab's
 /// IR and mute survive save and reload.
 #[test]

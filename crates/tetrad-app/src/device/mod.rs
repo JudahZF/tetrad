@@ -32,6 +32,7 @@ pub mod leds;
 #[cfg(target_os = "linux")]
 pub mod linux;
 mod load;
+pub mod main_menu;
 pub mod mappings;
 pub mod media;
 pub mod meters;
@@ -1052,6 +1053,7 @@ pub struct Bridges {
     pub remote: remote::Remote,
     pub bluetooth: bluetooth::Bluetooth,
     pub boot_selector: boot_selector::BootSelector,
+    pub main_menu: main_menu::MainMenu,
     pub ssh: ssh::Ssh,
 }
 
@@ -1152,6 +1154,7 @@ impl<P: Platform> Device<P> {
                 remote: remote::Remote::default(),
                 bluetooth: bluetooth::Bluetooth::default(),
                 boot_selector: boot_selector::BootSelector::default(),
+                main_menu: main_menu::MainMenu::default(),
                 ssh: ssh::Ssh::default(),
             },
             state: State::new(product, hal_platform, settings),
@@ -2408,6 +2411,10 @@ impl<P: Platform> Device<P> {
                 Vec::new()
             }
             ui::Handoff::RemoteBackup { restore } => self.remote_backup_touch(restore),
+            ui::Handoff::MainMenu(view) => {
+                self.set_main_menu(view);
+                Vec::new()
+            }
             ui::Handoff::BootSelector { shown } => {
                 self.set_boot_selector(shown);
                 Vec::new()

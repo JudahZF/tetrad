@@ -128,6 +128,7 @@ enum StoredAction {
 enum StoredKind {
     Cc,
     CcToggle,
+    CcRelative,
     Pc,
 }
 
@@ -1913,6 +1914,7 @@ fn stored_message(message: &MidiOutMessage) -> StoredMessage {
     StoredMessage {
         kind: match message.kind {
             MidiMessageKind::Cc => StoredKind::Cc,
+            MidiMessageKind::CcRelative => StoredKind::CcRelative,
             MidiMessageKind::CcToggle => StoredKind::CcToggle,
             MidiMessageKind::Pc => StoredKind::Pc,
         },
@@ -1927,6 +1929,7 @@ fn ui_message(message: &StoredMessage) -> MidiOutMessage {
     MidiOutMessage {
         kind: match message.kind {
             StoredKind::Cc => MidiMessageKind::Cc,
+            StoredKind::CcRelative => MidiMessageKind::CcRelative,
             StoredKind::CcToggle => MidiMessageKind::CcToggle,
             StoredKind::Pc => MidiMessageKind::Pc,
         },

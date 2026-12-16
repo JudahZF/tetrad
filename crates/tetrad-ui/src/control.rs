@@ -56,6 +56,7 @@ impl Screen {
 /// overlay holds the target; the item carries only the action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuAction {
+    OpenPage(Screen),
     CreateNew,
     SaveAs,
     EditDetails,
@@ -70,7 +71,7 @@ pub enum MenuAction {
     ModesConfiguration,
     CpuMonitor,
     Looper,
-    /// Owned (Tetrad): the Remote PIN ("Remote #1234"), the first row of the ⋮ menu while Remote
+    /// Owned (Tetrad): the Remote PIN ("Remote #1234"), in the Main Menu's title row while Remote
     /// runs and its "Show PIN in menu" switch is on; opens Settings → Tetrad → Remote.
     Remote,
     Settings,
@@ -1036,6 +1037,10 @@ pub enum Control {
     Back,
     OpenMainMenu,
     Menu(MenuAction),
+    /// A Main Menu category tab (CorOS 4.2.0).
+    MenuCategory(crate::MenuCategory),
+    /// A Main Menu shortcut tile (CorOS 4.2.0): a tap runs the item, a hold unpins it.
+    MenuShortcut(crate::MenuItem),
     SavePreset,
     Undo,
     Redo,
@@ -1377,6 +1382,8 @@ pub enum UiCommand {
     },
     /// Remove the backup that the Remote page sent.
     RemoteDiscard,
+    /// Store the Main Menu's last category and shortcuts (`crate::main_menu`).
+    SetMainMenu(crate::MainMenuView),
     /// The Boot Selector page switch: the launcher shows the boot selector from the next boot.
     SetBootSelector {
         shown: bool,
@@ -1814,6 +1821,13 @@ pub enum UiCommand {
         position: GridPosition,
         request: ExpressionRequest,
     },
+    /// An unassigned performance encoder on the Grid or Gig View.
+    RelativeMidi {
+        switch: u8,
+        channel: u8,
+        controller: u8,
+        delta: i32,
+    },
     /// Replace the Preset MIDI Out list of one target of the loaded preset (at most
     /// [`crate::MIDI_OUT_MESSAGES`] messages; an empty list clears it).
     SetPresetMidi {
@@ -2150,6 +2164,7 @@ impl fmt::Debug for UiCommand {
             } => show!("SetRemote", enabled, pin_in_menu),
             C::RemoteRestore { id } => show!("RemoteRestore", id),
             C::RemoteDiscard => f.write_str("RemoteDiscard"),
+            C::SetMainMenu(view) => f.debug_tuple("SetMainMenu").field(view).finish(),
             C::SetBootSelector { shown } => show!("SetBootSelector", shown),
             C::SetSsh {
                 enabled,
@@ -2174,6 +2189,12 @@ impl fmt::Debug for UiCommand {
             C::SetModeCycle { modes, hybrid } => show!("SetModeCycle", modes, hybrid),
             C::SetLocked { locked } => show!("SetLocked", locked),
             C::BeRightBack { active } => show!("BeRightBack", active),
+            C::RelativeMidi {
+                switch,
+                channel,
+                controller,
+                delta,
+            } => show!("RelativeMidi", switch, channel, controller, delta),
             C::SetPresetMidi { target, messages } => show!("SetPresetMidi", target, messages),
             C::AssignStomp { position, tile } => show!("AssignStomp", position, tile),
             C::InspectSite { site } => show!("InspectSite", site),

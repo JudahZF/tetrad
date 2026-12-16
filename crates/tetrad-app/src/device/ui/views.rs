@@ -41,6 +41,8 @@ pub struct SettingsViews {
     pub remote: tetrad_ui::RemoteView,
     /// Boot Selector page (`boot_selector::BootSelector::view`).
     pub boot_selector: Option<bool>,
+    /// Main Menu category and shortcuts (`main_menu::MainMenu::view`).
+    pub main_menu: tetrad_ui::MainMenuView,
     /// Settings › Tetrad › SSH (`ssh::Ssh::view`).
     pub ssh: tetrad_ui::SshView,
     /// Bluetooth page (`bluetooth::Bluetooth::view`).
@@ -119,6 +121,7 @@ pub fn apply(views: &SettingsViews, mut snapshot: UiSnapshot) -> UiSnapshot {
     snapshot.appearance = views.appearance.clone();
     snapshot.remote = views.remote.clone();
     snapshot.boot_selector = views.boot_selector;
+    snapshot.main_menu = views.main_menu.clone();
     snapshot.ssh = views.ssh.clone();
     snapshot.bluetooth = views.bluetooth.clone();
     snapshot.toast = views.toast.clone();
@@ -390,6 +393,7 @@ impl<P: Platform> Device<P> {
             appearance: _,
             remote: _,
             boot_selector: _,
+            main_menu: _,
             ssh: _,
             bluetooth: _,
             toast: _,
@@ -419,6 +423,10 @@ impl<P: Platform> Device<P> {
         let mut changed = false;
         changed |= replace_changed(&mut old.remote, remote.view(wifi.ip_address.as_deref()));
         changed |= replace_changed(&mut old.boot_selector, self.bridges.boot_selector.view());
+        if old.main_menu != *self.bridges.main_menu.view() {
+            old.main_menu = self.bridges.main_menu.view().clone();
+            changed = true;
+        }
         changed |= replace_changed(
             &mut old.ssh,
             self.bridges.ssh.view(wifi.ip_address.as_deref()),

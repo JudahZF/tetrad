@@ -55,38 +55,6 @@ fn tap(ui: &mut Ui, state: &State, at: TouchSample, now: Duration) -> Vec<Reques
     requests
 }
 
-/// The stock ⋮ menu shows seven rows: a 360 px drag up on it brings the lower items on screen.
-fn scroll_menu(ui: &mut Ui, state: &State, now: Duration) {
-    let at = |y, pressed| TouchSample { x: 600, y, pressed };
-    ui.handle(UiInput::Touch(at(400, true)), state, now);
-    ui.handle(
-        UiInput::Touch(at(40, true)),
-        state,
-        now + Duration::from_millis(50),
-    );
-    let released = now + Duration::from_millis(100);
-    ui.handle(UiInput::Touch(at(40, false)), state, released);
-    // The flick coasts; a tap on a moving list would only catch it, so let it come to rest.
-    let mut tick = released;
-    while ui.animating() {
-        tick += Duration::from_millis(20);
-        let now_ms = tick.as_millis() as u64;
-        ui.handle(UiInput::View(InputEvent::Tick { now_ms }), state, tick);
-    }
-}
-
-/// [`scroll_menu`] through the device.
-fn scroll_device_menu(device: &mut Device<Sim>) {
-    for (y, pressed) in [(400, true), (40, true), (40, false)] {
-        device.push(Event::UiInput(UiInput::Touch(TouchSample {
-            x: 600,
-            y,
-            pressed,
-        })));
-        device.step();
-    }
-}
-
 /// Device actions without the LED and editor view reports: the bridge sends
 /// `Action::UiLeds` and `Action::EditorBlock` until the reducer stores them in `State`, and
 /// most tests here do not reduce.
@@ -387,7 +355,8 @@ fn footswitch_tempo_popup_hides_after_four_seconds() {
     assert_ne!(tick(&mut ui, ms(7_000)), Screen::Tempo);
     let at = target(&ui, Control::OpenMainMenu);
     tap(&mut ui, state, at, ms(8_000));
-    scroll_menu(&mut ui, state, ms(8_500));
+    let at = target(&ui, Control::MenuCategory(tetrad_ui::MenuCategory::General));
+    tap(&mut ui, state, at, ms(8_500));
     let at = target(&ui, Control::Menu(tetrad_ui::MenuAction::Tempo));
     tap(&mut ui, state, at, ms(12_000));
     assert_eq!(tick(&mut ui, ms(20_000)), Screen::Tempo, "touch opens stay");
@@ -2717,7 +2686,6 @@ fn grid_delete_preset_deletes_the_loaded_preset_not_the_browsed_slot() {
     }
     assert_eq!(device.bridges().ui.view().screen(), Screen::Grid);
     activate(&mut device, Control::OpenMainMenu);
-    scroll_device_menu(&mut device);
     activate(&mut device, Control::Menu(MenuAction::DeletePreset));
     activate(&mut device, Control::Dialog(DialogButton::Primary));
     assert!(
@@ -4138,7 +4106,6 @@ fn grid_delete_preset_deletes_nothing_after_another_setlist_loads_the_same_slot(
     let (mut device, _log, media, b) = light_in_two_setlists();
     let primary = Control::Dialog(DialogButton::Primary);
     activate(&mut device, Control::OpenMainMenu);
-    scroll_device_menu(&mut device);
     activate(&mut device, Control::Menu(MenuAction::DeletePreset));
     let press = target(&device.bridges().ui, primary);
     device.push(Event::Action(Action::LoadPreset {
@@ -4243,7 +4210,6 @@ fn grid_delete_preset_refuses_a_preset_two_slots_name() {
     std::fs::write(&file, encode_setlist(&doubled).unwrap()).unwrap();
     let (mut device, _log, media) = common::boot(media);
     activate(&mut device, Control::OpenMainMenu);
-    scroll_device_menu(&mut device);
     activate(&mut device, Control::Menu(MenuAction::DeletePreset));
     activate(&mut device, Control::Dialog(DialogButton::Primary));
     let library = StockLibrary::open(MediaRoot::new(&media.0), StockLimits::default()).unwrap();

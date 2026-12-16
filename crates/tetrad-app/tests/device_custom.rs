@@ -874,6 +874,46 @@ fn this_preset_skips_its_pages_that_are_off() {
     assert_eq!(turn(&mut device, PageStep::Next), 1);
 }
 
+#[test]
+fn relative_cc_sends_only_on_unpressed_performance_turns() {
+    let media = Media::new([("Light", light_preset(&STOCK.specs(), 2))]);
+    let (mut device, log, _media) = boot_with_files(media, MemFiles::default());
+    settle(&mut device);
+    device.push(Event::Action(Action::SetMode(FootswitchMode::Stomp)));
+    settle(&mut device);
+    edit_a(&mut device, 0, ActionEdit::Set(SlotAction::SendMidi));
+    edit_a(
+        &mut device,
+        0,
+        ActionEdit::Messages(vec![MidiOutMessage {
+            kind: MidiMessageKind::CcRelative,
+            channel: 3,
+            values: [Some(21), None, None],
+        }]),
+    );
+    assert_eq!(preset(&device).midi_messages_general_v2[0].kind, 11);
+    let turn = |device: &mut Device<Sim>, delta| {
+        let element = Element::all().next().unwrap();
+        device.push(Event::Hal(HalEvent::Knob { element, delta }));
+        settle(device);
+    };
+    log.borrow_mut().midi.clear();
+    turn(&mut device, 1);
+    assert_eq!(log.borrow().midi, [[0xb2, 21, 65]]);
+    switch_a(&mut device, 1);
+    turn(&mut device, 1);
+    switch_a(&mut device, 0);
+    assert_eq!(log.borrow().midi.len(), 1);
+    device.push(Event::Action(Action::SetMode(FootswitchMode::Scene)));
+    settle(&mut device);
+    turn(&mut device, -1);
+    assert_eq!(log.borrow().midi[1], [0xb2, 21, 63]);
+    device.push(Event::Action(Action::SetMode(FootswitchMode::Preset)));
+    settle(&mut device);
+    turn(&mut device, 1);
+    assert_eq!(log.borrow().midi.len(), 2);
+}
+
 /// The stock Send MIDI of A (Preset MIDI Out) keeps its CC Toggle, and its tile and LED show
 /// the toggle: on after the first press, off after the second.
 #[test]

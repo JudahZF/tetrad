@@ -166,8 +166,8 @@ impl ModelCatalog for SpecsCatalog<'_> {
 }
 
 /// The device catalog: the `ModelRepo.xml` the DSP key decrypted at boot, which is what
-/// `State::specs` holds. It is the full stock catalog, so unknown grid models are emptied as
-/// stock does (`0x680678` → `0x680bf4`).
+/// `State::specs` holds. Stock empties unknown grid models (`0x680678` → `0x680bf4`).
+/// On a newer preset the importer refuses that loss before the preset can be saved (O).
 pub struct DeviceCatalog<'a>(pub &'a Specs);
 
 impl ModelCatalog for DeviceCatalog<'_> {
@@ -185,6 +185,12 @@ impl ModelCatalog for DeviceCatalog<'_> {
 
     fn is_complete(&self) -> bool {
         true
+    }
+
+    fn firmware_version(&self) -> Option<Version> {
+        Some(tetrad_preset::parse_version(
+            tetrad_firmware::running().version,
+        ))
     }
 }
 

@@ -593,7 +593,11 @@ fn switch_cell(
     let ink = if enabled { p.text } else { p.faint };
     l.text(
         Rect::new(bounds.x + 10, bounds.y + 6, bounds.width - 20, 28),
-        id.label(),
+        if id == SettingId::IgnoreDuplicatePc {
+            "Ignore repeat PC"
+        } else {
+            id.label()
+        },
         BODY,
         ink,
         Align::Left,

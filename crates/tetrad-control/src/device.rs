@@ -1026,17 +1026,13 @@ pub const MIN_CONTROL_VERSION: [u32; 3] = [4, 1, 0];
 /// `0x6eb5d8`: the first differing common component decides; when the common
 /// components are equal, the shorter version is older (`"4.1"` < `"4.1.0"`).
 /// Non-numeric components count as zero (owned).
-pub(crate) fn control_version_is_older(version: &str) -> bool {
-    let parts: Vec<u32> = version
+pub(crate) fn control_version_is_older(version: &str, minimum: [u32; 3]) -> bool {
+    version
         .split('.')
+        .take(minimum.len())
         .map(|part| part.trim().parse::<u32>().unwrap_or(0))
-        .collect();
-    for (part, minimum) in parts.iter().zip(MIN_CONTROL_VERSION) {
-        if *part != minimum {
-            return *part < minimum;
-        }
-    }
-    parts.len() < MIN_CONTROL_VERSION.len()
+        .cmp(minimum)
+        .is_lt()
 }
 
 /// `0x2a36d0`: a request with none of the info fields gets every field;

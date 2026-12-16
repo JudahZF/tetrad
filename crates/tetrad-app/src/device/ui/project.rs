@@ -1536,6 +1536,7 @@ pub(in crate::device) fn preset_midi(preset: &tetrad_preset::Preset) -> tetrad_u
             .filter_map(|slot| {
                 let kind = match slot.kind {
                     MidiOutKind::ControlChange => MidiMessageKind::Cc,
+                    MidiOutKind::ControlRelative => MidiMessageKind::CcRelative,
                     MidiOutKind::ControlToggle => MidiMessageKind::CcToggle,
                     MidiOutKind::ProgramChange => MidiMessageKind::Pc,
                     _ => return None,
@@ -1547,9 +1548,13 @@ pub(in crate::device) fn preset_midi(preset: &tetrad_preset::Preset) -> tetrad_u
                 };
                 let values = [
                     part(slot.param1).ok()?,
-                    part(slot.param2).ok()?,
+                    if kind == MidiMessageKind::CcRelative {
+                        None
+                    } else {
+                        part(slot.param2).ok()?
+                    },
                     match kind {
-                        MidiMessageKind::Cc => None,
+                        MidiMessageKind::Cc | MidiMessageKind::CcRelative => None,
                         _ => part(slot.param3).ok()?,
                     },
                 ];

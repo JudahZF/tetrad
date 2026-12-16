@@ -90,8 +90,9 @@
   const KINDS = [["system", "System"], ["block", "Block"], ["preset", "Load a preset"],
     ["sendMidi", "Send MIDI"], ["command", "Extension command"], ["nothing", "Nothing"]];
   const MIDI = {
-    cc: ["CC", ["CC#", "Value"]],
+    cc: ["CC Absolute", ["CC#", "Value"]],
     ccToggle: ["CC Toggle", ["CC#", "Min", "Max"]],
+    ccRelative: ["CC Relative", ["CC#"]],
     pc: ["PC", ["Bank CC#0", "Bank CC#32", "Program"]],
   };
   const MAX_MESSAGES = 12;
@@ -526,7 +527,9 @@
     const rows = list.map((message, at) => {
       const [, labels] = MIDI[message.kind];
       const set = (change) => { const next = copy(); change(next[at]); save(next); };
-      const kind = select(Object.entries(MIDI).map(([value, [text]]) => option(value, text)), message.kind, (value) => set((m) => {
+      const rotary = gesture === "press" && selected < 8 && !b;
+      const kinds = Object.entries(MIDI).filter(([key]) => key !== "ccRelative" || rotary || message.kind === key);
+      const kind = select(kinds.map(([value, [text]]) => option(value, text)), message.kind, (value) => set((m) => {
         m.kind = value;
         // As the unit: the values the new kind uses keep their number or become 0.
         m.values = m.values.map((v, i) => (i < MIDI[value][1].length ? (v === null ? 0 : v) : null));

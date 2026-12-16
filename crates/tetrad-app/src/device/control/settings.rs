@@ -4,8 +4,8 @@ use tetrad_control::codecs::{
     AtmaPowerOnMode, CloudDomain, CortexMessageType, DownloadDestinationFolder, EnumValue,
     GeneralMIDIMessage, GeneralSettingsMessage, GlobalBypassRows, GlobalEQMessage,
     GlobalEQParameter, MIDISettingsMessage, MasterVolumeAssignmentOptions, MessageAction,
-    MidiMessageInfo, ModelPresetID, PowerOptions, ProtoEnum, SceneBlockBypass, StorageInfo,
-    StorageInfoEntity, StorageInfoType,
+    MidiMessageInfo, MidiThruMode, ModelPresetID, PowerOptions, ProtoEnum, SceneBlockBypass,
+    StorageInfo, StorageInfoEntity, StorageInfoType,
 };
 
 use tetrad_catalog::ModelSpec;
@@ -268,6 +268,15 @@ pub(super) fn general_message(
         hold_timing: Some(general.hold_timing.get()),
         external_midi_clock_tempo: clock.running().then_some(clock.tempo),
         external_midi_clock_out_of_range: Some(clock.out_of_range),
+        // The Control link sends field 42 only to a 4.2 peer.
+        midi_thru: Some(
+            if midi.thru {
+                MidiThruMode::On
+            } else {
+                MidiThruMode::Off
+            }
+            .into(),
+        ),
         ..Default::default()
     }
 }
@@ -367,13 +376,15 @@ pub(super) fn general_pushes(
         hold_timing,
         external_midi_clock_tempo,
         external_midi_clock_out_of_range,
+        midi_thru,
     );
     pushes
 }
 
 /// GeneralSettings UPDATE `0x163274`: only the first present field that passes its guard is
 /// applied, in the stock order (16, 15, 3, 4, 5, 28, 29, 30, 31, 6, 39, 7, 8, 9, 10, 11, 12,
-/// 13, 32, 14, 25, 22, 21, 23, 27, 24, 34, 26, 33, 35, 37, 38). Settings go through
+/// 13, 32, 14, 25, 22, 21, 23, 27, 24, 34, 26, 33, 35, 37, 38). (O) The 4.2 MIDI Thru
+/// field follows those fields. Settings go through
 /// `Action::ChangeSetting`, so the device side effects follow; the echo is the change push
 /// of [`super::Control::sync`]. Not modelled: `reset_wifi_networks` (the Wi-Fi config reload
 /// `0x5d53ec`, refused). Inferred: WakeUp runs even when the device is not in standby (the
@@ -499,6 +510,17 @@ pub(super) fn update_general(
         return Ok(());
     } else if let Some(v) = u.gig_view_stomp_access_enabled {
         change(SettingId::GigViewAccess, Bool(v))
+    } else if let Some(mode) = u.midi_thru {
+        let on = match mode {
+            EnumValue::Known(MidiThruMode::Off) => false,
+            EnumValue::Known(MidiThruMode::On) => true,
+            // The current jack and saved setting support only Off and On.
+            EnumValue::Known(MidiThruMode::Merge) => {
+                return Err(refused(GENERAL, "MIDI Thru Merge"));
+            }
+            EnumValue::Unknown(_) => return Ok(()),
+        };
+        change(SettingId::MidiThru, Bool(on))
     } else {
         return Ok(());
     };

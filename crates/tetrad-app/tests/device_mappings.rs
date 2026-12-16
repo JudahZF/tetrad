@@ -134,6 +134,65 @@ fn note(device: &mut Device<Sim>, key: u8, on: bool) {
     midi(device, &[status, key, if on { 100 } else { 0 }]);
 }
 
+#[test]
+fn coros_preset_steps_stay_in_the_setlist_and_ignore_other_values() {
+    let specs = STOCK.specs();
+    let media = Media::new([
+        ("First", light_preset(&specs, 2)),
+        ("Second", light_preset(&specs, 3)),
+    ]);
+    let (mut device, _media) = boot(media, &MemFiles::default());
+    for (value, expected) in [(1, 1), (2, 1), (127, 1), (0, 0)] {
+        midi(&mut device, &[0xb0, 63, value]);
+        assert_eq!(
+            device.state().settings.settings().last_preset.preset_index,
+            expected
+        );
+    }
+}
+
+#[test]
+fn coros_row_commands_obey_the_output_route_and_yield_to_mappings() {
+    let (mut device, _media) = boot(media(), &MemFiles::default());
+    let param = |device: &Device<Sim>, site, index: usize| {
+        let current = device.state().current.as_ref().unwrap();
+        current.deployment.layout().instance(site).unwrap().params[index]
+            .at(current.deployment.scene())
+    };
+    let row = Row::new(0).unwrap();
+    let input = Site::InputControl(row);
+    let output = Site::OutputControl(row);
+    for (value, site, index, expected) in [
+        (4, input, 1, 1.0),
+        (5, input, 1, 0.0),
+        (95, output, 2, 1.0),
+        (94, output, 2, 0.0),
+        (109, output, 3, 1.0),
+        (110, output, 3, 1.0),
+        (100, output, 3, 0.0),
+    ] {
+        midi(&mut device, &[0xb0, 65, value]);
+        assert_eq!(param(&device, site, index), expected, "value {value}");
+    }
+    for cc in 66..=68 {
+        let row = Row::new(cc - 65).unwrap();
+        midi(&mut device, &[0xb0, cc, 0, cc, 99]);
+        assert_eq!(param(&device, Site::InputControl(row), 1), 1.0);
+        assert_eq!(param(&device, Site::OutputControl(row), 2), 0.0);
+    }
+    midi(&mut device, &[0xb0, 66, 30, 65, 20]);
+    assert!(!bypassed(&device));
+    midi(&mut device, &[0xb0, 65, 34]);
+    assert!(bypassed(&device));
+    midi(&mut device, &[0xb0, 65, 35]);
+    assert!(!bypassed(&device));
+
+    map(&mut device, Trigger::Midi(MidiInput::Cc(65)), gain_action());
+    midi(&mut device, &[0xb0, 65, 30]);
+    assert!(!bypassed(&device));
+    assert!((gain(&device) - 30.0 / 127.0).abs() < 0.01);
+}
+
 /// The full global flow: a stock-map CC is refused, LEARN takes a free CC, the CC selects a
 /// scene, and the mapping comes back from the global file after a restart.
 #[test]

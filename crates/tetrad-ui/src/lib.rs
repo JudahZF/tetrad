@@ -13,6 +13,7 @@ mod damage;
 mod draw;
 mod extensions;
 mod layout;
+mod main_menu;
 mod mappings;
 mod png;
 mod remote;
@@ -31,6 +32,9 @@ pub use control::*;
 pub use custom_mode::*;
 pub use damage::Renderer;
 pub use extensions::*;
+pub use main_menu::{
+    MAX_SHORTCUTS, MainMenuView, MenuCategory, MenuItem, Shortcuts, ShortcutsFull,
+};
 pub use mappings::*;
 pub use png::{PngColour, png};
 pub use remote::{RemoteRestore, RemoteView, ToastView};

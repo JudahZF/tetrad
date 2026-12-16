@@ -7,7 +7,7 @@ use std::path::Path;
 
 use tetrad_ui::*;
 
-const VIEWS: &str = "preset-grid|dir-filter|dir-folder-menu|dir-gain|numeric|params-tabs|params-bypassed|picker-pin|device-info|licences|licence|diagnostics|diag-dsp|diag-fs|diag-usb|support-file|dir-link|dir-media-delete|dir-media-remove|vd-overwrite|vd-delete|dir-category|dir-captures|dir-irs|dir-list|dir-multi|dir-menu|dir-search|dir-recent|favorites|saveas|savedest|copyscene|gigpreset|grid|scenes|gig|presets|draft|params|picker|media|menu|settings|wifi|updates|io|tuner|looper|looper-empty|tempo|capture|keyboard|block|routing|confirm|choice|stomp|diagram|groups|update-ready|update-confirm|update-install|backups|storage|process|ab|picker-amp|vd-presets|vd-menu|expression|media-capture|capture-tab2|capture-save|power|locked|volume|modes|modes-hybrid|modes-add|brightness|bypass|scene-bypass|factory|about|recovery|resetting|io-out|io-usb|io-ret|io-hp|global-eq|midi-out|midi-edit|assign|edit-stomp|notice|gate|exp-range|account|stomp-bar|nc2|nc2-lost|nc2-ab|eq-presets|eq-preset-menu|io-presets|splitter|nc2-saved|pattern|pattern-2|cab|cab-2|cab-missing|restoring|eq|eq-out|eq-type|geq|geq-2|ir|ir-2|nc|nc-missing|dsp-error|synth-filter|parallax-expanded|mini-midi|storage-quarantine|dir-cloud|dir-cloud-empty|cloud-offline|whats-new|backup-name|backup-menu|paste-option|paste-bar|dir-cloud-multi|preset-metadata|upload-overwrite|capture-overwrite|capture-upload-overwrite|upload-failed|upload-done|add-to-grid|dir-media-edit|dir-ir-exists|download-setlist|download-option|upload-status|upload-batch|upload-batch-ask|details|dir-cloud-ir-multi|cpu-status|eq-off|eq-gate-off|extensions|ext-empty|ext-detail|ext-blocks|ext-detail-mid|ext-detail-end|ext-fault|ext-app|ext-settings|ext-remove|ext-sources|ext-trust|map-menu|map-list|map-global|map-detail|map-learn|map-send|map-actions|map-block|map-toggle|map-values|appearance|remote|remote-menu|boot-selector|bluetooth|midi-pedals|midi-pedal-pick|midi-pedal-edit|midi-pedal-list|custom-gig|custom-edit|custom-action|custom-midi-toggle|custom-values|custom-actions|custom-copy|custom-preset|custom-picker|picker-ext|picker-hidden";
+const VIEWS: &str = "preset-grid|dir-filter|dir-folder-menu|dir-gain|numeric|params-tabs|params-bypassed|picker-pin|device-info|licences|licence|diagnostics|diag-dsp|diag-fs|diag-usb|support-file|dir-link|dir-media-delete|dir-media-remove|vd-overwrite|vd-delete|dir-category|dir-captures|dir-irs|dir-list|dir-multi|dir-menu|dir-search|dir-recent|favorites|saveas|savedest|copyscene|gigpreset|grid|scenes|gig|presets|draft|params|picker|media|menu|menu-shortcuts|settings|wifi|updates|io|tuner|looper|looper-empty|tempo|capture|keyboard|block|routing|confirm|choice|stomp|diagram|groups|update-ready|update-confirm|update-install|backups|storage|process|ab|picker-amp|vd-presets|vd-menu|expression|media-capture|capture-tab2|capture-save|power|locked|volume|modes|modes-hybrid|modes-add|brightness|bypass|scene-bypass|factory|about|recovery|resetting|io-out|io-usb|io-midi|io-ret|io-hp|global-eq|midi-out|midi-edit|midi-relative|assign|edit-stomp|notice|gate|exp-range|account|stomp-bar|nc2|nc2-lost|nc2-ab|eq-presets|eq-preset-menu|io-presets|splitter|nc2-saved|pattern|pattern-2|cab|cab-2|cab-missing|restoring|eq|eq-out|eq-type|geq|geq-2|ir|ir-2|nc|nc-missing|dsp-error|synth-filter|parallax-expanded|mini-midi|storage-quarantine|dir-cloud|dir-cloud-empty|cloud-offline|whats-new|backup-name|backup-menu|paste-option|paste-bar|dir-cloud-multi|preset-metadata|upload-overwrite|capture-overwrite|capture-upload-overwrite|upload-failed|upload-done|add-to-grid|dir-media-edit|dir-ir-exists|download-setlist|download-option|upload-status|upload-batch|upload-batch-ask|details|dir-cloud-ir-multi|cpu-status|eq-off|eq-gate-off|extensions|ext-empty|ext-detail|ext-blocks|ext-detail-mid|ext-detail-end|ext-fault|ext-app|ext-settings|ext-remove|ext-sources|ext-trust|map-menu|map-list|map-global|map-detail|map-learn|map-send|map-actions|map-block|map-toggle|map-values|appearance|remote|remote-menu|boot-selector|bluetooth|midi-pedals|midi-pedal-pick|midi-pedal-edit|midi-pedal-list|custom-gig|custom-edit|custom-action|custom-midi-toggle|custom-values|custom-actions|custom-copy|custom-preset|custom-picker|picker-ext|picker-hidden";
 
 fn fixture() -> Result<UiSnapshot, UiError> {
     let mut s = UiSnapshot {
@@ -450,23 +450,12 @@ fn gig_colours(snapshot: &mut UiSnapshot) {
     }
 }
 
-/// Activates a menu item; the ⋮ menu scrolls (stock 4.1.0), so items below its fold need
-/// a drag first.
+/// A Main Menu item: its category first, as a user does.
 fn menu_item(ui: &mut UiState, action: MenuAction) {
-    let control = Control::Menu(action);
-    for _ in 0..3 {
-        if ui
-            .hit_regions()
-            .iter()
-            .any(|region| region.control == control)
-        {
-            break;
-        }
-        ui.handle_input(InputEvent::PointerDown { x: 600, y: 400 });
-        ui.handle_input(InputEvent::PointerMove { x: 600, y: 40 });
-        ui.handle_input(InputEvent::PointerUp { x: 600, y: 40 });
+    if let Some(item) = MenuItem::from_action(action) {
+        ui.handle_input(InputEvent::Activate(Control::MenuCategory(item.category())));
     }
-    ui.handle_input(InputEvent::Activate(control));
+    ui.handle_input(InputEvent::Activate(Control::Menu(action)));
 }
 
 /// The README images: file name in `docs/images/` and view. `boot-selector` is added.
@@ -631,6 +620,13 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
     }
     if view == "boot-selector" {
         snapshot.boot_selector = Some(true);
+    }
+    if view == "menu-shortcuts" {
+        snapshot.main_menu = MainMenuView {
+            category: MenuCategory::System,
+            shortcuts: Shortcuts::new(MenuItem::ALL.into_iter().rev()),
+        };
+        snapshot.updater.available_version = Some("4.2.0".into());
     }
     // Settings → MIDI Pedals, and the editor naming what a message does.
     if view.starts_with("midi-pedal") {
@@ -1962,7 +1958,7 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
                 Control::Param(ParamControl::Knob(KnobIndex::new(0)?)),
             );
         }
-        "menu" | "remote-menu" => {
+        "menu" | "remote-menu" | "menu-shortcuts" => {
             activate(&mut ui, Control::OpenMainMenu);
         }
         "settings" => {
@@ -2358,10 +2354,11 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
                 activate(&mut ui, Control::Dialog(DialogButton::Primary));
             }
         }
-        "io-out" | "io-usb" | "io-ret" => {
+        "io-out" | "io-usb" | "io-midi" | "io-ret" => {
             ui.show(Screen::Io(match view {
                 "io-out" => IoTab::Out12,
                 "io-usb" => IoTab::Usb,
+                "io-midi" => IoTab::Midi,
                 _ => IoTab::Return,
             }));
         }
@@ -2412,6 +2409,18 @@ fn render(view: &str, mut snapshot: UiSnapshot) -> Result<Frame, Box<dyn Error>>
             ui.show(Screen::Io(IoTab::Input1));
             let open = SettingsPresetControl::Open(SettingsPresetPage::Io);
             activate(&mut ui, Control::SettingsPreset(open));
+        }
+        "midi-relative" => {
+            let mut snapshot = ui.snapshot().clone();
+            snapshot.preset_midi.footswitches[0] = vec![MidiOutMessage {
+                kind: MidiMessageKind::CcRelative,
+                channel: 3,
+                values: [Some(21), None, None],
+            }];
+            ui.set_snapshot(snapshot)?;
+            ui.show(Screen::MidiOut);
+            let target = MidiOutTarget::Footswitch(Footswitch::A);
+            activate(&mut ui, Control::MidiOut(MidiOutControl::Target(target)));
         }
         "midi-out" | "midi-edit" => {
             ui.show(Screen::MidiOut);

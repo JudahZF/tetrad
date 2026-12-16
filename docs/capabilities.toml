@@ -13,6 +13,7 @@ coros = ["4.1.0", "4.1.1"]
 id = "firmware_profiles"
 what = "Identifies the stock CorOS build by file hashes. On a build without a profile, the unit starts stock CorOS."
 tested = "unit"
+gaps = "No CorOS 4.2.0 profile. See docs/coros-4.2.md."
 
 [[capability]]
 id = "dsp"
@@ -29,6 +30,7 @@ tested = "unit"
 id = "touch_ui"
 what = "The 800x480 touch UI: Grid, Gig and Stomp views, preset and capture browsers, block editors, settings, dialogs and keypads."
 tested = "unit"
+gaps = "The full-screen Main Menu and shortcuts have host tests only."
 
 [[capability]]
 id = "performance"
@@ -40,13 +42,13 @@ gaps = "The panel controls were not tested one by one."
 id = "midi"
 what = "DIN and USB MIDI in and out, program changes, MIDI clock and Preset MIDI Out."
 tested = "unit"
-gaps = "DIN MIDI is tested on the host only."
+gaps = "DIN MIDI, CorOS 4.2 commands and rotary CC output have host tests only."
 
 [[capability]]
 id = "cortex_control"
 what = "The USB link to Cortex Control: settings, Global EQ, meters, file browser, model presets, backups, the USB CorOS updater and cloud forwarding."
 tested = "unit"
-gaps = "Gain calibration and the log request are refused. Capture over Cortex Control is not tested."
+gaps = "Gain calibration and the log request are refused. Capture over Cortex Control is not tested. The 4.2 settings layout has host tests only."
 
 [[capability]]
 id = "usb_link"

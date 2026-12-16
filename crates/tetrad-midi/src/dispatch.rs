@@ -45,7 +45,7 @@ pub enum LooperButton {
 /// (`0x00514114` → `LooperDriver::handleMidiController` `0x0055d1bc`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum LooperControl {
-    /// CC#48: values below 64 open the Looper X editor, 64..=127 close it.
+    /// CC#48 (CorOS 4.2): 0..=63 close the Looper X editor, 64..=127 open it.
     Editor { open: bool },
     /// CC#49..=56. Stock runs the action only when the looper logic enables
     /// that button (`0x00612318`). `pressed` is `value >= 64` (inferred use).
@@ -223,7 +223,7 @@ impl DispatchState {
             46 => MidiAction::GigView(high),
             47 if v <= 2 => MidiAction::ModeSlot(v),
             64 if port == MidiPort::Dsp => MidiAction::FootswitchPage(u8::from(high)),
-            48 => MidiAction::Looper(LooperControl::Editor { open: !high }),
+            48 => MidiAction::Looper(LooperControl::Editor { open: high }),
             cc @ 49..=56 => MidiAction::Looper(LooperControl::Button {
                 button: [
                     LooperButton::Duplicate,
@@ -252,10 +252,10 @@ impl DispatchState {
     }
 }
 
-/// The controllers the stock MIDI map uses on the native channel: bank and setlist select,
+/// The fixed CorOS 4.1 controllers on the native channel: bank and setlist select,
 /// expression, stomps, scenes, tempo, tuner, Gig View, modes, Looper X, the ignore-duplicate-PC
 /// switch, the mini's footswitch page and the block all-notes-off pair. Owned mappings use only
-/// the others.
+/// the others. CC#63 and #65–68 have overridable 4.2 defaults in the app.
 pub fn is_stock_controller(controller: u8) -> bool {
     matches!(controller, 0..=2 | 32 | 35..=62 | 64 | 120 | 123)
 }
@@ -315,7 +315,7 @@ mod tests {
         ));
     }
 
-    /// Fixed CC map edges: scene/mode bounds, inverted CC#48, looper button
+    /// Fixed CC map edges: scene/mode bounds, CC#48 polarity, looper button
     /// order, tap tempo range and clamp.
     #[test]
     fn fixed_cc_map() {
@@ -326,10 +326,12 @@ mod tests {
         assert_eq!(cc(43, 8, 0.0), None);
         assert_eq!(cc(47, 3, 0.0), None);
         assert_eq!(cc(42, 0, 0.0), Some(MidiAction::Footswitch { stomp: 7 }));
-        assert_eq!(
-            cc(48, 0, 0.0),
-            Some(MidiAction::Looper(LooperControl::Editor { open: true }))
-        );
+        for (value, open) in [(0, false), (63, false), (64, true), (127, true)] {
+            assert_eq!(
+                cc(48, value, 0.0),
+                Some(MidiAction::Looper(LooperControl::Editor { open }))
+            );
+        }
         assert_eq!(
             cc(53, 127, 0.0),
             Some(MidiAction::Looper(LooperControl::Button {

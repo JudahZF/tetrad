@@ -14,16 +14,13 @@ fn center(ui: &UiState, control: Control) -> (i32, i32) {
 }
 
 pub(crate) fn activate(ui: &mut UiState, control: Control) -> Vec<UiCommand> {
-    // The ⋮ menu shows seven rows (stock 4.1.0): scroll it, as a user does, until the item shows.
-    for _ in 0..3 {
-        let shown = (ui.hit_regions().iter()).any(|region| region.control == control);
-        let menu = Some(crate::state::Overlay::Menu(crate::state::MenuKind::Main));
-        if shown || !matches!(control, Control::Menu(_)) || ui.overlay != menu {
-            break;
-        }
-        ui.handle_input(InputEvent::PointerDown { x: 600, y: 400 });
-        ui.handle_input(InputEvent::PointerMove { x: 600, y: 160 });
-        ui.handle_input(InputEvent::PointerUp { x: 600, y: 160 });
+    // The Main Menu shows one category: open the item's category first, as a user does.
+    let menu = Some(crate::state::Overlay::Menu(crate::state::MenuKind::Main));
+    if let Control::Menu(action) = control
+        && ui.overlay == menu
+        && let Some(item) = MenuItem::from_action(action)
+    {
+        ui.handle_input(InputEvent::Activate(Control::MenuCategory(item.category())));
     }
     ui.handle_input(InputEvent::Activate(control))
 }
@@ -439,42 +436,44 @@ fn every_screen_has_disjoint_in_frame_touch_targets() {
     }
 }
 
-/// Recovered stock labels and order: main menu (`0x3badd4`) and settings
-/// menu (`0x791ac`).
+/// The 4.2 categories and stock settings pages.
 #[test]
-fn menus_use_stock_labels_in_stock_order() {
+fn menu_categories_show_their_actions() {
     let mut ui = ui_with(rich());
     activate(&mut ui, Control::OpenMainMenu);
-    // The list scrolls (seven rows show): collect the labels across three scrolls.
-    let mut labels: Vec<String> = Vec::new();
-    for _ in 0..4 {
+    let mut labels = Vec::new();
+    for category in MenuCategory::ALL {
+        activate(&mut ui, Control::MenuCategory(category));
         for region in ui.hit_regions() {
-            if matches!(region.control, Control::Menu(_)) && !labels.contains(&region.label) {
+            if matches!(region.control, Control::Menu(_)) {
                 labels.push(region.label);
             }
         }
-        drag(&mut ui, (600, 400), (600, 160));
     }
-    // Stock 4.1.0 has no I/O Settings or Looper X row (seen on the QC, 2026-10-15). Tetrad
-    // shows Mappings in place of Preset MIDI Out.
     assert_eq!(
         labels,
         [
             "Create New",
             "Save as...",
             "Edit Details",
-            "Copy Scene A",
-            "Swap Scene A",
-            "Mappings and MIDI Out",
             // The runtime label (`0x003bb9a0`, `0xa35818`), not the populate default.
             "Add to favorites",
             "Delete Preset",
-            // Stock 4.1.0 QUAD CORTEX section (seen on the QC, 2026-10-15).
+            "Copy Scene A",
+            "Swap Scene A",
+            "Mappings and MIDI Out",
             "New Neural Capture",
             "Modes Configuration",
             "Tempo",
             "CPU Monitor",
+            "I/O Settings",
+            "Tuner",
+            "Gig View",
             "Settings",
+            "Connection",
+            "Backups",
+            "CorOS Updates",
+            "Tetrad Updates",
         ]
     );
     activate(&mut ui, Control::Menu(MenuAction::Settings));
@@ -2614,8 +2613,6 @@ fn tempo_knob_drag_nudges_the_tempo() {
     assert!(tap(&mut ui, from.0, from.1).is_empty());
 }
 
-/// While Remote runs and its "Show PIN in menu" switch is on, the first row of the ⋮ menu is
-/// "Remote #<PIN>" and a tap opens Remote's Settings page; otherwise the menu is the stock one.
 /// The QR code on the Remote page: it shows only while Remote runs on Wi-Fi, and its dark
 /// modules on the screen are the modules of the page address with the PIN after the `#`.
 #[test]
@@ -2661,25 +2658,131 @@ fn the_remote_page_draws_a_qr_code_of_the_address_and_pin() {
     assert_eq!(drawn, expected);
 }
 
+/// CorOS 4.2.0: the Main Menu fills the screen and opens on the stored category. A category tap
+/// shows at once and asks the application to store it; a new stored value replaces it.
+#[test]
+fn main_menu_opens_on_the_last_category() {
+    let shown = |ui: &UiState, action| {
+        (ui.hit_regions().iter()).any(|region| region.control == Control::Menu(action))
+    };
+    let mut snapshot = rich();
+    snapshot.main_menu.category = MenuCategory::General;
+    let mut ui = ui_with(snapshot.clone());
+    ui.apply(Control::OpenMainMenu);
+    assert!(shown(&ui, MenuAction::Tempo));
+    assert!(!shown(&ui, MenuAction::CreateNew));
+    // Full screen: no Grid control takes a touch under it.
+    assert!((ui.hit_regions().iter()).all(|region| !matches!(
+        region.control,
+        Control::SelectCell(_) | Control::SelectScene(_) | Control::OpenMainMenu
+    )));
+
+    let system = MainMenuView {
+        category: MenuCategory::System,
+        ..MainMenuView::default()
+    };
+    assert_eq!(
+        activate(&mut ui, Control::MenuCategory(MenuCategory::System)),
+        vec![UiCommand::SetMainMenu(system)]
+    );
+    assert!(activate(&mut ui, Control::MenuCategory(MenuCategory::System)).is_empty());
+    ui.handle_input(InputEvent::Back);
+    assert!(!ui.overlay_open());
+    ui.apply(Control::OpenMainMenu);
+    assert!(
+        shown(&ui, MenuAction::Settings),
+        "reopens where it was left"
+    );
+
+    snapshot.main_menu.category = MenuCategory::Preset;
+    ui.set_snapshot(snapshot).unwrap();
+    assert!(shown(&ui, MenuAction::CreateNew), "a stored change wins");
+}
+
+/// CorOS 4.2.0: a hold on an item pins it as a shortcut (up to nine), a hold on a shortcut
+/// removes it, and a tap on a shortcut runs its item. The hold's release runs nothing.
+#[test]
+fn main_menu_holds_pin_and_unpin_shortcuts() {
+    let mut now = 0;
+    let mut hold = |ui: &mut UiState, control: Control| {
+        let (x, y) = center(ui, control);
+        ui.handle_input(InputEvent::PointerDown { x, y });
+        now += 1_000;
+        let commands = ui.handle_input(InputEvent::Tick { now_ms: now });
+        assert!(ui.handle_input(InputEvent::PointerUp { x, y }).is_empty());
+        commands
+    };
+    let pinned = |items: &[MenuItem]| {
+        vec![UiCommand::SetMainMenu(MainMenuView {
+            category: MenuCategory::Preset,
+            shortcuts: Shortcuts::new(items.iter().copied()),
+        })]
+    };
+    let tile = Control::MenuShortcut(MenuItem::CreateNew);
+    let mut ui = ui_with(rich());
+    ui.apply(Control::OpenMainMenu);
+    let create = Control::Menu(MenuAction::CreateNew);
+    assert_eq!(hold(&mut ui, create), pinned(&[MenuItem::CreateNew]));
+    assert_eq!(
+        activate(&mut ui, tile),
+        vec![UiCommand::CreatePreset],
+        "a tap runs it"
+    );
+    assert!(!ui.overlay_open());
+    ui.apply(Control::OpenMainMenu);
+    assert_eq!(hold(&mut ui, tile), pinned(&[]));
+    assert!((ui.hit_regions().iter()).all(|region| region.control != tile));
+
+    // Nine shortcuts: a tenth hold changes nothing and says why.
+    let mut snapshot = rich();
+    snapshot.main_menu.shortcuts = Shortcuts::new(MenuItem::ALL);
+    let mut ui = ui_with(snapshot.clone());
+    ui.apply(Control::OpenMainMenu);
+    ui.apply(Control::MenuCategory(MenuCategory::System));
+    assert!(hold(&mut ui, Control::Menu(MenuAction::Settings)).is_empty());
+    let toast = ui.toast.as_ref().map(|toast| toast.text.as_str());
+    assert!(
+        toast.is_some_and(|text| text.starts_with("9 shortcuts")),
+        "{toast:?}"
+    );
+
+    // A shortcut that cannot run now (a read-only preset cannot be deleted) does nothing on a
+    // tap, and a hold still removes it.
+    snapshot.preset_read_only = true;
+    snapshot.main_menu.shortcuts = Shortcuts::new([MenuItem::DeletePreset]);
+    let mut ui = ui_with(snapshot);
+    ui.apply(Control::OpenMainMenu);
+    let delete = Control::MenuShortcut(MenuItem::DeletePreset);
+    assert!(activate(&mut ui, delete).is_empty());
+    assert_eq!(
+        ui.overlay,
+        Some(crate::state::Overlay::Menu(crate::state::MenuKind::Main))
+    );
+    assert_eq!(hold(&mut ui, delete), pinned(&[]));
+}
+
+/// While Remote runs and its "Show PIN in menu" switch is on, the Main Menu's title row shows
+/// "Remote #<PIN>" and a tap opens Remote's Settings page; otherwise there is no PIN.
 #[test]
 fn the_menu_shows_the_remote_pin_when_its_switch_is_on() {
+    // The PIN shows in the menu's title row, whatever the category.
     let first_row = |ui: &UiState| {
         ui.layout()
             .items
             .iter()
-            .find(|item| item.label.starts_with("Remote #") || item.label == "FILE")
+            .find(|item| item.label.starts_with("Remote #"))
             .map(|item| item.label.clone())
     };
     let mut ui = ui_with(rich());
     ui.apply(Control::OpenMainMenu);
-    assert_eq!(first_row(&ui).as_deref(), Some("FILE"));
+    assert_eq!(first_row(&ui), None);
 
     let mut snapshot = rich();
     snapshot.remote.enabled = true;
     snapshot.remote.pin = Some("4821".into());
     let mut ui = ui_with(snapshot.clone());
     ui.apply(Control::OpenMainMenu);
-    assert_eq!(first_row(&ui).as_deref(), Some("FILE"), "the switch is off");
+    assert_eq!(first_row(&ui), None, "the switch is off");
 
     snapshot.remote.pin_in_menu = true;
     let mut ui = ui_with(snapshot);
@@ -2726,11 +2829,11 @@ fn available_update_dots_the_menu_and_settings() {
     let mut snapshot = rich();
     let mut ui = ui_with(snapshot.clone());
     ui.apply(Control::OpenMainMenu);
-    drag(&mut ui, (600, 400), (600, 40));
-    drag(&mut ui, (600, 400), (600, 40));
     assert_eq!(green_dots(&ui), 0);
     snapshot.updater.available_version = Some("4.1.1".into());
     ui.set_snapshot(snapshot.clone()).unwrap();
+    assert_eq!(green_dots(&ui), 2);
+    activate(&mut ui, Control::MenuCategory(MenuCategory::System));
     assert_eq!(green_dots(&ui), 2);
     for page in [SettingsPage::MyAccount, SettingsPage::Connection] {
         let mut ui = ui_with(snapshot.clone());
