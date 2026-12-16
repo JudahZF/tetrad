@@ -5,7 +5,7 @@
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RemoteView {
     pub enabled: bool,
-    /// The second switch: while Remote runs, the first row of the ⋮ menu shows the PIN.
+    /// The second switch: while Remote runs, the Main Menu's title row shows the PIN.
     pub pin_in_menu: bool,
     /// The page address (`http://<ip>`) while the unit has a Wi-Fi lease.
     pub address: Option<String>,

@@ -9,8 +9,9 @@ use crate::codecs::{
     ShowGigViewMessage, UndoRedoMessage, VersionMessage,
 };
 use crate::device::{
-    DeviceModel, GridMoved, IoCommand, MeterTarget, ModeCommand, Reply, TunerCommand, UndoRedoStep,
-    VersionExchange, confirmation_response, control_version_is_older, mask_version,
+    DeviceModel, GridMoved, IoCommand, MIN_CONTROL_VERSION, MeterTarget, ModeCommand, Reply,
+    TunerCommand, UndoRedoStep, VersionExchange, confirmation_response, control_version_is_older,
+    mask_version,
 };
 use crate::scene;
 use crate::session::SessionEvent;
@@ -164,9 +165,14 @@ pub(super) fn receive(
             UPDATE => Ok(model.update_midi_settings(&message)?),
             _ => ctx.ignored(T::MIDISettings, message.action),
         },
-        // `0x163274`: UPDATE applies each present field; READ sends all.
-        M::GeneralSettings(message) => match action(message.action) {
-            UPDATE => Ok(model.update_general_settings(&message)?),
+        // `0x163274`: UPDATE applies the first supported field. READ sends all.
+        M::GeneralSettings(mut message) => match action(message.action) {
+            UPDATE => {
+                if !ctx.state.control_42 {
+                    message.midi_thru = None;
+                }
+                Ok(model.update_general_settings(&message)?)
+            }
             READ => ctx.send(updated(model.general_settings()?, |m| &mut m.action)),
             _ => ctx.ignored(T::GeneralSettings, message.action),
         },
@@ -750,7 +756,8 @@ fn version(
                 .cortex_control_version
                 .as_deref()
                 .unwrap_or_default();
-            if control_version_is_older(version) {
+            ctx.state.control_42 = !control_version_is_older(version, [4, 2, 0]);
+            if control_version_is_older(version, MIN_CONTROL_VERSION) {
                 ctx.outbox.send_direct(ControlMessage::from(
                     crate::codecs::GenericErrorMessage {
                         request_id: request.request_id,

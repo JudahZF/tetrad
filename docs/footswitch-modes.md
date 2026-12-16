@@ -72,7 +72,7 @@ Open the editor with **EDIT** in Gig View, or with the **Footswitches** row of t
    | Page | The next page, the previous page or page 1 to 4. The pages wrap. |
    | BLOCKS → a block → Bypass | Turns the block on or off: **Toggle**, **Momentary** (only while the switch is down) or **Set** (always on, or always off). |
    | BLOCKS → a block → a parameter | **Set** a value, **Toggle** between A and B (with an optional **Fade** time), **Momentary** (the value while the switch is down) or **Step** (move the value on each press). Values show in the parameter's own units. |
-   | MIDI OUT → Send MIDI | Sends up to 12 messages (CC, CC Toggle or PC). Tap **Edit messages**. In **Toggle**, it sends list A, then list B on the next press (see [Send MIDI Toggle](#send-midi-toggle)). |
+   | MIDI OUT → Send MIDI | Up to 12 messages (CC Absolute, CC Toggle, CC Relative or PC). Tap **Edit messages**. In **Toggle**, it sends list A, then list B on the next press (see [Send MIDI Toggle](#send-midi-toggle)). |
    | EXTENSIONS → Commands | Runs a command of a running extension. |
 
 5. **Mode**: how the press drives the action, as on the Mappings page. A block bypass, the Tuner
@@ -127,6 +127,7 @@ off, or to go between two presets of a synth.
   messages: A has each CC at its MAX VALUE, B at its MIN VALUE.
 - A Send MIDI Toggle is Tetrad data. The stock Send MIDI of A–H on page 1 of THIS PRESET is
   the preset's Preset MIDI Out list. It stays On press, and its CC Toggle messages still work.
+  [CC Relative](mappings.md#send-relative-cc) uses a turn of A–H on the playing page.
   When it is the first action of the switch, its tile also shows their state.
 
 A parameter in Toggle has three values: **A**, **B** and **Fade**. Tap **Values** to set them.

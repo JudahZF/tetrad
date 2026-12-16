@@ -1822,11 +1822,12 @@ pub enum MidiOutTarget {
 pub enum MidiMessageKind {
     Cc,
     CcToggle,
+    CcRelative,
     Pc,
 }
 
 /// One Preset MIDI Out message. `values` by kind: CC → CC#, VALUE; CC Toggle → CC#,
-/// MIN VALUE, MAX VALUE; PC → BANK CC#0, BANK CC#32, PROGRAM#. `None` leaves a part out
+/// MIN VALUE, MAX VALUE; CC Relative → CC#; PC → BANK CC#0, BANK CC#32, PROGRAM#. `None` leaves a part out
 /// (stock `u32::MAX`, PC banks only).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MidiOutMessage {
@@ -2133,6 +2134,8 @@ pub struct UiSnapshot {
     pub remote: crate::RemoteView,
     /// Bluetooth page (`crate::bluetooth`).
     pub bluetooth: crate::BluetoothView,
+    /// The Main Menu's stored category and shortcuts (`crate::main_menu`).
+    pub main_menu: crate::MainMenuView,
     /// Settings › Tetrad › Boot Selector: the launcher shows the boot selector. `None` until
     /// the application read it, or when it could not.
     pub boot_selector: Option<bool>,
@@ -2362,6 +2365,7 @@ impl Default for UiSnapshot {
             custom: None,
             remote: crate::RemoteView::default(),
             bluetooth: crate::BluetoothView::default(),
+            main_menu: crate::MainMenuView::default(),
             boot_selector: None,
             ssh: crate::SshView::default(),
             toast: None,

@@ -70,7 +70,7 @@ pub struct Remote {
     /// The switch, as saved. It stays on when the port does not open, so the next boot (or
     /// the switch turned off and on) tries again.
     enabled: bool,
-    /// The PIN shows as the first row of the ⋮ menu while the server runs.
+    /// The PIN shows in the Main Menu's title row while the server runs.
     pin_in_menu: bool,
     /// `Some` while the server runs.
     pin: Option<String>,

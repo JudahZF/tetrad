@@ -400,7 +400,7 @@ impl Mappings {
 
     // ---- triggers ------------------------------------------------------------------------
 
-    /// A native-channel MIDI message the stock map gives no job (`MidiOutput::Unclaimed`).
+    /// A native-channel MIDI message outside the fixed 4.1 map (`MidiOutput::Unclaimed`).
     pub fn on_midi(&mut self, message: &MidiMessage, state: &State, now: Duration) -> Step {
         self.sync(state);
         let (trigger, input) = match *message {
@@ -425,6 +425,19 @@ impl Mappings {
             }
             _ => return Step::default(),
         };
+        if let (StoredTrigger::Cc { controller }, Some(value)) = (&trigger, input)
+            && matches!(*controller, 63 | 65..=68)
+            && self.learning.is_none()
+            && !self.mapped(&trigger)
+        {
+            return Step {
+                effects: super::midi::unmapped_cc(state, *controller, value)
+                    .map(Effect::Action)
+                    .into_iter()
+                    .collect(),
+                save_global: None,
+            };
+        }
         let input = match input {
             Some(value) => self.level(&trigger, value, now),
             None => Input::Press,
@@ -1917,6 +1930,7 @@ pub(super) fn message_text(message: &MidiOutMessage) -> String {
     let value = |index: usize| message.values[index].map_or_else(|| "-".into(), |v| v.to_string());
     match message.kind {
         MidiMessageKind::Cc => format!("CC {} = {} · Ch {}", value(0), value(1), message.channel),
+        MidiMessageKind::CcRelative => format!("CC {} relative · Ch {}", value(0), message.channel),
         MidiMessageKind::CcToggle => format!("CC {} toggle · Ch {}", value(0), message.channel),
         MidiMessageKind::Pc => format!("PC {} · Ch {}", value(2), message.channel),
     }

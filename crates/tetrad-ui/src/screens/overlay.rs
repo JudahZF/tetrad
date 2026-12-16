@@ -39,7 +39,7 @@ pub(super) fn layout(ui: &UiState, l: &mut Layout) {
             l.overlay();
         }
         match overlay {
-            Overlay::Menu(MenuKind::Main) => main_menu(ui, l, anchor),
+            Overlay::Menu(MenuKind::Main) => super::main_menu::layout(ui, l),
             Overlay::Menu(kind) => popup(ui, l, kind, anchor),
             Overlay::Confirm(Confirm::DownloadUpdate) => super::updater::download_confirm(ui, l),
             Overlay::Confirm(Confirm::InstallUpdate) => super::updater::install_confirm(ui, l),
@@ -162,7 +162,6 @@ fn trigger(overlay: &Overlay) -> Option<Control> {
         Overlay::Choice(ChoicePurpose::Parameter { from, .. }) => *from,
         // The ⋮ menu's grey veil instead of the scrim.
         Overlay::MappingActions(_) => Control::Mapping(MappingControl::Actions),
-        Overlay::Menu(MenuKind::Main) => Control::OpenMainMenu,
         Overlay::Confirm(Confirm::AbortCapture) => Control::Capture(CaptureRequest::Abort),
         Overlay::Menu(MenuKind::Block(position)) => Control::SelectCell(*position),
         Overlay::Menu(MenuKind::Port { row, output }) => Control::Port {
@@ -280,170 +279,6 @@ fn scene_draft(ui: &UiState, l: &mut Layout, draft: &crate::state::SceneDraft) {
         "SAVE",
         ButtonStyle::Primary,
     );
-}
-
-fn main_menu(ui: &UiState, l: &mut Layout, _anchor: Option<Rect>) {
-    let p = l.palette;
-    let s = &ui.snapshot;
-    // `0x003bbb90`: without a file, Save as, Edit Details, favorites and Delete are grey.
-    let loaded = s.preset_id.is_some() && s.preset_file;
-    // (O) A read-only file (Factory Presets) cannot be renamed or deleted; Save as copies it.
-    let writable = loaded && !s.preset_read_only;
-    let scene = s.selected_scene.letter();
-    let idle = !s.bank_preview_active;
-    let item = |action, label: String, icon, enabled| MenuRow::Item(action, label, icon, enabled);
-    let mut rows = vec![
-        MenuRow::Header("FILE"),
-        item(
-            MenuAction::CreateNew,
-            "Create New".into(),
-            Icon::Spark,
-            true,
-        ),
-        item(
-            MenuAction::SaveAs,
-            "Save as...".into(),
-            Icon::SaveArrow,
-            loaded,
-        ),
-        item(
-            MenuAction::EditDetails,
-            "Edit Details".into(),
-            Icon::Edit,
-            writable,
-        ),
-        item(
-            MenuAction::CopyScene,
-            format!("Copy Scene {scene}"),
-            Icon::Copy,
-            idle,
-        ),
-        item(
-            MenuAction::SwapScene,
-            format!("Swap Scene {scene}"),
-            Icon::Swap,
-            idle,
-        ),
-        // Owned (Tetrad): Mappings in place of stock Preset MIDI Out. The label names MIDI Out
-        // so that a stock user finds it.
-        item(
-            MenuAction::Mappings,
-            "Mappings and MIDI Out".into(),
-            Icon::Midi,
-            true,
-        ),
-        item(
-            MenuAction::ToggleFavorite,
-            if s.favorite {
-                "In your favorites"
-            } else {
-                "Add to favorites"
-            }
-            .into(),
-            Icon::Star,
-            loaded,
-        ),
-        item(
-            MenuAction::DeletePreset,
-            "Delete Preset".into(),
-            Icon::TrashCross,
-            writable,
-        ),
-        MenuRow::Header("QUAD CORTEX"),
-        item(
-            MenuAction::NewNeuralCapture,
-            "New Neural Capture".into(),
-            Icon::NeuralCaptureMenu,
-            true,
-        ),
-        item(
-            MenuAction::ModesConfiguration,
-            "Modes Configuration".into(),
-            Icon::Footswitch,
-            true,
-        ),
-        item(MenuAction::Tempo, "Tempo".into(), Icon::Metronome, true),
-        item(
-            MenuAction::CpuMonitor,
-            "CPU Monitor".into(),
-            Icon::Chip,
-            true,
-        ),
-        // Stock 4.1.0 ends here: I/O Settings opens by a swipe down on the Grid, Looper X by a
-        // tap on its block.
-        item(MenuAction::Settings, "Settings".into(), Icon::Gear, true),
-    ];
-    // Owned (Tetrad): while Remote runs and its "Show PIN in menu" switch is on, the PIN is the
-    // first row of the menu, so that it shows as soon as the menu opens. A tap opens
-    // Settings → Tetrad → Remote.
-    if let Some(pin) = s.remote.pin.as_ref().filter(|_| s.remote.pin_in_menu) {
-        rows.insert(
-            0,
-            item(
-                MenuAction::Remote,
-                format!("Remote #{pin}"),
-                Icon::Wifi,
-                true,
-            ),
-        );
-    }
-    // Stock 4.1.0 ⋮ menu (seen on the QC, 2026-10-15): the grid dims, a 270 px #101010 list on
-    // the right from y 16 to 436 with 60 px rows, FILE / QUAD CORTEX section headers and a 2 px
-    // scroll thumb (seven rows show). An available update puts a 16 px green dot on Settings.
-    const ROW: u32 = 60;
-    let panel = Rect::new(472, 16, 270, 420);
-    let update = s.updater.available_version.is_some();
-    let (veil, alpha) = crate::layout::GREY_VEIL;
-    l.veil((p.tone(veil), alpha));
-    l.popover(panel);
-    l.panel(panel, p.tone(crate::widgets::PAGE), RADIUS, None);
-    let content = rows.len() as u32 * ROW;
-    let offset = ui.offset(ListId::Menu);
-    l.scroll(ListId::Menu, panel, content, offset, |l, top| {
-        for (index, row) in rows.iter().enumerate() {
-            let bounds = Rect::new(panel.x, top + (index as u32 * ROW) as i32, panel.width, ROW);
-            match row {
-                MenuRow::Header(title) => l.text(
-                    Rect::new(bounds.x + 16, bounds.y, bounds.width - 32, ROW),
-                    *title,
-                    CAPTION,
-                    p.text,
-                    Align::Left,
-                ),
-                MenuRow::Item(action, label, icon, enabled) => {
-                    l.control(
-                        bounds,
-                        Control::Menu(*action),
-                        *enabled,
-                        label.as_str(),
-                        Look::ListRow {
-                            icon: Some(*icon),
-                            value: if *action == MenuAction::CpuMonitor && ui.show_cpu {
-                                "On".into()
-                            } else {
-                                String::new()
-                            },
-                            selected: false,
-                            divider: false,
-                            menu: false,
-                            font: MEDIUM,
-                        },
-                    );
-                    if update && *action == MenuAction::Settings {
-                        let dot = Rect::new(bounds.right() - 43, bounds.y + 22, 16, 16);
-                        l.push(dot, "", Look::Dot { color: p.accent });
-                    }
-                }
-            }
-        }
-    });
-    super::scrollbar(l, panel, content, offset, 2);
-}
-
-/// One row of the ⋮ main menu.
-enum MenuRow {
-    Header(&'static str),
-    Item(MenuAction, String, Icon, bool),
 }
 
 /// Block, preset, port, backup and network menus: the stock contextual popover

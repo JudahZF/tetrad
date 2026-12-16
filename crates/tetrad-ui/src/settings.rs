@@ -933,14 +933,17 @@ impl SettingsPage {
                 ),
                 Setting(S::LatencyCompensation),
             ],
-            // Stock order (`_INIT_324`, `0x7cb78`); reload block `0xa3cb18`..`0xa3cbbc`.
+            // CorOS 4.2 groups the port settings by direction.
             Self::Midi => &[
+                Header("MIDI IN"),
                 Setting(S::MidiChannel),
-                Setting(S::MidiThru),
-                Setting(S::MidiOverUsb),
                 Setting(S::IgnoreDuplicatePc),
-                Setting(S::MidiClockOut),
                 Setting(S::MidiClockIn),
+                Header("MIDI OUT"),
+                Setting(S::MidiThru),
+                Setting(S::MidiClockOut),
+                Header("USB"),
+                Setting(S::MidiOverUsb),
                 Header("Preset and Scene Reload Behavior"),
                 Text(
                     "Enabling this feature will allow an active Preset or Scene to\nbe reloaded via its assigned footswitch.",
@@ -1175,7 +1178,18 @@ impl IoTab {
                 ],
                 &[],
             ],
-            Self::Midi => [&[Setting(S::MidiThru)], &[]],
+            Self::Midi => [
+                &[
+                    Setting(S::MidiChannel),
+                    Setting(S::IgnoreDuplicatePc),
+                    Setting(S::MidiClockIn),
+                ],
+                &[
+                    Setting(S::MidiThru),
+                    Setting(S::MidiOverUsb),
+                    Setting(S::MidiClockOut),
+                ],
+            ],
         }
     }
 }

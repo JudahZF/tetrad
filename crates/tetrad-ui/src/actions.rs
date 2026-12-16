@@ -77,10 +77,21 @@ impl UiState {
             Control::NextPresetPage => self.page = (self.page + 1).min(self.last_page()),
             Control::Back => return self.back(),
             Control::OpenMainMenu => {
-                self.reset_scroll(ListId::Menu);
                 self.overlay = Some(Overlay::Menu(MenuKind::Main));
             }
             Control::Menu(action) => return self.menu_action(action),
+            Control::MenuCategory(category) => {
+                if self.main_menu.category == category {
+                    return Vec::new();
+                }
+                self.main_menu.category = category;
+                return vec![UiCommand::SetMainMenu(self.main_menu.clone())];
+            }
+            Control::MenuShortcut(item) => {
+                if crate::screens::main_menu::item_enabled(snapshot, item) {
+                    return self.menu_action(item.action());
+                }
+            }
             // A preset without a file opens the name keyboard (`0x5ac544` → `0x5ac028`).
             Control::SavePreset if !snapshot.preset_file => {
                 self.open_keyboard(TextTarget::PresetSaveAs, String::new());
@@ -1236,6 +1247,13 @@ impl UiState {
         };
         let snapshot = &self.snapshot;
         match (kind, action) {
+            (MenuKind::Main, MenuAction::OpenPage(screen)) => {
+                return match screen {
+                    Screen::Settings(page) => self.setting(SettingControl::Page(page)),
+                    Screen::Io(tab) => self.setting(SettingControl::IoTab(tab)),
+                    _ => self.navigate(screen),
+                };
+            }
             (_, MenuAction::CreateNew) => return vec![UiCommand::CreatePreset],
             (_, MenuAction::SaveAs) => self.open_save_as(),
             (MenuKind::Main, MenuAction::EditDetails) => {

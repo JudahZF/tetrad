@@ -18,7 +18,7 @@ use tetrad_dsp_host::responses::Event as DspEvent;
 use tetrad_dsp_host::setup::DriverMidi;
 use tetrad_dsp_protocol::controls::{ControlRequest, UsbMidiDelivery};
 use tetrad_dsp_protocol::responses::ResponseType;
-use tetrad_engine::SceneIndex;
+use tetrad_engine::{Column, Row, SceneIndex, Site, Slot};
 use tetrad_hal::analog::Verification;
 use tetrad_hal::hal::Command as HalCommand;
 use tetrad_hal::node::Pedal;
@@ -605,6 +605,89 @@ fn route_action(action: MidiAction, state: &State, routed: &mut Routed) {
     }
 }
 
+/// (C) CorOS 4.2 manual §8: accelerated relative steps around 64. Only an
+/// unpressed footswitch turns its controller. Do not emit the neutral value.
+pub(super) fn relative_cc(
+    state: &State,
+    switch: u8,
+    channel: u8,
+    controller: u8,
+    delta: i32,
+) -> Option<MidiMessage> {
+    use tetrad_core::performance::{Footswitch, stomp::StompIndex};
+    use tetrad_midi::{Channel, U7};
+
+    let switch = Footswitch::of_stomp(StompIndex::new(u32::from(switch))?);
+    if delta == 0
+        || state.settings.settings().midi.thru
+        || state.performance.held & switch.physical().mask() != 0
+        || state.performance.footswitch.overlay.is_some()
+    {
+        return None;
+    }
+    Some(MidiMessage::ControlChange {
+        channel: Channel::from_number(u32::from(channel))?,
+        controller: U7::new(controller)?,
+        value: U7::new((64 + delta.clamp(-64, 63)) as u8)?,
+    })
+}
+
+/// (C) CorOS 4.2 manual §8. (O) These controllers were free in 4.1. A mapping
+/// or LEARN takes precedence, even if the mapping ignores this particular value.
+pub(super) fn unmapped_cc(state: &State, cc: u8, value: u8) -> Option<Action> {
+    if cc == 63 {
+        let step = match value {
+            0 => -1,
+            1 => 1,
+            _ => return None,
+        };
+        // (I) Wrap at the ends like the direct preset footswitches.
+        let index = tetrad_core::performance::footswitch::stepped_preset(
+            state.performance.footswitch.current_preset,
+            step,
+        );
+        return Some(Action::ProgramChange {
+            target: program_target(SetlistSelect::Current, u16::try_from(index).ok()?, state)?,
+            reload: false,
+        });
+    }
+
+    let row = Row::new(cc.checked_sub(65)?).ok()?;
+    let deployment = &state.current.as_ref()?.deployment;
+    let layout = deployment.layout();
+    let on = value % 10 >= 5;
+    let (site, index, enabled) = match value / 10 {
+        // Input gate parameter 1 is BYPASS.
+        0 => (Site::InputControl(row), 1, !on),
+        slot @ 1..=8 => {
+            let site = Site::Slot(Slot {
+                row,
+                column: Column::new(slot - 1).ok()?,
+            });
+            let bypassed = !on;
+            return (layout.instance(site)?.bypass.at(deployment.scene()) != bypassed)
+                .then_some(Action::SetBypass { site, bypassed });
+        }
+        // Mute and solo apply only to physical and USB outputs.
+        group @ 9..=10 if !layout.lane(row).output.targets().is_empty() => {
+            let index = if group == 9 {
+                super::capture::LANE_MUTE
+            } else {
+                super::capture::LANE_SOLO
+            };
+            (Site::OutputControl(row), index, on)
+        }
+        _ => return None,
+    };
+    let current = layout
+        .instance(site)?
+        .params
+        .get(index as usize)?
+        .at(deployment.scene());
+    let value = f32::from(u8::from(enabled));
+    (current != value).then_some(Action::SetParameter { site, index, value })
+}
+
 /// The library slot of a program change (`0x007c2794`): CC#32 0 is the Factory Library
 /// (library field `+0x24`, built by `0x0076ff74` from `/opt/neuraldsp/Factory Library`);
 /// N ≥ 1 is user setlist N − 1 (list `+8`, `user_preset_folders` order); out of range or no
@@ -708,11 +791,12 @@ pub(super) fn out_messages(message: &MidiOutMessage, toggle_low: bool) -> Vec<Mi
     (tetrad_midi::MidiOutSlot::from_info(info).messages(toggle_low)).unwrap_or_default()
 }
 
-/// One editor message as the stock 40-byte entry: types 1..=3, one-based channel; an
+/// One editor message as the stock 40-byte entry: types 1..=3 and 11, one-based channel; an
 /// OFF PC bank is `u32::MAX`, an unused CC part 0.
 pub(super) fn stored_message(message: &MidiOutMessage) -> tetrad_preset::MidiMessage {
     let (kind, off) = match message.kind {
         MidiMessageKind::Cc => (MidiOutKind::ControlChange, 0),
+        MidiMessageKind::CcRelative => (MidiOutKind::ControlRelative, 0),
         MidiMessageKind::CcToggle => (MidiOutKind::ControlToggle, 0),
         MidiMessageKind::Pc => (MidiOutKind::ProgramChange, u32::MAX),
     };

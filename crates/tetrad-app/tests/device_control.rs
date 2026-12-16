@@ -1492,7 +1492,8 @@ fn preset_midi_out_edit_notifies_control_with_the_stored_list() {
 /// a Control timer edit (`0x17004c` merges only its own edits). The reply follows the
 /// deploy: the working preset with reason Other and the request ID (`0x277468`), last
 /// after the pushes the request caused; after a refused deploy it is the live preset and no
-/// frame stays. A preset that does not decode (`name` as a varint) is refused.
+/// frame stays. An invalid preset (`name` as a varint) and a newer preset with an
+/// unknown model are refused before deployment.
 #[test]
 fn recall_preset_keeps_a_direct_frame_and_replies_after_the_deploy() {
     use tetrad_control::codecs::{MessageAction::Update, RecallPresetMessage, RecallPresetReason};
@@ -1556,14 +1557,18 @@ fn recall_preset_keeps_a_direct_frame_and_replies_after_the_deploy() {
     assert_eq!(reply(&sent), (current.to_bytes(), Some(9)));
     assert_eq!(state.history.depths(), (2, 0));
 
-    let (sent, effects) = loaded::host(&mut control, &mut state, recall(vec![0x08, 0x01]), at(200));
-    assert!(sent.is_empty());
-    assert!(
-        !effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::ControlRecall { .. }))
-    );
-    assert_eq!(state.history.depths(), (2, 0));
+    recalled.oldest_compatible_version = vec!["4.2.0".into()];
+    recalled.chains[0].models[1].hash = Some(99_999);
+    for invalid in [vec![0x08, 0x01], recalled.to_bytes()] {
+        let (sent, effects) = loaded::host(&mut control, &mut state, recall(invalid), at(200));
+        assert!(sent.is_empty());
+        assert!(
+            !effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::ControlRecall { .. }))
+        );
+        assert_eq!(state.history.depths(), (2, 0));
+    }
 }
 
 // --- w5 Control gaps 4: Grid UPDATE/DELETE, GridMove, resync ---------------------------
@@ -4399,6 +4404,7 @@ fn general_settings_apply_the_first_field_and_push_each_change() {
     assert_eq!(reply.action, update());
     assert_eq!(reply.screen_brightness, Some(50));
     assert_eq!(reply.midi_channel, Some(1));
+    assert_eq!(reply.midi_thru, None); // Control 4.1 reads the I/O port.
     assert_eq!(reply.lock_screen_and_volume_knob, Some(false));
     assert_eq!(reply.looper_stomp_assignments.len(), 8);
     assert!(
@@ -4447,6 +4453,54 @@ fn general_settings_apply_the_first_field_and_push_each_change() {
             },
         ]
     );
+}
+
+/// Control 4.2 uses GeneralSettings for MIDI Thru. The switch, I/O row and
+/// GeneralSettings change push follow the same setting. Merge is not a Boolean.
+#[test]
+fn control_42_midi_thru_uses_the_device_setting() {
+    use tetrad_control::codecs::{EnumValue, GeneralSettingsMessage, MidiThruMode, VersionMessage};
+    use tetrad_settings::io::ConnectorId;
+    let (mut state, mut control) = loaded::session();
+    let negotiate = VersionMessage {
+        action: update(),
+        cortex_control_version: Some("4.2.0".into()),
+        ..Default::default()
+    };
+    loaded::host(&mut control, &mut state, negotiate, at(10));
+    let read = GeneralSettingsMessage {
+        action: Some(MessageAction::Read.into()),
+        ..Default::default()
+    };
+    let (sent, _) = loaded::host(&mut control, &mut state, read, at(20));
+    let [ControlMessage::GeneralSettings(reply)] = &sent[..] else {
+        panic!("one GeneralSettings reply: {sent:?}");
+    };
+    assert_eq!(reply.midi_thru, Some(MidiThruMode::Off.into()));
+    loaded::sync(&mut control, &mut state, at(30));
+    for (mode, expected, changed) in [
+        (MidiThruMode::Merge.into(), false, false),
+        (MidiThruMode::On.into(), true, true),
+        (EnumValue::Unknown(3), true, false),
+        (MidiThruMode::Off.into(), false, true),
+    ] {
+        let write = GeneralSettingsMessage {
+            action: update(),
+            midi_thru: Some(mode),
+            ..Default::default()
+        };
+        loaded::host(&mut control, &mut state, write.clone(), at(40));
+        assert_eq!(state.settings.settings().midi.thru, expected);
+        assert_eq!(
+            state.io.value(ConnectorId::MidiThru),
+            f32::from(u8::from(expected))
+        );
+        let pushes = loaded::sync(&mut control, &mut state, at(40));
+        assert_eq!(
+            pushes.contains(&ControlMessage::GeneralSettings(write)),
+            changed
+        );
+    }
 }
 
 /// MIDISettings `0x1912d4`: UPDATE stores the on-load list as one undo frame and echoes it

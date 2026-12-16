@@ -23,7 +23,7 @@ opens [Save as](#save-as), so you keep a copy in your own setlist. **Edit Detail
 
 ## Save as
 
-1. Open the ⋮ menu and tap **Save as...**.
+1. Open **⋮ → Preset → Save as...**.
 2. Type a name. You can also choose the preferred instrument. Tap the forward button.
 3. Choose where the copy goes. The page shows your setlists and the slots of the chosen
    setlist. At first it shows the preset's setlist, and its first empty slot is chosen. For a

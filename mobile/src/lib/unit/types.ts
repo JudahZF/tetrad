@@ -289,6 +289,7 @@ type MidiPart = number | null;
 export type MidiMessage =
   | { kind: "cc"; channel: number; values: [MidiPart, MidiPart, MidiPart] }
   | { kind: "ccToggle"; channel: number; values: [MidiPart, MidiPart, MidiPart] }
+  | { kind: "ccRelative"; channel: number; values: [MidiPart, MidiPart, MidiPart] }
   | { kind: "pc"; channel: number; values: [MidiPart, MidiPart, MidiPart] };
 export type SlotActionView =
   | { kind: "system"; action: SystemAction }

@@ -29,8 +29,6 @@ pub(crate) const HUGE_BOLD: Font = Font::new(TextSize::Px70, Weight::Medium);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ListId {
     Choice,
-    /// The ⋮ main menu list.
-    Menu,
     PickerCategories,
     PickerModels,
     MediaFolders,

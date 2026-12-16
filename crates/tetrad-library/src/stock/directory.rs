@@ -653,11 +653,9 @@ pub fn duplicate_media_folder(db: &mut StockDb, id: i64) -> Result<i64> {
     })?)
 }
 
-/// The stock name increment (`0x000ebe90`): split on spaces; a last word
-/// that starts with an integer (`strtol`) becomes that integer plus one,
-/// otherwise " 2" is appended. When the result exceeds 16 bytes, the base is
-/// cut to leave 16 bytes in total. Owned: the cut never splits a character,
-/// and an integer out of range counts as no integer (stock throws).
+/// (O) As in CorOS 4.2, keep words like "80s" intact. Increment only a whole
+/// integer at the end, otherwise append " 2". Cut the base at a character
+/// boundary to keep the result within 16 bytes.
 pub fn next_folder_name(name: &str) -> String {
     let mut words: Vec<&str> = name.split(' ').collect();
     if words.len() > 1 && words.last() == Some(&"") {
@@ -665,16 +663,11 @@ pub fn next_folder_name(name: &str) -> String {
     }
     let last = words.last().copied().unwrap_or_default();
     let digits = last.trim_start();
-    let sign = usize::from(digits.starts_with(['+', '-']));
-    let end = sign
-        + digits[sign..]
-            .bytes()
-            .take_while(u8::is_ascii_digit)
-            .count();
-    let number = (end > sign)
-        .then(|| digits[..end].parse::<i64>().ok())
-        .flatten()
-        .and_then(|n| n.checked_add(1));
+    let number = digits
+        .parse::<i64>()
+        .ok()
+        .and_then(|n| n.checked_add(1))
+        .filter(|n| n.to_string().len() + usize::from(words.len() > 1) <= MAX_GENERATED_NAME_BYTES);
     let (mut base, number) = match number {
         Some(number) => (
             words[..words.len() - 1]

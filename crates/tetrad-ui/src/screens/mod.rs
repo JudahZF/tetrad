@@ -16,6 +16,7 @@ mod gig;
 mod global_eq;
 pub(crate) mod grid;
 mod io;
+pub(crate) mod main_menu;
 pub(crate) mod mappings;
 mod media;
 mod media_editor;

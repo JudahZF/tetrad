@@ -56,7 +56,9 @@ Your presets sound the same. At every boot you choose Tetrad or stock CorOS.
 - **MIDI.** DIN and USB MIDI in and out, program changes, MIDI clock and Preset MIDI Out. Set
   the pedal on each MIDI channel, and Send MIDI says what a CC does on it
   ([docs/mappings.md](docs/mappings.md#pedals-on-your-midi-channels)).
-- **Mappings.** One page (⋮ → Mappings and MIDI Out) for what pedals, MIDI messages and extensions do:
+- **Main Menu.** Hold an item to pin it. The menu keeps up to nine shortcuts and remembers
+  the last category. See [CorOS 4.2 features in Tetrad](docs/coros-4.2.md).
+- **Mappings.** One page (⋮ → Preset → Mappings and MIDI Out) for what pedals, MIDI messages and extensions do:
   scenes, presets, tuner, tap tempo, Looper, block bypass and parameters, and Send MIDI. See
   [docs/mappings.md](docs/mappings.md).
 - **Custom footswitch mode.** Custom takes the place of Stomp mode: four pages of ten switches
@@ -77,7 +79,7 @@ Your presets sound the same. At every boot you choose Tetrad or stock CorOS.
   size) and Neural Amp Modeler A2 for NAM A2 models (A2-Lite). Presets keep a stock block in
   their slot,
   so stock CorOS still loads them. See [DSP blocks](docs/extensions.md#dsp-blocks).
-- **Cortex Control.** Connect the desktop app over USB to change settings and the Global EQ,
+- **Cortex Control** (now **Quad Cortex Control**). Connect the desktop app over USB to change settings and the Global EQ,
   browse files, make backups and update CorOS.
 - **Wi-Fi and cloud.** Sign in, download and upload presets, and back up to the cloud or to the
   unit.
@@ -238,6 +240,7 @@ To report a bypass build or package, open an issue or write to us on Discord.
 - Only one unit type is tested: the original Quad Cortex without the ESS codec. The ESS codec
   and the Quad Cortex mini paths exist in code but have no hardware test.
 - Only CorOS 4.1.0 and 4.1.1 are supported. On another build Tetrad starts stock CorOS.
+  [CorOS 4.2.0](docs/coros-4.2.md) still needs a firmware profile.
 - Not tested on the unit: Neural Capture training, loading a user Neural Capture 2 capture,
   capture over Cortex Control, the Global EQ and limiter toggles with audio, DIN MIDI, the panel
   controls one by one, cable pulls and shutdown.

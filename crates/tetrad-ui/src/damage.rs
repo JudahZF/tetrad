@@ -142,7 +142,7 @@ impl Renderer {
             }
             let mut added = &next.items[base..];
             let rects = merge(added.iter().filter_map(extent).collect());
-            // A large overlay (the ⋮ menu's veil): keep the frame under it for the close. A
+            // A large overlay (the Main Menu, a dialog): keep the frame under it for the close. A
             // leading full-frame veil is written straight into the spare frame (one pass instead
             // of a copy and a tint; each full-frame pass is ~7.5 ms on the QC).
             if large(&rects)

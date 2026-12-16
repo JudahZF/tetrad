@@ -7,6 +7,14 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Added
 
+- The Grid **⋮** menu fills the screen. Hold an item to pin it. It keeps up to nine shortcuts
+  and the last category. See [CorOS 4.2 features](docs/coros-4.2.md). Tetrad still needs
+  CorOS 4.1.0 or 4.1.1.
+- [MIDI](docs/mappings.md#midi) can step presets with CC 63 and control each row with
+  CC 65–68. Your mappings take priority. Turn A–H to send **CC Relative**. The MIDI
+  jacks in I/O Settings now show the channel, clock, duplicate PC, Thru and USB controls.
+- Tetrad handles the expression port and MIDI Thru Off and On fields of Quad Cortex
+  Control 4.2.0. Tested on the host only.
 - Extension API 9: `modelNames` in the manifest. An extension can give catalog models other
   names, such as the names of the real amps and pedals. The Grid, the block list, Mappings and
   the Custom mode show them, and search finds a model by either name. Presets, Cortex Control
@@ -33,6 +41,9 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Changed
 
+- **Check your Looper X controller.** CC 48 now closes the editor at 0–63 and opens
+  it at 64–127. This reverses the CorOS 4.1 values. The MIDI Out editor calls CC
+  **CC Absolute**. MIDI Settings groups inputs and outputs.
 - Clearer status and help:
   - Settings → Support → **Send Report** is now **Support File**. The page says that Tetrad
     sends no reports, and that Cortex Control cannot get the logs or calibrate the gain
@@ -41,9 +52,9 @@ All notable changes to Tetrad are in this file. The version numbers follow
     Support File. In the Corrupt Neural Capture dialog, the disabled SEND REPORT is now
     **SUPPORT FILE**, which opens that page.
   - CorOS Updates names the Tetrad version that stays, and says that the next boot starts stock
-    CorOS once, then Tetrad. Tetrad Updates shows the running CorOS version
+    CorOS once, then Tetrad if the new CorOS is supported. Tetrad Updates shows the running CorOS version
     ([docs/updates.md](docs/updates.md)).
-  - The Grid ⋮ item is **Mappings and MIDI Out**. Its Footswitches row opens the Custom mode on
+  - The Grid ⋮ → Preset item is **Mappings and MIDI Out**. Its Footswitches row opens the Custom mode on
     THIS PRESET, page 1, where the footswitch MIDI Out lists are. The caption and the note of a
     mapping say if you must save the preset or if the unit saved it at once
     ([docs/mappings.md](docs/mappings.md)).
@@ -79,6 +90,9 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Fixed
 
+- Duplicating an IR or capture folder keeps names like **80s** and **Cab 4x12**.
+- Tetrad refuses a newer preset if loading it would drop an unknown block, extra
+  parameters, extra lane controls or extra tempo models.
 - The extension store no longer writes a file that it cannot read back. Before, a very long
   list of extension repositories saved, and at the next start Tetrad used only the default
   repository. Now the change shows an error, and the saved list stays.

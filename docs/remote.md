@@ -27,8 +27,8 @@ The QR code holds the address and the PIN after a `#`, for example
 `http://192.168.1.20/#pin=4821`. A browser does not send the part after the `#` to the unit, and
 the page removes it from the address bar after it reads the PIN.
 
-To see the PIN without this page, turn on **Show PIN in menu**. While Remote runs, the first
-row of the ⋮ menu (top right of the Grid) then shows the PIN, as `Remote #1234`. A tap on it
+To see the PIN without this page, turn on **Show PIN in menu**. While Remote runs, the title
+bar of the ⋮ menu (top right of the Grid) then shows the PIN, as `Remote #1234`. A tap on it
 opens this page of Settings.
 
 Both switches stay as you set them after a restart. Remote gets a new PIN at each start. If
@@ -113,6 +113,8 @@ part of Tetrad. You do not need an extension. It is in the place of the stock St
     **Step**. Use − and + to change a value (Shift steps 10). Some actions have one fixed mode.
   - **Messages** (up to 12) for a Send MIDI action. In **Toggle**, **Messages A** and
     **Messages B**: the first press sends A, the next press sends B.
+    To send [CC Relative](mappings.md#send-relative-cc) when you turn A–H, use the
+    **Press** action and the first list.
   - **Label** (at most 16 characters; empty uses the name of the first action) and **Colour**
     (Auto or one of the eight).
   - **Copy to** or **Swap with** another switch on any page, and **Clear**.

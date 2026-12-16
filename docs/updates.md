@@ -1,5 +1,8 @@
 # Updates on a unit with Tetrad
 
+**Stay on CorOS 4.1.0 or 4.1.1 to run Tetrad.** See [CorOS 4.2.0](coros-4.2.md) for the
+features that work on these builds and the checks still needed for 4.2.0.
+
 Tetrad has two update pages: Settings → System → CorOS Updates and Settings → Tetrad → Tetrad
 Updates (on 0.1.0-alpha.8 and earlier, both are in System). They update different things:
 

@@ -401,8 +401,12 @@ fn duplicate_copies_the_subtree_and_links_under_a_free_name() {
     assert_eq!(db.view().folder_products(live.id).unwrap(), ["CIR_1"]);
     assert!(duplicate_media_folder(&mut db, top).is_err());
 
+    assert!(next_folder_name("A 999999999999999").len() <= 16);
     assert_eq!(next_folder_name("Rock"), "Rock 2");
     assert_eq!(next_folder_name("7"), "8");
+    assert_eq!(next_folder_name("80s"), "80s 2");
+    assert_eq!(next_folder_name("Cab 4x12"), "Cab 4x12 2");
+    assert_eq!(next_folder_name("Cab 4x12 2"), "Cab 4x12 3");
     assert_eq!(next_folder_name("Very Long Folder 9"), "Very Long Fol 10");
 }
 

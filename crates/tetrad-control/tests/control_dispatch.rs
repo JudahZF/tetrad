@@ -9,7 +9,7 @@ use tetrad_control::codecs::{
     MessageAction, ModeMessage, ModelPresetID, ModelRepoMessage, RecallPresetMessage, SceneMessage,
 };
 use tetrad_control::device::{
-    DeviceError, DeviceModel, DeviceResult, GridEcho, MeterTarget, ModeCommand, Reply,
+    DeviceError, DeviceModel, DeviceResult, GridEcho, IoCommand, MeterTarget, ModeCommand, Reply,
 };
 use tetrad_control::link::{ControlLink, LinkLimits, Step};
 use tetrad_control::pipeline::Stages;
@@ -23,6 +23,11 @@ struct Model {
 }
 
 impl DeviceModel for Model {
+    fn update_io_settings(&mut self, command: IoCommand) -> DeviceResult<()> {
+        self.calls.push(format!("{command:?}"));
+        Ok(())
+    }
+
     fn save_default_parameters(&mut self, row: i32, column: i32) -> DeviceResult<()> {
         self.calls.push(format!("save({row}, {column})"));
         Ok(())
@@ -164,6 +169,65 @@ fn connect(link: &mut ControlLink, model: &mut Model) {
         2,
     );
     assert_eq!(step.session, [SessionEvent::Connected]);
+}
+
+/// On a negotiated 4.2 link, each PortSettings field 5 carries one EXP port.
+/// Check the wire directly so a shared encoder/decoder mistake cannot pass.
+#[test]
+fn desktop_version_selects_the_io_port_layout_in_both_directions() {
+    use tetrad_control::codecs::{MIDIPortSettings, VersionMessage};
+    use tetrad_control::link::Notification;
+    let mut link = link();
+    let mut model = Model::default();
+    connect(&mut link, &mut model);
+    let version = VersionMessage {
+        action: Some(MessageAction::Update.into()),
+        cortex_control_version: Some("4.2.0".into()),
+        ..Default::default()
+    };
+    feed(&mut link, &mut model, version.into(), 3);
+    let exp = IoCommand::ExpCalibrating {
+        pedal: 2,
+        calibrating: true,
+    };
+    let midi = IoCommand::MidiThru(1.0);
+    // A legacy MIDI write to field 5 must never change MIDI on a 4.2 connection.
+    feed(&mut link, &mut model, midi.to_update().into(), 4);
+    assert!(model.calls.is_empty());
+    let payload = vec![0x08, 1, 0x1a, 6, 0x2a, 4, 0x08, 2, 0x20, 1];
+    feed_envelope(
+        &mut link,
+        &mut model,
+        Envelope {
+            message_type: 3,
+            transform: 0,
+            decompress: 0,
+            opaque: [0; 2],
+            payload: payload.clone(),
+        },
+        5,
+    );
+    assert_eq!(model.calls, [format!("{exp:?}")]);
+    let mut echo = exp.to_update();
+    echo.settings.as_mut().unwrap().midi_port = Some(MIDIPortSettings {
+        midi_thru: Some(1.0),
+    });
+    let mut notify = |message| {
+        link.notify(
+            Notification::Update(message),
+            Duration::from_millis(6),
+            &mut model,
+            Stages::default(),
+        )
+        .unwrap()
+    };
+    assert_eq!(replies(&notify(echo.into()))[0].payload, payload);
+    assert!(notify(midi.to_update().into()).reports.is_empty());
+    link.usb_unplugged(Duration::from_millis(7), &mut model, Stages::default())
+        .unwrap();
+    assert!(!link.state().control_42);
+    feed(&mut link, &mut model, midi.to_update().into(), 8);
+    assert_eq!(model.calls.last(), Some(&format!("{midi:?}")));
 }
 
 #[test]

@@ -141,6 +141,8 @@ pub enum Handoff {
     /// RESTORE of the received backup `id` (`Some`), or DISCARD (`None`), of the backup that the
     /// Remote page sent → `Device::remote_backup_touch`.
     RemoteBackup { restore: Option<u64> },
+    /// The Main Menu's category or shortcuts changed → `Device::set_main_menu`.
+    MainMenu(tetrad_ui::MainMenuView),
     /// The Boot Selector page switch → `Device::set_boot_selector`.
     BootSelector { shown: bool },
     /// Settings › Tetrad › SSH switches → `Device::set_ssh`.
@@ -867,6 +869,7 @@ impl Ui {
                 })]
             }
             C::RemoteDiscard => vec![Request::Handoff(Handoff::RemoteBackup { restore: None })],
+            C::SetMainMenu(view) => vec![Request::Handoff(Handoff::MainMenu(view))],
             C::SetBootSelector { shown } => {
                 vec![Request::Handoff(Handoff::BootSelector { shown })]
             }
@@ -1443,6 +1446,15 @@ impl Ui {
                 linked,
             }),
             C::ChangeSetting { id, value } => edit(Action::ChangeSetting { id, value }),
+            C::RelativeMidi {
+                switch,
+                channel,
+                controller,
+                delta,
+            } => super::midi::relative_cc(state, switch, channel, controller, delta)
+                .map(|message| Request::Effect(Effect::ExtensionMidiOut(message)))
+                .into_iter()
+                .collect(),
             C::SetPresetMidi { target, messages } => {
                 edit(Action::SetPresetMidi { target, messages })
             }
