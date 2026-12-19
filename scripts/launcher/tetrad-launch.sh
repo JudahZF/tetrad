@@ -18,7 +18,9 @@
 # the factory files that stock ZenUI makes at its first start and Tetrad only reads. Then stock
 # starts (no selector), and a watcher (`tetrad-launch.sh first-boot-watch`) restarts the unit
 # once stock has made them, so the next boot starts Tetrad.
-# Stock starts as `exec ./ZenUI`: the same process init starts without the launcher.
+# Stock starts as `exec ./ZenUI`: the same process init starts without the launcher. On CorOS
+# 4.2.0 the hook sets TD_ZENUI_LIBS (/lib/zenui, stock's own glibc); only that exec gets it as
+# LD_LIBRARY_PATH, as in the stock start line. This shell and tetrad must not get it.
 # Writes only in /media/p4/tetrad/launcher; never /opt/neuraldsp or a partition.
 # Sourcing the file defines the functions and runs nothing (host tests set TD_ROOT).
 
@@ -57,6 +59,8 @@ TD_FIRST_BOOT_POLL=${TD_FIRST_BOOT_POLL:-10}
 TD_FIRST_BOOT_SETTLE=${TD_FIRST_BOOT_SETTLE:-90}
 TD_REBOOT=${TD_REBOOT:-$TD_ROOT/opt/neuraldsp/zenreboot}
 TD_UPDATER_STATUS=$TD_ROOT/etc/updater_status
+# Stock ZenUI's library path from the CorOS 4.2.0 hook; empty on 4.1.x.
+TD_ZENUI_LIBS=${TD_ZENUI_LIBS:-}
 
 # One line to stdout (the system log) and to launch.log (cut to the newest 32 KiB).
 td_log() {
@@ -76,6 +80,7 @@ td_comm() {
 # Stock ZenUI replaces this shell, as init starts it without the launcher.
 td_stock() {
     td_log "stock ZenUI: $*"
+    [ -z "$TD_ZENUI_LIBS" ] || export LD_LIBRARY_PATH="$TD_ZENUI_LIBS"
     exec ./ZenUI
 }
 

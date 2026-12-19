@@ -215,10 +215,12 @@ find_files() {
     BIN_MD5=$(local_md5 "$BINARY")
 }
 
-# The S80drvinit md5 values that tetrad-launcher.sh accepts, read from the copy to be uploaded.
+# The S80drvinit md5 values that tetrad-launcher.sh accepts, read from the copy to be uploaded:
+# one stock and one hooked md5 per CorOS file (TD_INIT_STOCK_MD5, TD_INIT_420_STOCK_MD5, ...).
+# Each is a case pattern for the unit's shell, the md5 values joined with '|'.
 hook_pins() {
-    STOCK_MD5=$(sed -n 's/^TD_INIT_STOCK_MD5=\([0-9a-f]\{32\}\).*/\1/p' "$LDIR/tetrad-launcher.sh")
-    HOOKED_MD5=$(sed -n 's/^TD_INIT_HOOKED_MD5=\([0-9a-f]\{32\}\).*/\1/p' "$LDIR/tetrad-launcher.sh")
+    STOCK_MD5=$(sed -n 's/^TD_INIT_[0-9_]*STOCK_MD5=\([0-9a-f]\{32\}\).*/\1/p' "$LDIR/tetrad-launcher.sh" | paste -s -d '|' -)
+    HOOKED_MD5=$(sed -n 's/^TD_INIT_[0-9_]*HOOKED_MD5=\([0-9a-f]\{32\}\).*/\1/p' "$LDIR/tetrad-launcher.sh" | paste -s -d '|' -)
     [ -n "$STOCK_MD5" ] && [ -n "$HOOKED_MD5" ] || die "no S80drvinit md5 pins in $LDIR/tetrad-launcher.sh"
 }
 
@@ -292,8 +294,10 @@ migrate() {
 case \$(md5sum </etc/init.d/S80drvinit | cut -c1-32) in
     $OLD_HOOKED_MD5)
         sh $OLD/launcher/zr-launcher.sh remove-hook || exit 1
-        [ "\$(md5sum </etc/init.d/S80drvinit | cut -c1-32)" = $STOCK_MD5 ] ||
-            { echo 'qc: S80drvinit is not the stock file after remove-hook' >&2; exit 1; }
+        case \$(md5sum </etc/init.d/S80drvinit | cut -c1-32) in
+            $STOCK_MD5) ;;
+            *) echo 'qc: S80drvinit is not the stock file after remove-hook' >&2; exit 1 ;;
+        esac
         ;;
     $STOCK_MD5) echo 'qc: S80drvinit has no zen-rs hook' ;;
     *) echo 'qc: /etc/init.d/S80drvinit is not a known file; refused' >&2; exit 1 ;;
@@ -342,7 +346,7 @@ push_files() {
     if [ "$code" != 0 ]; then
         remote "rm -f $D/bin/*.part $L/*.part" || true
         case $code in
-            4) die "this Tetrad does not support the CorOS build on the unit (supported: 4.1.0, 4.1.1); nothing was replaced" ;;
+            4) die "this Tetrad does not support the CorOS build on the unit (supported: 4.1.0, 4.1.1, 4.2.0); nothing was replaced" ;;
             126 | 127) die "the binary does not start on the unit (exit $code); is it the ARM release build?" ;;
             255) die "tetrad run --check: the SSH connection failed" ;;
             *) die "tetrad run --check failed (exit $code); nothing was replaced" ;;
@@ -364,7 +368,7 @@ case \$(md5sum </etc/init.d/S80drvinit | cut -c1-32) in
     $STOCK_MD5) echo 'qc: S80drvinit is the stock CorOS file' ;;
     $HOOKED_MD5) echo 'qc: S80drvinit has the Tetrad hook already' ;;
     $old_hook
-    *) echo 'qc: /etc/init.d/S80drvinit is not a known CorOS 4.1.0 or 4.1.1 file; refused' >&2; exit 1 ;;
+    *) echo 'qc: /etc/init.d/S80drvinit is not a known CorOS 4.1.0, 4.1.1 or 4.2.0 file; refused' >&2; exit 1 ;;
 esac
 EOF
 )"

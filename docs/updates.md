@@ -17,6 +17,9 @@ See [Tetrad updates](#tetrad-updates) for the Tetrad page. The rest of this file
 Tetrad can download and install a CorOS update on the unit, with no computer. The install keeps
 the Tetrad boot hook and your SSH keys on the new CorOS.
 
+**Update Tetrad first** when moving to CorOS 4.2.0. An older launcher cannot install its boot
+hook on that version. It stops the update with exit 218 and leaves the previous CorOS selected.
+
 ## How a stock update works
 
 The unit has two root partitions, p1 and p2. One runs, and the other is free. The boot partition
@@ -66,7 +69,7 @@ Downloads through Cortex Control still have a 30-minute limit.
 `tetrad-update.sh` first checks, and writes nothing when a check fails (exit 220):
 
 - it runs as root,
-- the running `sysupdate_run.sh` has the pinned md5 (the script of CorOS 4.0.1, 4.1.0 and 4.1.1),
+- the running `sysupdate_run.sh` has the pinned md5 (the script of CorOS 4.0.1, 4.1.0, 4.1.1 and 4.2.0),
 - the script has exactly one `UPDATER_STEP_13` line,
 - `tetrad-launcher.sh` exists and parses,
 - the package `/media/p4/UpdaterTemp/update.bin` passes `gzip -t`.

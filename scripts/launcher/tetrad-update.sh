@@ -22,7 +22,7 @@
 # Sourcing the file defines the functions and runs nothing (the host test sources it).
 
 TD_UPD_STOCK=${TD_UPD_STOCK:-/opt/neuraldsp/sysupdate_run.sh}
-TD_UPD_STOCK_MD5=6158487f540bf6c5af652e38fb009101 # sysupdate_run.sh of CorOS 4.0.1, 4.1.0, 4.1.1
+TD_UPD_STOCK_MD5=6158487f540bf6c5af652e38fb009101 # sysupdate_run.sh of CorOS 4.0.1, 4.1.0, 4.1.1, 4.2.0
 # Lines of the stock script: its own variables, expanded when it runs.
 # shellcheck disable=SC2016
 TD_UPD_CUT='echo "UPDATER_STEP_13" > ${ui_status_file}'
