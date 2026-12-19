@@ -1,7 +1,8 @@
 #!/bin/sh
 # tetrad-update.sh: patched CorOS install that keeps the Tetrad boot hook and the user's SSH keys.
 # Design: docs/updates.md. Tested in a QEMU VM with a synthetic package and the real CorOS 4.1.1
-# package, then on one unit (CorOS 4.1.0 to 4.1.1, started from the Tetrad INSTALL button).
+# package, then on one unit (CorOS 4.1.0 to 4.1.1, started from the Tetrad INSTALL button). On
+# 4.1.1 to 4.2.0 it ran to UPDATER_COMPLETE; the boot after it is not checked yet.
 # BusyBox ash 1.23.1, run as root:   sh tetrad-update.sh
 #
 # It runs the RUNNING root's stock /opt/neuraldsp/sysupdate_run.sh with one added line just

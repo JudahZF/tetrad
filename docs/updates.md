@@ -20,6 +20,9 @@ the Tetrad boot hook and your SSH keys on the new CorOS.
 **Update Tetrad first** when moving to CorOS 4.2.0. An older launcher cannot install its boot
 hook on that version. It stops the update with exit 218 and leaves the previous CorOS selected.
 
+Tetrad does not run on CorOS 4.2.0 yet. Its DSP models are in new pack files that Tetrad cannot
+load. After you install 4.2.0, the unit starts stock CorOS.
+
 ## How a stock update works
 
 The unit has two root partitions, p1 and p2. One runs, and the other is free. The boot partition
@@ -134,9 +137,11 @@ You can also do this with the SD card in a computer. This is a write to the boot
 project has not tested a roll back or this example on a unit yet. Check each step first. No automatic fall-back to the other root is
 known: when a new root does not boot, only this manual step brings the old one back.
 
-Tested: the full CorOS 4.1.0 to 4.1.1 update from the touchscreen on one unit, and the installer
-in a QEMU virtual machine with a synthetic package and the real 4.1.1 package. Bring-up runs
-(`tetrad bringup`) refuse every update download and install.
+Tested on one unit: the full touchscreen update from CorOS 4.1.0 to 4.1.1. From 4.1.1 to 4.2.0,
+the download (over an hour on Wi-Fi) and the install ran to the end, but the unit did not answer
+SSH after its restart into 4.2.0. That is not solved yet. The installer also ran in QEMU with a
+synthetic package and the real 4.1.1 package. Bring-up runs (`tetrad bringup`) refuse every
+update download and install.
 
 ## Tetrad updates
 
