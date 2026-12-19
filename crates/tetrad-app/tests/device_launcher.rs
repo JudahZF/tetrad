@@ -438,19 +438,21 @@ fn the_first_boot_restarts_only_for_a_supported_build_and_within_its_cap() {
     assert!(!fake.called_within("reboot", Duration::from_secs(1)));
 }
 
-/// A hook line pair as `td_hook_patch` writes it into S80drvinit (or the stock line), run in
+/// The hook as `td_hook_patch` writes it into S80drvinit (or the stock line), run in
 /// a temp cwd with a stand-in `./ZenUI`.
-fn run_init_line(fake: &Fake, filter: &str) -> String {
+fn run_init_line(fake: &Fake, line: &str, filter: &str) -> String {
     let shell = std::env::var("TD_LAUNCHER_TEST_SH").unwrap_or_else(|_| "sh".into());
     let ctl = Path::new(SCRIPTS).join("tetrad-launcher.sh");
     let script = format!(
-        ". {ctl}; printf '%s\\n' \"$TD_LINE_STOCK\" | {filter} >lines; . ./lines; wait",
+        ". {ctl}; printf '%s\\n' \"${line}\" | {filter} >lines; . ./lines; wait",
         ctl = ctl.display()
     );
     let cwd = fake.at("opt/neuraldsp");
     let output = Command::new(shell)
         .args(["-c", &script])
         .current_dir(&cwd)
+        .env_remove("LD_LIBRARY_PATH")
+        .env("TD_ROOT", &fake.root)
         .env("TD_TEST", &fake.test)
         .env("SYSTEM_LOG_FILE", fake.test.join("system.log"))
         .output()
@@ -464,14 +466,44 @@ fn run_init_line(fake: &Fake, filter: &str) -> String {
 #[test]
 fn the_init_hook_falls_back_to_stock_and_reverses() {
     let fake = Fake::new("hook");
-    let lines = run_init_line(&fake, "td_hook_patch");
+    let lines = run_init_line(&fake, "TD_LINE_STOCK", "td_hook_patch");
     assert_eq!(lines.lines().count(), 2, "{lines}");
     assert!(lines.contains("TD_UI=./ZenUI; TD_LAUNCH=/media/p4/tetrad/launcher/tetrad-launch.sh"));
     let calls = fs::read_to_string(fake.test.join("calls")).unwrap();
     assert_eq!(calls, format!("{STOCK_CALL}\n"));
-    let round = run_init_line(&fake, "td_hook_patch | td_hook_unpatch");
+    let round = run_init_line(&fake, "TD_LINE_STOCK", "td_hook_patch | td_hook_unpatch");
     assert!(round.starts_with("\t\tQWS_MOUSE_PROTO=tslib "), "{round}");
     assert!(round.ends_with(" ./ZenUI 2>&1 | tee -a \"$SYSTEM_LOG_FILE\" &\n"));
+}
+
+/// The 4.2.0 hook must give stock its private libc on both fallback paths. Giving it to
+/// the launcher or Tetrad would prevent even the selector from starting on the unit.
+#[test]
+fn only_zenui_gets_the_private_libraries_on_coros_420() {
+    let fake = Fake::new("zenui-libs");
+    fake.script(
+        "opt/neuraldsp/ZenUI",
+        "#!/bin/sh\necho stock:$LD_LIBRARY_PATH >>\"$TD_TEST/calls\"\n",
+    );
+    fake.script(
+        "media/p4/tetrad/bin/tetrad",
+        "#!/bin/sh\necho tetrad:$LD_LIBRARY_PATH >>\"$TD_TEST/calls\"\n",
+    );
+    let line = "TD_LINE_420_STOCK";
+    let filter = r#"td_hook_patch | sed "s|TD_LAUNCH=/media/|TD_LAUNCH=$TD_ROOT/media/|""#;
+    fake.ctl("arm");
+    run_init_line(&fake, line, filter);
+    fake.ctl("disarm");
+    run_init_line(&fake, line, filter);
+    fs::write(fake.launcher("tetrad-launch.sh"), "if\n").unwrap();
+    run_init_line(&fake, line, filter);
+    let restored = run_init_line(&fake, line, "td_hook_patch | td_hook_unpatch");
+    assert!(restored.starts_with("\t\tLD_LIBRARY_PATH=/lib/zenui QWS_MOUSE_PROTO="));
+    assert_eq!(restored.lines().count(), 1);
+    assert_eq!(
+        fs::read_to_string(fake.test.join("calls")).unwrap(),
+        "tetrad:\nstock:/lib/zenui\nstock:/lib/zenui\nstock:/lib/zenui\n"
+    );
 }
 
 /// The hook commands change only a known S80drvinit: an unknown file is refused unchanged.
@@ -491,11 +523,11 @@ fn the_hook_refuses_an_unknown_init_script() {
     assert!(!fake.at("etc/.S80drvinit.tetrad-new").exists());
 }
 
-/// With the CorOS 4.1.0 S80drvinit in `$QC_CORPUS_DIR/rootfs`
+/// With a supported CorOS S80drvinit in `$QC_CORPUS_DIR/rootfs`
 /// (docs/development.md, "Corpus tests"): install and remove reach the pinned md5s, and
 /// remove gives back the stock bytes. Skipped without it.
 #[test]
-fn the_hook_round_trips_the_coros_4_1_0_init_script() {
+fn the_hook_round_trips_the_coros_init_script() {
     let Some(dir) = std::env::var_os("QC_CORPUS_DIR") else {
         eprintln!("skipped: set QC_CORPUS_DIR");
         return;

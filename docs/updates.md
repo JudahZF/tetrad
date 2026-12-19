@@ -17,6 +17,12 @@ See [Tetrad updates](#tetrad-updates) for the Tetrad page. The rest of this file
 Tetrad can download and install a CorOS update on the unit, with no computer. The install keeps
 the Tetrad boot hook and your SSH keys on the new CorOS.
 
+**Update Tetrad first** when moving to CorOS 4.2.0. An older launcher cannot install its boot
+hook on that version. It stops the update with exit 218 and leaves the previous CorOS selected.
+
+Tetrad does not run on CorOS 4.2.0 yet. Its DSP models are in new pack files that Tetrad cannot
+load. After you install 4.2.0, the unit starts stock CorOS.
+
 ## How a stock update works
 
 The unit has two root partitions, p1 and p2. One runs, and the other is free. The boot partition
@@ -41,12 +47,17 @@ the boot hook and any SSH key that you added.
 In Tetrad, Settings → System → CorOS Updates works as stock: CHECK, DOWNLOAD COROS and UPDATE
 COROS (stock: DOWNLOAD UPDATE and UPDATE). Cortex Control can also start the install.
 
+On Wi-Fi, a CorOS download can take more than 30 minutes. Tetrad allows 60 seconds to
+connect. It stops a transfer if the speed stays below one byte per second for 60 seconds.
+Downloads through Cortex Control still have a 30-minute limit.
+
 1. **Version check.** Tetrad reads the offered version from the first line of the release notes.
    When Tetrad has no complete firmware profile for that version, UPDATE COROS first asks: "Tetrad does
    not support CorOS X yet. The update keeps Tetrad, but the Quad Cortex starts stock CorOS until
    Tetrad supports CorOS X." CANCEL sends nothing. INSTALL continues. Cortex Control does not
    ask.
-   Tetrad shows up to 64 KB of the release notes and cuts longer notes.
+   Tetrad reads up to 64 KB of release notes for the screen. **What's New** shows
+   headings, paragraphs and lists as text. Cortex Control still gets the original notes.
 2. **Stock steps.** Tetrad mutes the outputs, locks Cortex Control and masks the local inputs, as
    stock does.
 3. **The installer.** Tetrad runs `/bin/sh /media/p4/tetrad/launcher/tetrad-update.sh` in
@@ -61,7 +72,7 @@ COROS (stock: DOWNLOAD UPDATE and UPDATE). Cortex Control can also start the ins
 `tetrad-update.sh` first checks, and writes nothing when a check fails (exit 220):
 
 - it runs as root,
-- the running `sysupdate_run.sh` has the pinned md5 (the script of CorOS 4.0.1, 4.1.0 and 4.1.1),
+- the running `sysupdate_run.sh` has the pinned md5 (the script of CorOS 4.0.1, 4.1.0, 4.1.1 and 4.2.0),
 - the script has exactly one `UPDATER_STEP_13` line,
 - `tetrad-launcher.sh` exists and parses,
 - the package `/media/p4/UpdaterTemp/update.bin` passes `gzip -t`.
@@ -126,9 +137,11 @@ You can also do this with the SD card in a computer. This is a write to the boot
 project has not tested a roll back or this example on a unit yet. Check each step first. No automatic fall-back to the other root is
 known: when a new root does not boot, only this manual step brings the old one back.
 
-Tested: the full CorOS 4.1.0 to 4.1.1 update from the touchscreen on one unit, and the installer
-in a QEMU virtual machine with a synthetic package and the real 4.1.1 package. Bring-up runs
-(`tetrad bringup`) refuse every update download and install.
+Tested on one unit: the full touchscreen update from CorOS 4.1.0 to 4.1.1. From 4.1.1 to 4.2.0,
+the download (over an hour on Wi-Fi) and the install ran to the end, but the unit did not answer
+SSH after its restart into 4.2.0. That is not solved yet. The installer also ran in QEMU with a
+synthetic package and the real 4.1.1 package. Bring-up runs (`tetrad bringup`) refuse every
+update download and install.
 
 ## Tetrad updates
 

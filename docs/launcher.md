@@ -24,18 +24,22 @@ The launcher also writes each log line to the system log.
 
 ## The boot hook
 
-The hook is the only change to the root file system. Stock `/etc/init.d/S80drvinit` starts
-`./ZenUI` on one line. `tetrad-launcher.sh install-hook` replaces that line with two lines:
+The hook is the only change to the root file system. It changes how `/etc/init.d/S80drvinit`
+starts the UI. When `tetrad-launch.sh` exists and passes `sh -n`, init runs the launcher.
+If the file is missing or has a syntax error, init starts stock ZenUI. Both paths keep the
+touchscreen settings and the system log.
 
-1. Set the UI command to `./ZenUI`. When `tetrad-launch.sh` exists and `sh -n` can parse it, set
-   the UI command to `sh tetrad-launch.sh`.
-2. Start the UI command with the same environment and the same log pipe as stock.
+CorOS 4.2.0 supplies private libraries for ZenUI. Only ZenUI gets
+`LD_LIBRARY_PATH=/lib/zenui`, including when the launcher starts it. The shell, the boot
+selector and Tetrad use the system libraries.
 
-So a missing or broken launcher always gives stock ZenUI.
+`install-hook` and `remove-hook` recognise these md5 values. They write the new file next to
+the old one, check its md5 and rename it into place. They leave unknown files alone.
 
-`install-hook` and `remove-hook` change the file only when its md5 is a known value: the CorOS
-4.1.0 file (also used by 4.1.1) or the hooked file. They write the new file next to the old one,
-check its md5, and then rename it into place. On an unknown file they refuse and change nothing.
+| CorOS | Stock | With Tetrad hook |
+| --- | --- | --- |
+| 4.1.0 and 4.1.1 | `688ddb2805f34c69a8a1d7d173a406b7` | `1a259e0f0031a179df6e8a0854731421` |
+| 4.2.0 | `00e0a8589a40e34b13c684161a5d7c03` | `3c2a563b817793be7abe2d0c38d72f90` |
 
 ## What one boot does
 

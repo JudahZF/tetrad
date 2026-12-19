@@ -7,6 +7,10 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Added
 
+- The SSH installer and boot launcher recognise the CorOS 4.2.0 startup script. Update Tetrad
+  first so it can keep the boot hook when you install CorOS 4.2.0
+  ([docs/updates.md](docs/updates.md)). Tetrad does not run on CorOS 4.2.0 yet: it cannot load
+  the new DSP model packs, so the unit starts stock CorOS.
 - Extension API 9: `modelNames` in the manifest. An extension can give catalog models other
   names, such as the names of the real amps and pedals. The Grid, the block list, Mappings and
   the Custom mode show them, and search finds a model by either name. Presets, Cortex Control
@@ -33,6 +37,8 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Changed
 
+- **What's New** shows CorOS release notes as text with headings and bullet points.
+  The notes sent to Cortex Control stay unchanged ([docs/updates.md](docs/updates.md)).
 - Clearer status and help:
   - Settings → Support → **Send Report** is now **Support File**. The page says that Tetrad
     sends no reports, and that Cortex Control cannot get the logs or calibrate the gain
@@ -79,6 +85,8 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Fixed
 
+- Slow CorOS downloads over Wi-Fi can now finish after 30 minutes. Tetrad still stops a
+  stalled download ([docs/updates.md](docs/updates.md)).
 - The screen no longer freezes about one minute after start when a CorOS update with long
   release notes is offered, such as CorOS 4.2.0. The screen stopped drawing and touch did
   nothing until a restart, and froze again at the next update check. Tetrad now shows up to

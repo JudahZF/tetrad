@@ -3,7 +3,7 @@
 //! The per-site RE results (driver payload VAs, seed, media offsets, loadsharc and version
 //! string) are in `data/v4_1_1_sites.tsv`; a test checks each row against [`ZENUI_VAS`].
 
-use crate::{Draft, Identity, MediaOffsets, Relocation};
+use crate::{Draft, Identity, MediaOffsets, ModelStore, Relocation};
 
 /// Hashes of `/opt/neuraldsp/ZenUI` and `/usr/bin/loadsharc_SC589` in the root file system of
 /// the CorOS 4.1.1 update package.
@@ -60,4 +60,6 @@ pub(crate) const DRAFT: Draft = Draft {
     // C: the 4.1.1 loadsharc is the 4.1.0 build, not stripped: the mapped bytes are equal,
     // so the booter tables and the `main` immediates are the 4.1.0 ones.
     loadsharc: Some(crate::v4_1_0::PROFILE.loadsharc),
+    // C: the 4.1.0 blob files, same names and layout.
+    models: Some(ModelStore::ModelFiles),
 };

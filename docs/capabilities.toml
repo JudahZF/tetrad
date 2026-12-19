@@ -81,7 +81,7 @@ gaps = "Not tested on a unit: a touch during a real boot, the 8 second selector 
 id = "coros_updates"
 what = "Downloads and installs a CorOS update on the unit. The new CorOS keeps the boot hook and the SSH keys."
 tested = "unit"
-gaps = "Tested from 4.1.0 to 4.1.1 only. A roll back to the other root partition is not tested."
+gaps = "Tested from 4.1.0 to 4.1.1. From 4.1.1 to 4.2.0 the install ran to the end on one unit, but the unit did not answer SSH after the restart; not solved yet. A roll back to the other root partition is not tested."
 
 [[capability]]
 id = "tetrad_updates"

@@ -282,7 +282,8 @@ impl LinuxRoot {
     }
 
     /// The `tetrad run` preflight (gap census r48 C6): stock ZenUI and loadsharc must be one
-    /// known build (`tetrad_firmware::Firmware::identify`) whose profile is complete and has a
+    /// known build (`tetrad_firmware::Firmware::identify`) whose profile is runnable
+    /// (`Firmware::runnable`: complete, with DSP model files that Tetrad loads) and has a
     /// VA for every ZenUI read site, because the seed, table and booter addresses belong to
     /// it. A CorOS update changes both files. Returns the profile for `tetrad_firmware::select`.
     /// Reads only. A known build keeps the 22 MB ZenUI image with its digest until the driver
@@ -292,7 +293,7 @@ impl LinuxRoot {
         let zenui = self.read_zenui()?;
         let loadsharc = Sha256::digest(self.read(LOADSHARC)?);
         let profile = Firmware::identify(zenui.sha256(), &loadsharc)
-            .and_then(Firmware::profile)
+            .and_then(Firmware::runnable)
             .map_err(|error| match error {
                 FirmwareError::UnknownZenUi => LinuxError::WrongImage("ZenUI"),
                 FirmwareError::LoadsharcMismatch(_) => LinuxError::WrongImage("loadsharc_SC589"),

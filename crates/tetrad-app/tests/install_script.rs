@@ -3,7 +3,7 @@
 //! to `/media/p4/tetrad`. A fake `ssh` runs each remote command with the unit's absolute paths
 //! moved under the fake root, and a stand-in answers `tetrad run --check`.
 //!
-//! S80drvinit: the CorOS file at `$QC_CORPUS_DIR/rootfs/etc/init.d/S80drvinit` when it is there
+//! S80drvinit: the matching CorOS file at `$QC_CORPUS_DIR/rootfs/etc/init.d/S80drvinit` when present
 //! (then the md5 pins in the scripts must match it), else a synthetic file with the stock UI
 //! line and pins made for it. `TD_REMOTE_PATH` (a directory of BusyBox applet wrappers, for
 //! example the unit's BusyBox 1.23.1 under qemu-arm) runs the remote commands with those tools.
@@ -77,6 +77,12 @@ fn pin(text: &str, pins: &[(&str, &str)]) -> String {
         + "\n"
 }
 
+#[derive(Clone, Copy)]
+enum Init {
+    Coros41,
+    Coros420,
+}
+
 struct Unit {
     base: PathBuf,
     stock: Vec<u8>,
@@ -85,7 +91,7 @@ struct Unit {
 }
 
 impl Unit {
-    fn new(name: &str) -> Self {
+    fn new(name: &str, init: Init) -> Self {
         let base =
             std::env::temp_dir().join(format!("tetrad-install-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
@@ -93,9 +99,23 @@ impl Unit {
         let new_launcher = launchers.join("tetrad-launcher.sh");
         let corpus = std::env::var_os("QC_CORPUS_DIR")
             .map(|dir| PathBuf::from(dir).join("rootfs/etc/init.d/S80drvinit"));
-        let real = corpus.and_then(|path| fs::read(path).ok());
+        let (stock_line, stock_pin, hooked_pin) = match init {
+            Init::Coros41 => ("TD_LINE_STOCK", "TD_INIT_STOCK_MD5", "TD_INIT_HOOKED_MD5"),
+            Init::Coros420 => (
+                "TD_LINE_420_STOCK",
+                "TD_INIT_420_STOCK_MD5",
+                "TD_INIT_420_HOOKED_MD5",
+            ),
+        };
+        let line = sourced(
+            &new_launcher,
+            &format!("printf '%s\\n' \"${stock_line}\""),
+            b"",
+        );
+        let real = corpus
+            .and_then(|path| fs::read(path).ok())
+            .filter(|file| file.windows(line.len()).any(|window| window == line));
         let stock = real.clone().unwrap_or_else(|| {
-            let line = sourced(&new_launcher, "printf '%s\\n' \"$TD_LINE_STOCK\"", b"");
             [
                 b"#!/bin/sh\n# synthetic S80drvinit\n".as_slice(),
                 &line,
@@ -108,9 +128,11 @@ impl Unit {
         let (stock_md5, hooked_md5) = (md5(&stock), md5(&hooked));
         if real.is_some() {
             let text = fs::read_to_string(&new_launcher).unwrap();
-            assert!(text.contains(&format!("\nTD_INIT_STOCK_MD5={stock_md5}\n")));
-            assert!(text.contains(&format!("\nTD_INIT_HOOKED_MD5={hooked_md5}\n")));
-            assert_eq!(md5(&old_hooked), OLD_HOOKED_PIN);
+            assert!(text.contains(&format!("\n{stock_pin}={stock_md5}\n")));
+            assert!(text.contains(&format!("\n{hooked_pin}={hooked_md5}\n")));
+            if matches!(init, Init::Coros41) {
+                assert_eq!(md5(&old_hooked), OLD_HOOKED_PIN);
+            }
         }
 
         // The computer side: a release layout (scripts/install.sh, launcher/, bin/tetrad).
@@ -119,17 +141,14 @@ impl Unit {
         fs::create_dir_all(release.join("launcher")).unwrap();
         let install = fs::read_to_string(Path::new(REPO).join("scripts/install.sh")).unwrap();
         assert!(install.contains(&format!("\nOLD_HOOKED_MD5={OLD_HOOKED_PIN}\n")));
-        let install = pin(&install, &[("OLD_HOOKED_MD5", &md5(&old_hooked))]);
+        let install = match init {
+            Init::Coros41 => pin(&install, &[("OLD_HOOKED_MD5", &md5(&old_hooked))]),
+            Init::Coros420 => install,
+        };
         fs::write(release.join("scripts/install.sh"), install).unwrap();
         for script in ["tetrad-launch.sh", "tetrad-launcher.sh", "tetrad-update.sh"] {
             let text = fs::read_to_string(launchers.join(script)).unwrap();
-            let text = pin(
-                &text,
-                &[
-                    ("TD_INIT_STOCK_MD5", &stock_md5),
-                    ("TD_INIT_HOOKED_MD5", &hooked_md5),
-                ],
-            );
+            let text = pin(&text, &[(stock_pin, &stock_md5), (hooked_pin, &hooked_md5)]);
             fs::write(release.join("launcher").join(script), text).unwrap();
         }
 
@@ -280,36 +299,38 @@ const D: &str = "root/media/p4/tetrad";
 /// byte for byte and deletes the folder.
 #[test]
 fn install_update_and_uninstall_on_a_stock_unit() {
-    let unit = Unit::new("stock");
-    unit.install_sh(&["install"]);
-    assert_eq!(unit.init_md5(), unit.hooked_md5);
-    let first = md5(&fs::read(unit.at("release/bin/tetrad")).unwrap());
-    assert_eq!(
-        unit.read(&format!("{D}/launcher/select")).unwrap().trim(),
-        first
-    );
-    for script in ["tetrad-launch.sh", "tetrad-launcher.sh", "tetrad-update.sh"] {
-        assert!(
-            unit.at(D).join("launcher").join(script).is_file(),
-            "{script}"
+    for init in [Init::Coros41, Init::Coros420] {
+        let unit = Unit::new("stock", init);
+        unit.install_sh(&["install"]);
+        assert_eq!(unit.init_md5(), unit.hooked_md5);
+        let first = md5(&fs::read(unit.at("release/bin/tetrad")).unwrap());
+        assert_eq!(
+            unit.read(&format!("{D}/launcher/select")).unwrap().trim(),
+            first
         );
+        for script in ["tetrad-launch.sh", "tetrad-launcher.sh", "tetrad-update.sh"] {
+            assert!(
+                unit.at(D).join("launcher").join(script).is_file(),
+                "{script}"
+            );
+        }
+        assert_eq!(unit.calls(), "tetrad run --check\nreboot\n");
+
+        let second = unit.binary(b"build 2");
+        unit.install_sh(&["update"]);
+        assert_eq!(
+            unit.read(&format!("{D}/launcher/select")).unwrap().trim(),
+            second
+        );
+        assert_eq!(unit.init_md5(), unit.hooked_md5);
+
+        unit.install_sh(&["--yes", "uninstall"]);
+        assert_eq!(
+            fs::read(unit.at("root/etc/init.d/S80drvinit")).unwrap(),
+            unit.stock
+        );
+        assert!(!unit.at(D).exists());
     }
-    assert_eq!(unit.calls(), "tetrad run --check\nreboot\n");
-
-    let second = unit.binary(b"build 2");
-    unit.install_sh(&["update"]);
-    assert_eq!(
-        unit.read(&format!("{D}/launcher/select")).unwrap().trim(),
-        second
-    );
-    assert_eq!(unit.init_md5(), unit.hooked_md5);
-
-    unit.install_sh(&["--yes", "uninstall"]);
-    assert_eq!(
-        fs::read(unit.at("root/etc/init.d/S80drvinit")).unwrap(),
-        unit.stock
-    );
-    assert!(!unit.at(D).exists());
 }
 
 /// A zen-rs unit: install and update both remove the zen-rs hook with the zen-rs launcher,
@@ -318,7 +339,7 @@ fn install_update_and_uninstall_on_a_stock_unit() {
 #[test]
 fn install_and_update_move_a_zen_rs_unit_to_tetrad() {
     for command in ["install", "update"] {
-        let unit = Unit::new(command);
+        let unit = Unit::new(command, Init::Coros41);
         unit.zen_rs();
         let output = unit.install_sh(&[command]);
         let text = String::from_utf8_lossy(&output.stdout);
@@ -360,7 +381,7 @@ fn install_and_update_move_a_zen_rs_unit_to_tetrad() {
 /// the code, SSH access and the installed extensions, and restarts.
 #[test]
 fn export_and_erase_settings_keep_the_code_and_ssh_access() {
-    let unit = Unit::new("settings");
+    let unit = Unit::new("settings", Init::Coros41);
     unit.install_sh(&["install"]);
     let settings = [
         "themes/night.json",

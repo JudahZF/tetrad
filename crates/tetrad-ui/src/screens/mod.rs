@@ -61,6 +61,7 @@ pub(crate) use numeric::{NumericEntry, NumericPurpose};
 pub(crate) use remote::scan_link;
 pub(crate) use support::{default_device_name, licence_file, product_name};
 pub(crate) use tools::{PanelKnob, panel_knob};
+pub(crate) use updater::release_notes_text;
 
 /// Row pitch of choice lists (also used to pre-scroll to the current value).
 pub(crate) const CHOICE_ROW: u32 = 48;
