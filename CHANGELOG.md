@@ -79,6 +79,8 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Fixed
 
+- Slow CorOS downloads over Wi-Fi can now finish after 30 minutes. Tetrad still stops a
+  stalled download ([docs/updates.md](docs/updates.md)).
 - The screen no longer freezes about one minute after start when a CorOS update with long
   release notes is offered, such as CorOS 4.2.0. The screen stopped drawing and touch did
   nothing until a restart, and froze again at the next update check. Tetrad now shows up to

@@ -65,7 +65,8 @@ pub enum UpdaterOp {
     DownloadUpdate = 3,
 }
 
-/// The forward message that carries a request over USB. Direct clients ignore it.
+/// The forward message that carries a request over USB. Direct clients also use the
+/// updater operation to handle the size probe and the package transfer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
     /// ProductForward (29): JSON API calls; carries the method.
@@ -236,7 +237,7 @@ pub struct CurlHttp<R, F> {
     pub scratch: PathBuf,
 }
 
-/// curl exit code for `--max-time` expiry.
+/// curl exit code for a timeout, including a stalled transfer.
 const CURL_TIMEOUT: i32 = 28;
 
 /// Largest header dump the size probe reads back. Real update headers are far smaller.
@@ -245,11 +246,17 @@ const PROBE_HEADER_LIMIT: u64 = 16 * 1024;
 impl<R: CommandRunner, F: Files> CurlHttp<R, F> {
     fn config(&mut self, request: &HttpRequest) -> Result<(String, bool), HttpError> {
         let mut config = format!(
-            "silent\nshow-error\nproto = \"=https\"\nproto-redir = \"=https\"\nurl = {}\nrequest = {}\nmax-time = {}\nwrite-out = \"\\n%{{http_code}}\"\n",
+            "silent\nshow-error\nproto = \"=https\"\nproto-redir = \"=https\"\nurl = {}\nrequest = {}\nwrite-out = \"\\n%{{http_code}}\"\n",
             quote(&request.url),
             quote(request.method.as_str()),
-            request.timeout.as_secs_f64(),
         );
+        if request.route == Route::Updater(UpdaterOp::DownloadUpdate) {
+            // (C) On Wi-Fi the CorOS download can outlast the USB deadline. (O) curl 7.40
+            // approximates stock's 60 s idle timeout with its lowest speed threshold.
+            config += "connect-timeout = 60\nspeed-limit = 1\nspeed-time = 60\n";
+        } else {
+            config += &format!("max-time = {}\n", request.timeout.as_secs_f64());
+        }
         if request.follow_redirects {
             // `proto-redir` above keeps every hop on HTTPS.
             config += "location\nmax-redirs = 3\n";
@@ -556,6 +563,22 @@ mod tests {
             Route::Updater(UpdaterOp::DownloadUpdateHeader),
             Duration::from_secs(60),
         )
+    }
+
+    #[test]
+    fn only_the_coros_package_uses_a_stall_timeout_on_wifi() {
+        let mut http = curl();
+        let mut request = probe_request();
+        let (probe, _) = http.config(&request).unwrap();
+        assert!(probe.contains("max-time = 60\n"));
+        assert!(!probe.contains("speed-time"));
+
+        request.route = Route::Updater(UpdaterOp::DownloadUpdate);
+        request.timeout = crate::updater::cloud::DOWNLOAD_TIMEOUT;
+        let (download, _) = http.config(&request).unwrap();
+        assert!(!download.contains("max-time"));
+        assert!(download.contains("connect-timeout = 60\n"));
+        assert!(download.contains("speed-limit = 1\nspeed-time = 60\n"));
     }
 
     #[test]

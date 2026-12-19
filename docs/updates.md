@@ -41,6 +41,10 @@ the boot hook and any SSH key that you added.
 In Tetrad, Settings → System → CorOS Updates works as stock: CHECK, DOWNLOAD COROS and UPDATE
 COROS (stock: DOWNLOAD UPDATE and UPDATE). Cortex Control can also start the install.
 
+On Wi-Fi, a CorOS download can take more than 30 minutes. Tetrad allows 60 seconds to
+connect. It stops a transfer if the speed stays below one byte per second for 60 seconds.
+Downloads through Cortex Control still have a 30-minute limit.
+
 1. **Version check.** Tetrad reads the offered version from the first line of the release notes.
    When Tetrad has no complete firmware profile for that version, UPDATE COROS first asks: "Tetrad does
    not support CorOS X yet. The update keeps Tetrad, but the Quad Cortex starts stock CorOS until

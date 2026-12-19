@@ -22,8 +22,8 @@ use crate::http::{HttpClient, HttpError, HttpRequest, Method, Route, UpdaterOp};
 pub const CHECK_TIMEOUT: Duration = Duration::from_millis(60_000);
 pub const CHANGELOG_TIMEOUT: Duration = Duration::from_millis(120_000);
 pub const HEADER_TIMEOUT: Duration = Duration::from_millis(60_000);
-/// USB download deadline, fixed at send time. Stock Wi-Fi instead aborts after 60 s without
-/// data; a total cap is owned policy for both.
+/// USB download deadline, fixed at send time. On Wi-Fi, `CurlHttp` watches for a stalled
+/// transfer instead. CorOS 4.2.0 can take over 30 minutes even with steady progress.
 pub const DOWNLOAD_TIMEOUT: Duration = Duration::from_millis(1_800_000);
 /// Stock reruns a failed flow while attempts < 5, the error is not 105 and the device is online
 /// or Control is connected (VA 0x0046bc94).
