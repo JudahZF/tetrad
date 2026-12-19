@@ -499,44 +499,127 @@ fn v4_1_0_reads_every_site_at_its_old_va() {
     }
 }
 
-/// Each 4.1.1 read site was found one by one by the RE (`tetrad-firmware/data/v4_1_1_sites.tsv`),
-/// not only through the span relocations of the 4.1.1 profile.
+/// Each read site of a relocated build was found one by one by the RE
+/// (`tetrad-firmware/data/v<x_y_z>_sites.tsv`), not only through the relocations of its profile.
 #[test]
-fn every_v4_1_1_site_has_an_re_result() {
-    let sites: Vec<(u32, u32)> = include_str!("../../../tetrad-firmware/data/v4_1_1_sites.tsv")
-        .lines()
-        .filter(|line| !line.starts_with('#'))
-        .map(|line| {
-            let hex = |field: &str| u32::from_str_radix(&field[2..], 16).unwrap();
-            let mut fields = line.split('\t');
-            (hex(fields.next().unwrap()), hex(fields.next().unwrap()))
-        })
-        .collect();
-    for segment in tables::zenui_reads().flat_map(|payload| payload.segments().iter().copied()) {
-        assert!(sites.contains(&(segment.va, segment.len)), "{segment:x?}");
+fn every_relocated_site_has_an_re_result() {
+    for tsv in [
+        include_str!("../../../tetrad-firmware/data/v4_1_1_sites.tsv"),
+        include_str!("../../../tetrad-firmware/data/v4_2_0_sites.tsv"),
+    ] {
+        let sites: Vec<(u32, u32)> = tsv
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .map(|line| {
+                let hex = |field: &str| u32::from_str_radix(&field[2..], 16).unwrap();
+                let mut fields = line.split('\t');
+                (hex(fields.next().unwrap()), hex(fields.next().unwrap()))
+            })
+            .collect();
+        for segment in tables::zenui_reads().flat_map(|payload| payload.segments().iter().copied())
+        {
+            assert!(sites.contains(&(segment.va, segment.len)), "{segment:x?}");
+        }
     }
 }
 
-/// A relocated build reads each site at its own VA, also from a kept table set; a site
-/// without a VA fails instead of reading other bytes.
+/// A relocated build reads each site at its own VA, a split site piece by piece in site
+/// order, also from a kept table set; a site with a byte without a VA fails instead of
+/// reading other bytes.
 #[test]
 fn relocated_builds_read_each_site_at_its_own_va() {
     use tetrad_firmware::{Relocation, ZenUiVas};
-    const MOVED: &[Relocation] = &[Relocation {
-        from: 0x1000,
-        len: 8,
-        to: 0x2004,
-    }];
+    const MOVED: &[Relocation] = &[
+        Relocation {
+            from: 0x1000,
+            len: 8,
+            to: 0x2004,
+        },
+        // The tail of a split site, stored before its head.
+        Relocation {
+            from: 0x1008,
+            len: 2,
+            to: 0x2000,
+        },
+    ];
     const SITE: StockPayload = StockPayload::new(&[Segment { va: 0x1002, len: 4 }]);
-    const OUTSIDE: StockPayload = StockPayload::new(&[Segment { va: 0x1006, len: 4 }]);
+    const SPLIT: StockPayload = StockPayload::new(&[Segment { va: 0x1006, len: 4 }]);
+    const OUTSIDE: StockPayload = StockPayload::new(&[Segment { va: 0x1008, len: 4 }]);
     let tables = ElfTables::flat(0x2000, (0..16).collect(), ZenUiVas::Relocated(MOVED));
     assert_eq!(tables.read(SITE), Ok(vec![6, 7, 8, 9]));
+    assert_eq!(tables.read(SPLIT), Ok(vec![10, 11, 0, 1]));
     assert_eq!(
         tables.read(OUTSIDE),
-        Err(TableError::Unrelocated { va: 0x1006, len: 4 })
+        Err(TableError::Unrelocated { va: 0x1008, len: 4 })
     );
-    let kept = tables.keep([SITE]).unwrap();
+    let kept = tables.keep([SITE, SPLIT]).unwrap();
     assert_eq!(kept.read(SITE), Ok(vec![6, 7, 8, 9]));
+    assert_eq!(kept.read(SPLIT), Ok(vec![10, 11, 0, 1]));
+}
+
+/// Real-file check of every complete build: each `TETRAD_STOCK_ZENUI_<x_y_z>` names the stock
+/// ZenUI of that build (for example `TETRAD_STOCK_ZENUI_4_2_0=/path/ZenUI`). Every image must
+/// pass its digest check, read every site of [`tables::zenui_reads`] (also from the kept
+/// driver set) and hold its media tables at the file offsets of its profile; all images must
+/// give equal bytes per site. Run it when a profile changes:
+/// `cargo test --locked -p tetrad-dsp-host stock_zenui -- --ignored`. Failures name sites only,
+/// never bytes.
+#[test]
+#[ignore = "needs stock ZenUI files"]
+fn stock_zenui_builds_read_equal_sites() {
+    use tetrad_firmware::Firmware;
+    let mut builds = Vec::new();
+    for firmware in Firmware::ALL {
+        let Ok(profile) = firmware.profile() else {
+            continue;
+        };
+        let var = format!("TETRAD_STOCK_ZENUI_{}", profile.version.replace('.', "_"));
+        if let Some(path) = std::env::var_os(&var) {
+            builds.push((profile, std::fs::read(path).unwrap()));
+        }
+    }
+    assert!(!builds.is_empty(), "set TETRAD_STOCK_ZENUI_<x_y_z>");
+    let mut first: Option<Vec<Vec<u8>>> = None;
+    for (profile, image) in builds {
+        let firmware = profile.firmware;
+        let media = profile.zenui.media;
+        let tables = ElfTables::of_build(image.clone(), profile).unwrap();
+        let kept = ElfTables::of_build(image.clone(), profile)
+            .and_then(|tables| tables.keep(drivers::stock_payloads()))
+            .unwrap();
+        let reads: Vec<Vec<u8>> = tables::zenui_reads()
+            .map(|payload| tables.read(payload).unwrap())
+            .collect();
+        for payload in drivers::stock_payloads() {
+            let ok = kept.read(payload) == tables.read(payload);
+            assert!(ok, "{firmware} kept {:x?}", payload.segments()[0]);
+        }
+        // (file offset, site VA, len) of each media table.
+        for (offset, va, len) in [
+            (media.cipher_seed, 0x0141_1478, 57),
+            (media.reverb_table, 0x00a5_39b8, 0x1c0),
+            (media.default_ir, 0x00f5_5780, 0x1000),
+            (media.petrucci_rooms, 0x00a4_fc00, 0x3000),
+            (media.mono_reverb, 0x00a5_2c00, 0x1c0),
+            (media.stereo_reverb, 0x00a5_2f10, 0x1c0),
+        ] {
+            let payload = tables::zenui_reads()
+                .find(|payload| payload.segments() == [Segment { va, len }])
+                .unwrap();
+            let site = tables.read(payload);
+            let ok = image.get(offset..offset + len as usize) == site.ok().as_deref();
+            assert!(ok, "{firmware} media {va:#x}");
+        }
+        match &first {
+            None => first = Some(reads),
+            Some(expected) => {
+                for ((payload, read), expected) in tables::zenui_reads().zip(&reads).zip(expected) {
+                    let ok = read == expected;
+                    assert!(ok, "{firmware} {:x?}", payload.segments()[0]);
+                }
+            }
+        }
+    }
 }
 
 /// The table readers read only sites of [`tables::zenui_reads`], so

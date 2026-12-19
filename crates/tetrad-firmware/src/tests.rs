@@ -55,6 +55,7 @@ fn v4_1_0_profile_keeps_the_old_pins() {
 fn identify_needs_the_zenui_and_loadsharc_of_one_build() {
     let v410 = Firmware::V4_1_0.identity();
     let v411 = Firmware::V4_1_1.identity();
+    let v420 = Firmware::V4_2_0.identity();
     assert_eq!(
         Firmware::identify(&v410.zenui_sha256, &v410.loadsharc_sha256),
         Ok(Firmware::V4_1_0)
@@ -63,9 +64,19 @@ fn identify_needs_the_zenui_and_loadsharc_of_one_build() {
         Firmware::identify(&v411.zenui_sha256, &v411.loadsharc_sha256),
         Ok(Firmware::V4_1_1)
     );
+    // 4.2.0 ships the 4.1.0 loadsharc: the ZenUI alone tells the two builds apart.
+    assert_eq!(v420.loadsharc_sha256, v410.loadsharc_sha256);
+    assert_eq!(
+        Firmware::identify(&v420.zenui_sha256, &v420.loadsharc_sha256),
+        Ok(Firmware::V4_2_0)
+    );
     assert_eq!(
         Firmware::identify(&v410.zenui_sha256, &v411.loadsharc_sha256),
         Err(FirmwareError::LoadsharcMismatch(Firmware::V4_1_0))
+    );
+    assert_eq!(
+        Firmware::identify(&v420.zenui_sha256, &v411.loadsharc_sha256),
+        Err(FirmwareError::LoadsharcMismatch(Firmware::V4_2_0))
     );
     assert_eq!(
         Firmware::identify(&[0; 32], &v410.loadsharc_sha256),
@@ -76,33 +87,50 @@ fn identify_needs_the_zenui_and_loadsharc_of_one_build() {
 /// A draft build has a profile exactly when no slot is open; the error names the open slots.
 #[test]
 fn a_draft_build_is_refused_while_a_slot_is_open() {
-    let missing = v4_1_1::DRAFT.missing();
-    match Firmware::V4_1_1.profile() {
-        Ok(profile) => {
-            assert!(missing.is_empty());
-            assert!(matches!(profile.zenui.vas, ZenUiVas::Relocated(_)));
-        }
-        Err(error) => assert_eq!(
-            error,
-            FirmwareError::Incomplete {
-                firmware: Firmware::V4_1_1,
-                missing,
+    for (firmware, draft) in [
+        (Firmware::V4_1_1, v4_1_1::DRAFT),
+        (Firmware::V4_2_0, v4_2_0::DRAFT),
+    ] {
+        let missing = draft.missing();
+        match firmware.profile() {
+            Ok(profile) => {
+                assert!(missing.is_empty());
+                assert!(matches!(profile.zenui.vas, ZenUiVas::Relocated(_)));
             }
-        ),
+            Err(error) => assert_eq!(error, FirmwareError::Incomplete { firmware, missing }),
+        }
     }
 }
 
-/// The INSTALL version guard: an offered version is supported only as the version string of
-/// a complete build; anything else (a newer CorOS, the opaque `versionId`, nothing) is not.
+/// `tetrad run` starts only on a build whose DSP models Tetrad loads. 4.2.0 is complete for
+/// bring-up and host tools, but its models are in packs, so the run check refuses it.
 #[test]
-fn by_version_names_only_complete_builds() {
+fn only_builds_with_model_files_are_runnable() {
+    for firmware in [Firmware::V4_1_0, Firmware::V4_1_1] {
+        assert_eq!(firmware.runnable(), firmware.profile());
+    }
+    let profile = Firmware::V4_2_0.profile().unwrap();
+    assert_eq!(profile.models, ModelStore::CorePacks);
+    assert_eq!(
+        Firmware::V4_2_0.runnable(),
+        Err(FirmwareError::ModelPacks(Firmware::V4_2_0))
+    );
+}
+
+/// The INSTALL version guard: an offered version is supported only as the version string of
+/// a runnable build; anything else (a newer CorOS, a build whose DSP models Tetrad cannot
+/// load, the opaque `versionId`, nothing) is not.
+#[test]
+fn by_version_names_only_runnable_builds() {
     assert_eq!(Firmware::by_version("4.1.0"), Some(Firmware::V4_1_0));
     assert_eq!(
         Firmware::by_version(" 4.1.1\n"),
         Firmware::V4_1_1.profile().ok().map(|_| Firmware::V4_1_1)
     );
     for other in [
+        "4.2.0",
         "4.1.2",
+        "4.2.1",
         "4.1",
         "CorOS 4.1.1",
         "G_mwOjzYsxyL2iV8N5l6r1z7yQdN5gvV",
@@ -116,7 +144,7 @@ fn by_version_names_only_complete_builds() {
 /// range past the 32-bit address space.
 #[test]
 fn relocation_tables_are_sorted_and_disjoint() {
-    for table in [v4_1_1::DRAFT.zenui_vas.unwrap_or_default()] {
+    for table in [v4_1_1::DRAFT, v4_2_0::DRAFT].map(|draft| draft.zenui_vas.unwrap_or_default()) {
         for entry in table {
             assert!(entry.len > 0, "{entry:x?}");
             assert!(entry.from.checked_add(entry.len).is_some(), "{entry:x?}");
@@ -156,6 +184,56 @@ fn relocate_maps_whole_ranges_only() {
     assert_eq!(vas.relocate(0x1110, 1), None);
 }
 
+/// A range across adjacent entries reads in pieces; a gap, a range past the last entry or one
+/// below the first has none.
+#[test]
+fn pieces_cross_adjacent_entries_only() {
+    let piece = |from, len, to| Relocation { from, len, to };
+    assert_eq!(
+        ZenUiVas::Canonical.pieces(0x0141_1478, 57),
+        Some(vec![piece(0x0141_1478, 57, 0x0141_1478)])
+    );
+    const TABLE: &[Relocation] = &[
+        Relocation {
+            from: 0x1000,
+            len: 0x100,
+            to: 0x2000,
+        },
+        Relocation {
+            from: 0x1100,
+            len: 0x10,
+            to: 0x0800,
+        },
+        Relocation {
+            from: 0x1200,
+            len: 0x10,
+            to: 0x0900,
+        },
+    ];
+    let vas = ZenUiVas::Relocated(TABLE);
+    assert_eq!(
+        vas.pieces(0x1080, 0x10),
+        Some(vec![piece(0x1080, 0x10, 0x2080)])
+    );
+    assert_eq!(
+        vas.pieces(0x10f0, 0x18),
+        Some(vec![piece(0x10f0, 0x10, 0x20f0), piece(0x1100, 8, 0x0800)])
+    );
+    assert_eq!(vas.relocate(0x10f0, 0x18), None);
+    // Across the gap 0x1110..0x1200, below the first entry, past the last one, past u32.
+    assert_eq!(vas.pieces(0x1108, 0x100), None);
+    assert_eq!(vas.pieces(0x0ff0, 0x20), None);
+    assert_eq!(vas.pieces(0x1208, 0x10), None);
+    assert_eq!(vas.pieces(0x1208, u32::MAX), None);
+    assert_eq!(ZenUiVas::Canonical.pieces(u32::MAX, 1), None);
+    let overflow = ZenUiVas::Relocated(&[Relocation {
+        from: 0,
+        len: 8,
+        to: u32::MAX - 3,
+    }]);
+    assert_eq!(overflow.pieces(0, 8), None);
+}
+
 /// The RE results of each 4.1.1 read site (`data/v4_1_1_sites.tsv`): `(4.1.0 VA, len,
 /// 4.1.1 VA)`.
 fn v4_1_1_sites() -> impl Iterator<Item = (u32, u32, u32)> {
@@ -186,10 +264,51 @@ fn v4_1_1_sites_match_the_re_map() {
     assert_eq!(count, 703);
 }
 
+/// The RE results of each 4.2.0 read site (`data/v4_2_0_sites.tsv`): `(4.1.0 VA, len,
+/// pieces as (4.2.0 VA, len))`.
+fn v4_2_0_sites() -> impl Iterator<Item = (u32, u32, Vec<(u32, u32)>)> {
+    let hex = |field: &str| u32::from_str_radix(field.trim_start_matches("0x"), 16).unwrap();
+    include_str!("../data/v4_2_0_sites.tsv")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(move |line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            assert!(matches!(fields[4], "C" | "I"), "{line}");
+            let pieces = (fields[2].split('+').map(hex))
+                .zip(fields[3].split('+').map(hex))
+                .collect();
+            (hex(fields[0]), hex(fields[1]), pieces)
+        })
+}
+
+/// Every site the RE found reads in exactly its RE pieces, and the pieces cover the site.
+#[test]
+fn v4_2_0_sites_match_the_re_map() {
+    let vas = Firmware::V4_2_0.profile().unwrap().zenui.vas;
+    let mut count = 0;
+    for (va, len, expected) in v4_2_0_sites() {
+        let pieces = vas.pieces(va, len).unwrap_or_else(|| panic!("{va:#x}"));
+        let found: Vec<(u32, u32)> = pieces.iter().map(|piece| (piece.to, piece.len)).collect();
+        assert_eq!(found, expected, "{va:#x}");
+        assert_eq!(
+            found.iter().map(|&(_, len)| len).sum::<u32>(),
+            len,
+            "{va:#x}"
+        );
+        count += 1;
+    }
+    assert_eq!(count, 701);
+}
+
 /// The media file offsets and the site VAs name the same tables: in each complete build an
-/// offset is its relocated 4.1.0 table VA − 0x8000 (the first `PT_LOAD` segment).
+/// offset is its relocated 4.1.0 table VA − the VA of the first `PT_LOAD` segment (file
+/// offset 0).
 #[test]
 fn media_offsets_agree_with_the_zenui_vas() {
+    let first_load_va = |firmware| match firmware {
+        Firmware::V4_1_0 | Firmware::V4_1_1 => 0x8000,
+        Firmware::V4_2_0 => 0,
+    };
     let site = |media: MediaOffsets| {
         [
             (media.cipher_seed, 57),
@@ -207,7 +326,8 @@ fn media_offsets_agree_with_the_zenui_vas() {
         };
         for ((offset, len), (own, _)) in sites.into_iter().zip(site(profile.zenui.media)) {
             let va = profile.zenui.vas.relocate(offset as u32 + 0x8000, len);
-            assert_eq!(va, Some(own as u32 + 0x8000), "{firmware} {offset:#x}");
+            let own = own as u32 + first_load_va(firmware);
+            assert_eq!(va, Some(own), "{firmware} {offset:#x}");
         }
     }
 }

@@ -1,6 +1,8 @@
 //! CorOS 4.1.0: the reference build. The site VAs in the code are its VAs.
 
-use crate::{BooterCore, Identity, LoadsharcLayout, MediaOffsets, Profile, ZenUi, ZenUiVas};
+use crate::{
+    BooterCore, Identity, LoadsharcLayout, MediaOffsets, ModelStore, Profile, ZenUi, ZenUiVas,
+};
 
 pub(crate) const IDENTITY: Identity = Identity {
     zenui_sha256: crate::sha256("c3c2d0a645443948bf4ffd7a9a2222911a548a773c8e09c218af1aeed65c09d7"),
@@ -39,4 +41,6 @@ pub(crate) const PROFILE: Profile = Profile {
             app_mailbox: 0x2008_2000,
         },
     },
+    // C: one encrypted file per model in `blobs/core1`, `diffs.blob` in `core2` to `core4`.
+    models: ModelStore::ModelFiles,
 };

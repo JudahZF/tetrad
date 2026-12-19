@@ -9,7 +9,8 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 - The SSH installer and boot launcher recognise the CorOS 4.2.0 startup script. Update Tetrad
   first so it can keep the boot hook when you install CorOS 4.2.0
-  ([docs/updates.md](docs/updates.md)).
+  ([docs/updates.md](docs/updates.md)). Tetrad does not run on CorOS 4.2.0 yet: it cannot load
+  the new DSP model packs, so the unit starts stock CorOS.
 - Extension API 9: `modelNames` in the manifest. An extension can give catalog models other
   names, such as the names of the real amps and pedals. The Grid, the block list, Mappings and
   the Custom mode show them, and search finds a model by either name. Presets, Cortex Control
