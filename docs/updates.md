@@ -50,7 +50,8 @@ Downloads through Cortex Control still have a 30-minute limit.
    not support CorOS X yet. The update keeps Tetrad, but the Quad Cortex starts stock CorOS until
    Tetrad supports CorOS X." CANCEL sends nothing. INSTALL continues. Cortex Control does not
    ask.
-   Tetrad shows up to 64 KB of the release notes and cuts longer notes.
+   Tetrad reads up to 64 KB of release notes for the screen. **What's New** shows
+   headings, paragraphs and lists as text. Cortex Control still gets the original notes.
 2. **Stock steps.** Tetrad mutes the outputs, locks Cortex Control and masks the local inputs, as
    stock does.
 3. **The installer.** Tetrad runs `/bin/sh /media/p4/tetrad/launcher/tetrad-update.sh` in

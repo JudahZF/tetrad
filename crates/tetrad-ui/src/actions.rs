@@ -291,7 +291,7 @@ impl UiState {
                 }
             }
             Control::ShowChangelog => {
-                let body = snapshot.updater.changelog.clone();
+                let body = crate::screens::release_notes_text(&snapshot.updater.changelog);
                 self.reset_scroll(ListId::Changelog);
                 self.overlay = Some(Overlay::Info {
                     title: "SEE WHAT'S NEW".into(),
@@ -886,12 +886,13 @@ impl UiState {
 
     /// The first boot after an update (`0x54491c`, marker `changelog_boot` `0x4e4398`): the
     /// popup `+0x120` with title "CorOS: %1" (`0x351c58`) and the release notes (`0x351d24`).
-    /// I: the popup class is not named; Tetrad uses its scrolled info card.
+    /// I: the popup class is not named; Tetrad uses its scrolled info card, with the notes as
+    /// text ([`crate::screens::release_notes_text`]).
     pub fn show_update_notes(&mut self, version: &str, notes: String) {
         self.reset_scroll(ListId::Changelog);
         self.overlay = Some(Overlay::Info {
             title: format!("CorOS: {version}").into(),
-            body: notes,
+            body: crate::screens::release_notes_text(&notes),
         });
     }
 

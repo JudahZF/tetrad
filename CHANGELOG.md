@@ -33,6 +33,8 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Changed
 
+- **What's New** shows CorOS release notes as text with headings and bullet points.
+  The notes sent to Cortex Control stay unchanged ([docs/updates.md](docs/updates.md)).
 - Clearer status and help:
   - Settings → Support → **Send Report** is now **Support File**. The page says that Tetrad
     sends no reports, and that Cortex Control cannot get the logs or calibrate the gain

@@ -391,6 +391,122 @@ fn confirm_panel(l: &mut Layout, title: &'static str, body: String, primary: &'s
     );
 }
 
+/// The CorOS release notes as text for the What's New card. The cloud sends them as a small
+/// HTML subset (4.2.0: `h2`, `h3`, `p`, `strong`, `em`, `ul`, `li` and `&amp;`); stock shows
+/// them as rich text (I). Owned (O): a heading, paragraph or list ends in a blank line, `li`
+/// starts a "• " line, `br` breaks the line, other tags go (their text stays), the five XML
+/// entities, common symbols and numeric entities are decoded, and runs of whitespace are one space.
+/// Notes without these tags are plain text and stay as they are. A tag cut off at the end
+/// goes; a `<` or `&` that starts no tag or entity stays. One pass with no look-back. Only
+/// the card shows this text: the stored notes and Cortex Control keep the original bytes.
+pub(crate) fn release_notes_text(notes: &str) -> String {
+    const BLOCKS: [&str; 10] = ["p", "div", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6"];
+    const INLINE: [&str; 6] = ["strong", "b", "em", "i", "u", "span"];
+    let mut text = NotesText {
+        out: String::with_capacity(notes.len()),
+        breaks: 0,
+        space: false,
+    };
+    let mut html = false;
+    let mut rest = notes;
+    while let Some(ch) = rest.chars().next() {
+        let mut len = ch.len_utf8();
+        match ch {
+            '<' if rest[1..]
+                .starts_with(|c: char| matches!(c, '/' | '!') || c.is_ascii_alphabetic()) =>
+            {
+                let Some(end) = rest.find('>') else { break };
+                len = end + 1;
+                let tag = &rest[1..end];
+                let opening = !tag.starts_with('/');
+                let name = tag.trim_start_matches('/');
+                let name = &name[..name
+                    .find(|c: char| !c.is_ascii_alphanumeric())
+                    .unwrap_or(name.len())];
+                let is = |names: &[&str]| names.iter().any(|n| n.eq_ignore_ascii_case(name));
+                if name.eq_ignore_ascii_case("br") {
+                    text.breaks = (text.breaks + 1).min(2);
+                } else if name.eq_ignore_ascii_case("li") {
+                    text.breaks = text.breaks.max(1);
+                    if opening {
+                        text.push("• ");
+                    }
+                } else if is(&BLOCKS) {
+                    text.breaks = 2;
+                } else if !is(&INLINE) {
+                    rest = &rest[len..];
+                    continue;
+                }
+                html = true;
+            }
+            '&' => {
+                let entity = rest[1..]
+                    .bytes()
+                    .take(10)
+                    .position(|b| b == b';')
+                    .and_then(|end| Some((entity(&rest[1..=end])?, end + 2)));
+                match entity {
+                    Some((decoded, entity_len)) => {
+                        len = entity_len;
+                        text.push(decoded.encode_utf8(&mut [0; 4]));
+                    }
+                    None => text.push("&"),
+                }
+            }
+            c if c.is_whitespace() => text.space = true,
+            _ => text.push(&rest[..len]),
+        }
+        rest = &rest[len..];
+    }
+    if html { text.out } else { notes.to_owned() }
+}
+
+/// [`release_notes_text`] output: the line breaks (at most 2) and the space that wait for the
+/// next text, so none is left at the start or end.
+struct NotesText {
+    out: String,
+    breaks: u8,
+    space: bool,
+}
+
+impl NotesText {
+    fn push(&mut self, text: &str) {
+        if !self.out.is_empty() {
+            if self.breaks > 0 {
+                self.out.extend((0..self.breaks).map(|_| '\n'));
+            } else if self.space && !self.out.ends_with(' ') {
+                self.out.push(' ');
+            }
+        }
+        self.breaks = 0;
+        self.space = false;
+        self.out.push_str(text);
+    }
+}
+
+/// One HTML entity name (between `&` and `;`); `None` if it is not one Tetrad decodes.
+fn entity(name: &str) -> Option<char> {
+    match name {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        "nbsp" => Some('\u{a0}'),
+        "reg" => Some('®'),
+        "copy" => Some('©'),
+        "trade" => Some('™'),
+        _ => {
+            let number = name.strip_prefix('#')?;
+            let code = match number.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16),
+                None => number.parse(),
+            };
+            char::from_u32(code.ok()?).filter(|c| !c.is_control())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -631,6 +747,60 @@ mod tests {
         ui.handle_input(InputEvent::Activate(download));
         let proceed = Control::Dialog(DialogButton::Primary);
         assert_eq!(ui.handle_input(InputEvent::Activate(proceed)), request);
+    }
+
+    /// Synthetic notes in the stock HTML subset (CorOS 4.2.0 showed its tags as text).
+    const HTML_NOTES: &str = "<h2 align=\"left\">CorOS 9.9.9</h2>\n\n<h3 align=\"left\">ADDED</h3>\n\
+        <p><strong>New devices</strong></p>\n<p>Presets &amp; settings, <em>(Sample&#174; A)</em>.</p>\n\
+        <ul>\n  <li>One &lt;mk2&gt;</li>\n  <li>Line one<br>line two</li>\n</ul>\n<p>After</p>\n";
+
+    /// What's New reads as text: headings and paragraphs, "• " list lines, `br` line breaks
+    /// and decoded entities. Plain-text notes stay as they are.
+    #[test]
+    fn release_notes_html_reads_as_text() {
+        assert_eq!(
+            release_notes_text(HTML_NOTES),
+            "CorOS 9.9.9\n\nADDED\n\nNew devices\n\nPresets & settings, (Sample® A).\n\n\
+             • One <mk2>\n• Line one\nline two\n\nAfter"
+        );
+        let plain = "New Features\n- One &amp; two.\n  - <guitar> amp";
+        assert_eq!(release_notes_text(plain), plain);
+        assert_eq!(release_notes_text("<p>&reg; &copy; &trade;</p>"), "® © ™");
+    }
+
+    /// Cut-off or hostile notes (up to the 64 KB bound) never panic and stay bounded: a cut tag
+    /// at the end goes, and text that is no tag or known entity stays.
+    #[test]
+    fn release_notes_survive_cut_and_hostile_html() {
+        assert_eq!(release_notes_text("<p>Cut é <stro"), "Cut é");
+        let odd = "a < b && c &bogus; &#0; &#xD800; &#99999999999; &";
+        assert_eq!(release_notes_text(&format!("<p>{odd}")), odd);
+        let open = format!("<p>x{}", "<a".repeat(MAX_NOTES_BYTES / 2));
+        assert_eq!(release_notes_text(&open), "x");
+        let items = "<li>".repeat(MAX_NOTES_BYTES / 4);
+        assert!(release_notes_text(&items).len() <= items.len() * 5 / 4);
+        let amps = format!("<br>{}", "&".repeat(MAX_NOTES_BYTES));
+        assert_eq!(release_notes_text(&amps).len(), MAX_NOTES_BYTES);
+    }
+
+    /// SEE WHAT'S NEW and the first-boot card show the notes as text; the snapshot (stored and
+    /// sent to Cortex Control) keeps the original HTML.
+    #[test]
+    fn whats_new_shows_text_and_keeps_the_html() {
+        let mut ui = UiState::new();
+        let mut snapshot = ui.snapshot().clone();
+        snapshot.updater = UpdaterView {
+            changelog: HTML_NOTES.into(),
+            ..view(UpdaterState::Idle, UpdaterStatus::NewVersionAvailable, true)
+        };
+        ui.set_snapshot(snapshot).unwrap();
+        ui.navigate(Screen::Settings(crate::SettingsPage::Updates));
+        ui.handle_input(InputEvent::Activate(Control::ShowChangelog));
+        let text = release_notes_text(HTML_NOTES);
+        assert!(matches!(&ui.overlay, Some(Overlay::Info { body, .. }) if *body == text));
+        assert_eq!(ui.snapshot().updater.changelog, HTML_NOTES);
+        ui.show_update_notes("9.9.9", HTML_NOTES.into());
+        assert!(matches!(&ui.overlay, Some(Overlay::Info { body, .. }) if *body == text));
     }
 
     /// The Tetrad version guard: UPDATE installs at once for a version Tetrad supports. For
