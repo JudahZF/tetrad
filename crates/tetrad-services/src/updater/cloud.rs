@@ -113,14 +113,26 @@ pub fn reset(files: &mut impl Files) -> Result<(), FileError> {
     files.sync()
 }
 
+/// Read room for the version line of `/media/p4/changelog`, on top of the notes bound.
+pub const VERSION_LINE_BYTES: usize = 256;
+
 /// Release info for an `UpdaterMessage` status reply: the first line of `/media/p4/changelog`
-/// is the version id, the rest the changelog (VAs 0x004e51c8, 0x004e54a8).
-pub fn release_notes(files: &mut impl Files) -> Result<Option<(String, String)>, FileError> {
-    Ok(files.read(Path::new(paths::CHANGELOG))?.map(|bytes| {
-        let text = String::from_utf8_lossy(&bytes);
-        let (first, rest) = text.split_once('\n').unwrap_or((&text, ""));
-        (first.trim().to_owned(), rest.to_owned())
-    }))
+/// is the version id, the rest the changelog (VAs 0x004e51c8, 0x004e54a8). O: at most `max`
+/// bytes of the changelog are kept, cut at a char boundary, and at most [`VERSION_LINE_BYTES`]
+/// more are read for the version line.
+pub fn release_notes(
+    files: &mut impl Files,
+    max: usize,
+) -> Result<Option<(String, String)>, FileError> {
+    let limit = u64::try_from(max.saturating_add(VERSION_LINE_BYTES)).unwrap_or(u64::MAX);
+    Ok(files
+        .read_bounded(Path::new(paths::CHANGELOG), limit)?
+        .map(|bytes| {
+            let text = String::from_utf8_lossy(&bytes);
+            let (first, rest) = text.split_once('\n').unwrap_or((&text, ""));
+            let rest = &rest[..rest.floor_char_boundary(max)];
+            (first.trim().to_owned(), rest.to_owned())
+        }))
 }
 
 fn ok_status(status: u16) -> Result<(), UpdateError> {
@@ -354,8 +366,15 @@ mod tests {
         http.respond(200, "4.2.0\nFixes\n");
         publish_offer(&mut http, &mut files, &offer).unwrap();
         assert_eq!(
-            release_notes(&mut files).unwrap(),
+            release_notes(&mut files, 64).unwrap(),
             Some(("4.2.0".into(), "Fixes\n".into()))
+        );
+        // Longer notes are cut at a char boundary: "é" is two bytes.
+        http.respond(200, "4.2.0\nab\u{e9}cd\n");
+        publish_offer(&mut http, &mut files, &offer).unwrap();
+        assert_eq!(
+            release_notes(&mut files, 3).unwrap(),
+            Some(("4.2.0".into(), "ab".into()))
         );
 
         http.respond(206, r#"{"Content-Length":"4"}"#);

@@ -733,7 +733,8 @@ impl CloudJob {
         let mut notes = None;
         if let CheckOutcome::Available(offer) = &outcome {
             tetrad_services::updater::cloud::publish_offer(http, files, offer)?;
-            notes = tetrad_services::updater::cloud::release_notes(files)?;
+            notes =
+                tetrad_services::updater::cloud::release_notes(files, tetrad_ui::MAX_NOTES_BYTES)?;
         }
         Ok((outcome, notes))
     }

@@ -1817,6 +1817,18 @@ fn stomp_rename_simplifies_and_uppercases_only_an_ascii_first_letter() {
     );
 }
 
+/// CorOS release notes may pass the general text bound (the 4.2.0 notes are 8 KB). Before, a
+/// longer changelog failed every sync, so the screen and touch froze after an update check.
+#[test]
+fn long_release_notes_are_a_valid_snapshot() {
+    let mut ui = UiState::new();
+    let mut snapshot = ui.snapshot().clone();
+    snapshot.updater.changelog = "a".repeat(8 * 1024);
+    assert_eq!(ui.set_snapshot(snapshot.clone()), Ok(()));
+    snapshot.updater.changelog = "a".repeat(MAX_NOTES_BYTES + 1);
+    assert_eq!(ui.set_snapshot(snapshot), Err(UiError::TextTooLong));
+}
+
 #[test]
 fn snapshot_limits_preserve_last_valid_state() {
     let mut ui = UiState::new();

@@ -9,6 +9,9 @@ pub const MAX_PRESETS: usize = 128;
 /// View scrolls through all of them (issue #100).
 pub const MAX_SETLIST_PRESETS: usize = 256;
 pub const MAX_TEXT_BYTES: usize = 4096;
+/// Bound for the CorOS release notes ([`crate::UpdaterView::changelog`]). They are longer
+/// than other texts: the CorOS 4.2.0 notes are 8 KB.
+pub const MAX_NOTES_BYTES: usize = 64 * 1024;
 /// Bound for catalog-style lists (models, setlists, networks, backups, parameters).
 pub const MAX_LIST_ITEMS: usize = 1024;
 /// Owned bound for the Virtual Device Preset list (user and factory rows of every model).
