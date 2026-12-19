@@ -2571,6 +2571,7 @@ impl UiSnapshot {
         let preset_titles = new_presets.then(|| self.presets.iter().map(|preset| &*preset.title));
         if (self.texts().chain(preset_titles.into_iter().flatten()))
             .any(|text| text.len() > MAX_TEXT_BYTES)
+            || self.updater.changelog.len() > MAX_NOTES_BYTES
         {
             return Err(UiError::TextTooLong);
         }
@@ -2599,7 +2600,7 @@ impl UiSnapshot {
                     .flat_map(|item| [&item.title, &item.detail]),
             )
             .chain(self.backups.busy.iter().map(|(text, _)| text))
-            .chain([&self.updater.current_version, &self.updater.changelog])
+            .chain([&self.updater.current_version])
             .chain(self.updater.available_version.iter())
             .chain(self.wifi.ip_address.iter())
             .chain(match &self.updater.channel {

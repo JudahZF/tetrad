@@ -79,6 +79,10 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Fixed
 
+- The screen no longer freezes about one minute after start when a CorOS update with long
+  release notes is offered, such as CorOS 4.2.0. The screen stopped drawing and touch did
+  nothing until a restart, and froze again at the next update check. Tetrad now shows up to
+  64 KB of release notes and cuts longer notes.
 - The extension store no longer writes a file that it cannot read back. Before, a very long
   list of extension repositories saved, and at the next start Tetrad used only the default
   repository. Now the change shows an error, and the saved list stays.
