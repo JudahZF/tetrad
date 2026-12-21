@@ -364,6 +364,7 @@ pub fn prepare_stored(
             imported,
             deployment,
             update,
+            missing,
         });
     }
     let stored = StoredMasks::from_preset(&preset);
