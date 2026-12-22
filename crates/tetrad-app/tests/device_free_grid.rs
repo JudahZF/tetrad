@@ -650,13 +650,187 @@ fn a_boot_loads_the_last_free_grid_preset_and_last_preset_stays_stock() {
         light_preset(&specs, 2).to_bytes(),
     )
     .unwrap();
-    let (device, _, _media) = common::boot_with_files(media, files.clone());
+    let (device, _, media) = common::boot_with_files(media, files.clone());
     assert_eq!(loaded(&device).unwrap(), format!("{SETLIST}/Light.pb"));
     assert_eq!(
         files.get(LAST_FREE_GRID).unwrap(),
         record,
         "the record stays"
     );
+    drop(device);
+
+    // The same preset in the `LastPreset` slot (a swap): that slot loads as empty.
+    slots[0] = None;
+    fs::write(
+        media.0.join("Presets/My Presets/setlist"),
+        encode_slots(PresetKind::Stock, &slots).unwrap(),
+    )
+    .unwrap();
+    put_free_grid(&media, 0, "Grid", &light_preset(&specs, 2));
+    let (device, _, _media) = common::boot_with_files(media, files);
+    assert_eq!(loaded(&device), None);
+}
+
+/// The answer to the DSP error dialog keeps the faulting preset out of the next boot, also a
+/// Free Grid preset. After CANCEL it plays on, and its save stays in its own file.
+#[test]
+fn a_dsp_error_answer_clears_the_free_grid_record() {
+    use tetrad_app::device::actions::DspErrorChoice;
+    use tetrad_dsp_host::responses::{CrashCause, Event as DspEvent};
+    use tetrad_dsp_protocol::CoreId;
+    let specs = STOCK.specs();
+    let media = Media::new([("Light", light_preset(&specs, 2))]);
+    let path = put_free_grid(&media, 1, "Grid", &grid_preset(&specs));
+    let files = MemFiles::default();
+    let (mut device, _, media) = common::boot_with_files(media, files.clone());
+    let target = PresetRef {
+        setlist: None,
+        index: 1,
+    };
+    let reload = false;
+    drive(
+        &mut device,
+        Event::Action(Action::LoadPreset { target, reload }),
+    );
+    let recorded = || {
+        let record = files.get(LAST_FREE_GRID).unwrap();
+        String::from_utf8(record).unwrap().contains(&path)
+    };
+    assert!(recorded());
+    let core = CoreId::Dsp(DspCore::Core2);
+    let crash = DspEvent::Crash(CrashCause::SendTimeouts { core });
+    drive(&mut device, Event::Dsp(core, crash));
+    let cancel = Action::DspErrorDialog(DspErrorChoice::Cancel);
+    drive(&mut device, Event::Action(cancel));
+    assert!(!recorded());
+    assert!(free_grid::view(device.state()).is_some());
+    assert!(!device.bridges().ui.view().snapshot().preset_read_only);
+    drop(device);
+    let (device, _, _media) = common::boot_with_files(media, files.clone());
+    assert!(free_grid::view(device.state()).is_none());
+}
+
+/// The record follows its file through both renames, so the next boot finds the preset.
+#[test]
+fn the_free_grid_record_follows_a_rename() {
+    use tetrad_ui::{MenuAction, PresetMetadataControl};
+    let specs = STOCK.specs();
+    let media = Media::new([("Light", light_preset(&specs, 2))]);
+    put_free_grid(&media, 1, "Grid", &grid_preset(&specs));
+    let files = MemFiles::default();
+    let (mut device, _, _media) = common::boot_with_files(media, files.clone());
+    let now = SystemTime::UNIX_EPOCH;
+    device.platform().wall_clock.set(Some(now));
+    let target = PresetRef {
+        setlist: None,
+        index: 1,
+    };
+    let reload = false;
+    drive(
+        &mut device,
+        Event::Action(Action::LoadPreset { target, reload }),
+    );
+    let names = |name: &str| {
+        let record = String::from_utf8(files.get(LAST_FREE_GRID).unwrap()).unwrap();
+        record.contains(&format!("{SETLIST}/{name}.tfg"))
+    };
+    assert!(names("Grid"));
+    let view = |event| Event::UiInput(UiInput::View(event));
+    for event in [
+        InputEvent::Activate(Control::OpenMainMenu),
+        InputEvent::Activate(Control::Menu(MenuAction::EditDetails)),
+        InputEvent::TextChanged("Edited".into()),
+        InputEvent::Activate(Control::PresetMetadata(PresetMetadataControl::Open)),
+        InputEvent::Activate(Control::PresetMetadata(PresetMetadataControl::Save)),
+    ] {
+        drive(&mut device, view(event));
+    }
+    assert!(names("Edited"));
+    let rename = Action::RenamePreset {
+        setlist: "My Presets".into(),
+        slot: 1,
+        name: "Listed".into(),
+    };
+    drive(&mut device, Event::Action(rename));
+    assert!(names("Listed"));
+}
+
+/// A deleted setlist that holds the loaded Free Grid preset, while `LastPreset` names another
+/// one: the selection goes back to `LastPreset`, which stays.
+#[test]
+fn a_deleted_setlist_drops_its_free_grid_selection() {
+    let (mut device, _, _media, _) = grid_device();
+    let last = device.state().settings.settings().last_preset.clone();
+    let copy = Action::CopyPresetTo {
+        from: "My Presets".into(),
+        slot: 1,
+        to: "Gig".into(),
+        to_slot: Some(3),
+        remove: false,
+    };
+    let load = Action::LoadPreset {
+        target: PresetRef {
+            setlist: Some("Gig".into()),
+            index: 3,
+        },
+        reload: false,
+    };
+    let delete =
+        Action::Directory(tetrad_ui::DirectoryRequest::DeleteSetlist { name: "Gig".into() });
+    // A copy needs a stored name.
+    let rename = Action::RenamePreset {
+        setlist: "My Presets".into(),
+        slot: 1,
+        name: "Named".into(),
+    };
+    for action in [rename, Action::CreateSetlist("Gig".into()), copy, load] {
+        drive(&mut device, Event::Action(action));
+    }
+    assert!(free_grid::view(device.state()).is_some());
+    assert_eq!(device.state().selected_slot().index, Some(3));
+    drive(&mut device, Event::Action(delete));
+    let state = device.state();
+    assert_eq!(state.settings.settings().last_preset, last);
+    assert_eq!(state.selected_slot().setlist, last.setlist);
+    assert_eq!(state.selected_slot().index, Some(0));
+}
+
+/// OVERWRITE never replaces a Free Grid preset: the save is refused with the user text.
+#[test]
+fn a_stock_save_as_onto_a_free_grid_preset_is_refused() {
+    let specs = STOCK.specs();
+    let media = Media::new([("Light", light_preset(&specs, 2))]);
+    let path = put_free_grid(&media, 1, "Grid", &grid_preset(&specs));
+    let mut library = StockLibrary::open(MediaRoot::new(&media.0), StockLimits::default()).unwrap();
+    let light = light_preset(&specs, 2);
+    let stock = PresetKind::Stock;
+    let prepared = preset::prepare(light, stock, &specs, false, None, Default::default()).unwrap();
+    let mut current = Current {
+        path: None,
+        preset: prepared.preset,
+        migration: prepared.migration,
+        deployment: prepared.deployment,
+    };
+    let request = SaveRequest {
+        slot: &PresetRef {
+            setlist: None,
+            index: 0,
+        },
+        name: "Copy",
+        now: SystemTime::UNIX_EPOCH,
+        account_name: "",
+        account_id: "",
+        creator: Creator::Quad,
+    };
+    let refused = preset::save_as(&mut library, &mut current, &specs, &request, None, Some(1));
+    assert!(matches!(
+        refused,
+        Err(preset::PresetError::FreeGridEdit(
+            free_grid::FreeGridError::SlotHeld
+        ))
+    ));
+    let held = preset::last_preset_path(&library, None, 1).unwrap();
+    assert_eq!(held, Some(path));
 }
 
 /// Spec decision 6 (release): without `--features dev` a build cannot make a Free Grid preset.
@@ -1075,7 +1249,7 @@ fn a_setlist_lists_its_free_grid_preset_and_a_tap_loads_it() {
     let specs = STOCK.specs();
     let media = Media::new([("Light", light_preset(&specs, 2))]);
     let path = put_free_grid(&media, 1, "Grid", &grid_preset(&specs));
-    let (mut device, _log, _media) = common::boot(media);
+    let (mut device, _log, media) = common::boot(media);
     let navigate = Control::Navigate(tetrad_ui::Screen::Presets);
     device.push(Event::UiInput(UiInput::View(InputEvent::Activate(
         navigate,
@@ -1093,6 +1267,24 @@ fn a_setlist_lists_its_free_grid_preset_and_a_tap_loads_it() {
         snapshot.free_grid.as_ref().map(|view| view.blocks.len()),
         Some(3)
     );
+
+    // Another program puts a stock preset in the slot: the setlist view moves the Free Grid
+    // preset, and its search row follows.
+    let directory = media.0.join("Presets/My Presets");
+    fs::copy(directory.join("Light.pb"), directory.join("Taken.pb")).unwrap();
+    let mut slots = vec![None; SETLIST_SLOTS];
+    slots[0] = Some(format!("{SETLIST}/Light.pb"));
+    slots[1] = Some(format!("{SETLIST}/Taken.pb"));
+    let lines = encode_slots(PresetKind::Stock, &slots).unwrap();
+    fs::write(directory.join("setlist"), lines).unwrap();
+    let open = Control::Library(tetrad_ui::LibraryControl::Setlist(0));
+    drive(
+        &mut device,
+        Event::UiInput(UiInput::View(InputEvent::Activate(open))),
+    );
+    let rows = &device.bridges().ui.view().snapshot().directory.presets;
+    let row = rows.iter().find(|row| row.title == "Grid").unwrap();
+    assert_eq!(row.slot, 2);
 }
 
 /// Review A: the file kind decides, not the field. A stock `.pb` that holds field 7004 loads as

@@ -107,8 +107,9 @@ pub enum Error {
     /// shows its stock presets only; Free Grid writes into it are refused, and the file is
     /// never changed or deleted until it is fixed.
     #[error(
-        "The Free Grid slot file of setlist \"{0}\" is damaged. Its stock presets work. Fix or \
-         remove the file tetrad-setlist to use its Free Grid presets."
+        "The Free Grid slot file of setlist \"{0}\" is damaged. Its stock presets work. \
+         Restore a good copy of the file tetrad-setlist to use its Free Grid presets. If you \
+         remove the file, they lose their slots."
     )]
     FreeGridSlotsInvalid(String),
     #[error("unsupported: {0}")]

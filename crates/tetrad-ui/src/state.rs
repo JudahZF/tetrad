@@ -998,6 +998,7 @@ impl UiState {
             std::sync::Arc::make_mut(&mut snapshot.directory).clamp();
         }
         snapshot.validate(&self.snapshot)?;
+        let add_options = self.canvas_add_options();
         let old = std::mem::replace(&mut self.snapshot, snapshot);
         let s = &self.snapshot;
         let selection_changed = s.selected_block != old.selected_block;
@@ -1159,6 +1160,10 @@ impl UiState {
                 control: Some(Control::Mapping(_)),
                 ..
             } => !crate::screens::mappings::same_targets(&old.mappings, &self.snapshot.mappings),
+            Gesture::Press {
+                control: Some(Control::Choose(_)),
+                ..
+            } => add_options != self.canvas_add_options(),
             _ => false,
         };
         if stale {
@@ -1346,10 +1351,14 @@ impl UiState {
         if self.ended(Scope::Screen(Screen::Looper), before) {
             self.looper_swap = None;
         }
-        // (O) A Free Grid move confirmation names a block and wires of one preset.
+        // (O) A Free Grid move confirmation names a block and wires of one preset, and the add
+        // list a cell of one preset.
         if matches!(
             self.overlay,
-            Some(Overlay::Confirm(Confirm::MoveCanvasBlock { .. }))
+            Some(
+                Overlay::Confirm(Confirm::MoveCanvasBlock { .. })
+                    | Overlay::Choice(ChoicePurpose::CanvasAdd(_))
+            )
         ) && self.ended(Scope::Preset, before)
         {
             self.overlay = None;
@@ -2122,10 +2131,11 @@ impl UiState {
             // (O) A tap near a cable selects the nearest one (not in Add to Grid: there a tap
             // picks a cell).
             Gesture::Press {
-                control: Some(Control::FreeGrid(FreeGridControl::Cell(_))),
+                control: Some(control @ Control::FreeGrid(FreeGridControl::Cell(_))),
                 long_fired: false,
                 ..
             } if self.add_to_grid.is_none()
+                && self.hit_test(x, y) == Some(control)
                 && let Some(wire) = self.wire_at(x, y) =>
             {
                 self.select_on_canvas(Selection::Wire {
@@ -2138,6 +2148,12 @@ impl UiState {
                 long_fired: false,
                 ..
             } if self.hit_test(x, y) == Some(control) => self.activate(control),
+            // A dialog (a device notice) that opened during the drag: the drop does nothing.
+            Gesture::DragBlock { .. } | Gesture::DragIo { .. } | Gesture::DragWire { .. }
+                if self.modal() =>
+            {
+                Vec::new()
+            }
             Gesture::DragBlock { from } => {
                 if crate::screens::grid::trash_zone().contains(x, y) {
                     return vec![UiCommand::RemoveBlock { position: from }];

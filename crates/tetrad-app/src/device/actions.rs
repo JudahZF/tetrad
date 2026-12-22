@@ -946,6 +946,9 @@ pub fn reduce(action: Action, state: &mut State) -> Result<Vec<Effect>, ActionEr
                 .filter(|fault| fault.dialog)
                 .ok_or(ActionError::Unavailable("the DSP error dialog"))?;
             fault.dialog = false;
+            // (O) The Free Grid record would load the faulting preset again at the next boot.
+            state.free_grid.settings.set_last(None);
+            effects.push(Effect::FreeGridFile);
             effects.extend(update_settings(state, |settings| {
                 settings.last_preset = tetrad_settings::library::LastPreset {
                     setlist: Some(super::FACTORY_SETLIST.into()),
@@ -1148,6 +1151,7 @@ pub fn reduce(action: Action, state: &mut State) -> Result<Vec<Effect>, ActionEr
                 let detail = format!("rename done, a later step failed: {error}");
                 effects.push(Effect::Notice(Subsystem::Library, detail));
             }
+            effects.extend(state.free_grid.follow_file(old.as_deref(), &renamed.value));
             if let Some(current) = state.current.get_mut().as_mut().filter(|c| c.path == old) {
                 current.path = Some(renamed.value);
                 current.preset.name = Some(name);

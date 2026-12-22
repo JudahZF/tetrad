@@ -416,10 +416,11 @@ impl StockLibrary {
     }
 
     /// The one writer of the stock list files. A favorites or recents file never names a
-    /// Free Grid preset (O): such an entry is refused before anything is written.
+    /// Free Grid preset (O): such an entry is refused before anything is written. Its lines are
+    /// folder and item pairs; a folder is a setlist, which can have any name.
     fn write_lines<S: AsRef<str>>(&self, file: MediaFile, lines: &[S]) -> Result<()> {
         if matches!(file, MediaFile::Favorites(_) | MediaFile::Recents(_))
-            && let Some(line) = (lines.iter().map(AsRef::as_ref))
+            && let Some(line) = (lines.iter().skip(1).step_by(2).map(AsRef::as_ref))
                 .find(|line| PresetKind::of(line) == Some(PresetKind::FreeGrid))
         {
             return Err(Error::FreeGridInStockFile(line.to_owned()));
@@ -944,8 +945,12 @@ impl StockLibrary {
         }
         let path = self.free_preset_path(&self.setlist_path(setlist)?, name, kind)?;
         let file = self.media.resolve(&path)?;
-        write_atomic(&file, &document.to_bytes())?;
-        write_atomic(&sidecar_of(&file), &sidecar.encode())?;
+        let staged_sidecar = Staged::write(&sidecar_of(&file), &sidecar.encode())?;
+        let written = write_atomic(&file, &document.to_bytes());
+        if let Err(error) = written.and_then(|()| staged_sidecar.commit()) {
+            let _ = remove_preset_files(&file);
+            return Err(error.into());
+        }
         let slots = files.file_mut(kind);
         slots[slot] = Some(path.clone());
         if let Err(error) = self.write_slot_file(setlist, kind, slots) {

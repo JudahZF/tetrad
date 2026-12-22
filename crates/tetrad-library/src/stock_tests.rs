@@ -485,7 +485,8 @@ fn rename_setlist_crash_at_any_step_leaves_every_slot_resolvable() {
 }
 
 /// Review r20 G4: a replace writes the new files before it touches the slot, so a write
-/// error (here a directory where the new sidecar goes) keeps the old preset in its slot.
+/// error (here a directory where the new sidecar goes) keeps the old preset in its slot. A
+/// store with that error leaves no file.
 /// After a good replace the old files are gone and `<name>.pb` of a sole slot is reused.
 #[test]
 fn a_failed_replace_keeps_the_old_preset_in_its_slot() {
@@ -493,6 +494,9 @@ fn a_failed_replace_keeps_the_old_preset_in_its_slot() {
     let mut library = media.library();
     let old = saved(library.store(DEFAULT_SETLIST, 0, "Old", &document("Old"), &sidecar("Old")));
     fs::create_dir(media.0.join("Presets/My Presets/New.json")).unwrap();
+    let stored = library.store(DEFAULT_SETLIST, 1, "New", &document("New"), &sidecar("New"));
+    assert!(stored.is_err());
+    assert!(!media.0.join("Presets/My Presets/New.pb").exists());
     let replaced = library.replace(DEFAULT_SETLIST, 0, "New", &document("New"), &sidecar("New"));
     assert!(replaced.is_err());
     assert_eq!(

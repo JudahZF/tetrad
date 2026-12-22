@@ -8044,6 +8044,13 @@ fn save_as_picks_a_writable_slot_and_asks_before_overwrite() {
         Some("Copy tone")
     );
     activate(&mut ui, Control::Key(Key::Cancel));
+    // A Free Grid preset does not replace a preset: an occupied slot cannot be chosen.
+    let mut free_grid = snapshot.clone();
+    free_grid.free_grid = Some(FreeGridView::default());
+    let mut free = ui_with(free_grid);
+    save_as_typed(&mut free, "copy tone");
+    let slots = [1, 2].map(|slot| region(&free, target(SaveTargetControl::Slot(slot))));
+    assert_eq!(slots, [Some(false), Some(true)]);
     // A confirmed save forgets it.
     snapshot.preset_saves += 1;
     ui.set_snapshot(snapshot).unwrap();

@@ -1398,9 +1398,18 @@ impl<P: Platform> Device<P> {
                 (None, Some(slot)) => device.load_preset(&slot, true).or_else(|error| {
                     let detail = format!("last Free Grid preset not loaded: {error}");
                     device.notice(Subsystem::Preset, detail);
-                    // The stock fallback plays, and the record stays for the next boot.
+                    // The stock fallback plays, and the record stays for the next boot. A
+                    // Free Grid preset can hold the `LastPreset` slot now (a swap): that slot
+                    // loads as empty, as in stock CorOS.
                     device.state.free_grid.keep_record = true;
-                    let loaded = device.load_preset(&last, true);
+                    let path = device.slot_path(&last).ok().flatten();
+                    let kind = path.and_then(|path| tetrad_library::stock::PresetKind::of(&path));
+                    let loaded = match kind {
+                        Some(tetrad_library::stock::PresetKind::FreeGrid) => {
+                            device.load_preset_path(None, Some(&last), true)
+                        }
+                        _ => device.load_preset(&last, true),
+                    };
                     device.state.free_grid.keep_record = false;
                     loaded
                 }),

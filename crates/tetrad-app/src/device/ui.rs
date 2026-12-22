@@ -2327,9 +2327,7 @@ impl Ui {
             .ok_or("no such slot; nothing was saved")?;
         if !target.overwrite {
             let library = state.library.as_ref().ok_or("no preset library")?;
-            let slots = library
-                .presets
-                .slots(&setlist.name)
+            let slots = super::free_grid::SlotPaths::slot_paths(&library.presets, &setlist.name)
                 .map_err(|error| error.to_string())?;
             if slots.get(slot).is_some_and(Option::is_some) {
                 return Err(format!(
@@ -2361,8 +2359,8 @@ impl Ui {
                 },
             );
         }
-        let last = &state.settings.settings().last_preset.setlist;
-        let browse = last
+        let selected = state.selected_slot().setlist;
+        let browse = selected
             .as_deref()
             .and_then(|key| setlists.iter().position(|s| s.path == key || s.name == key))
             .unwrap_or(0);
@@ -2500,6 +2498,19 @@ impl Ui {
                             .collect();
                         let media = library.presets.media();
                         let directory = Arc::make_mut(&mut view.directory);
+                        // The search rows follow a preset that a repair moved.
+                        let id = view.browse as u64;
+                        let start = directory.presets.partition_point(|row| row.setlist < id);
+                        let end = directory.presets.partition_point(|row| row.setlist <= id);
+                        let rows =
+                            (summaries.iter())
+                                .filter(|slot| slot.path.is_some())
+                                .map(|slot| tetrad_ui::DirectoryPreset {
+                                    setlist: id,
+                                    slot: slot.slot as u64,
+                                    title: slot.name.clone(),
+                                });
+                        directory.presets.splice(start..end, rows);
                         directory.free_grid_slots = (summaries.iter())
                             .filter(|slot| {
                                 slot.kind == Some(tetrad_library::stock::PresetKind::FreeGrid)

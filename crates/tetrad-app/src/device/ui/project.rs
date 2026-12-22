@@ -275,13 +275,14 @@ pub(super) fn snapshot(state: &State, local: &Local) -> UiSnapshot {
             snapshot.preset_file = current.path.is_some();
             // (O) A file in the Factory Library cannot be saved in place.
             let factory = super::super::FACTORY_SETLIST;
-            snapshot.preset_read_only = settings.last_preset.setlist.as_deref() == Some(factory)
+            let selected = state.selected_slot().setlist;
+            snapshot.preset_read_only = selected.as_deref() == Some(factory)
                 || (current.path.as_deref()).is_some_and(|path| {
                     path.strip_prefix(factory)
                         .is_some_and(|rest| rest.starts_with('/'))
                 });
             // No stored setlist is the first user setlist (`preset::setlist`).
-            let key = settings.last_preset.setlist.as_deref();
+            let key = selected.as_deref();
             snapshot.preset_setlist = (local.library)
                 .and_then(|library| {
                     (library.setlists.iter().take(MAX_LIST_ITEMS)).position(|setlist| match key {

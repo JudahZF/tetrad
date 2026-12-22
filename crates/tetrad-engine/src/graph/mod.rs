@@ -125,7 +125,7 @@ impl Wire {
 
     /// The wire is 0 dB in every scene: in series it needs no router.
     pub fn is_unity(&self) -> bool {
-        self.level == Scened::Fixed(WIRE_UNITY)
+        (0..SCENES as u8).all(|scene| self.level.at(SceneIndex(scene)) == WIRE_UNITY)
     }
 }
 

@@ -12,8 +12,8 @@ use tetrad_engine::graph::{
     WIRE_UNITY, Wire, WireId, compile_graph, compile_graph_with, convert_layout, fit_graph,
 };
 use tetrad_engine::{
-    CompileOptions, DeploymentPlan, DspCore, Endpoint, Globals, InputPort, Layout, ModelId, Node,
-    OutputPort, Pair, Placement, Row, SceneIndex, Scened, Site, Slot, compile,
+    CompileError, CompileOptions, DeploymentPlan, DspCore, Endpoint, Globals, InputPort, Layout,
+    ModelId, Node, OutputPort, Pair, Placement, Row, SceneIndex, Scened, Site, Slot, compile,
 };
 
 const MODELS: &str = "<Models>\
@@ -505,9 +505,10 @@ fn three_way_split_and_mix_on_one_core() {
             .find(|g| g.wire == id && g.index == index)
             .map(|g| plan.slot(g.at).unwrap().node)
     };
+    let last_copy = Some(Node::Send(Endpoint::WireCopy(last)));
     assert_eq!(
-        gain(thru, 5),
-        gain(last, 3),
+        [gain(thru, 5), gain(last, 3)],
+        [last_copy, last_copy],
         "the last send has the thru gain"
     );
     assert_eq!(
@@ -571,6 +572,9 @@ fn the_graph_check_refuses_what_cannot_deploy() {
             .is_err()
     );
     assert_eq!(graph.check(&layout), Ok(()));
+    // The public fit takes an unchecked graph: a block with no model is an error, no panic.
+    let globals = options(false, false).globals;
+    assert!(fit_graph(&Layout::default(), &graph, &specs, globals).is_err());
     assert!(Cell::new(12, 0).is_err() && Cell::new(0, 6).is_err());
     assert_eq!(graph.moved_wires(b_node, Cell::new(2, 1).unwrap()), [id]);
     let removed = graph.move_node(b_node, Cell::new(2, 1).unwrap()).unwrap();
@@ -993,7 +997,8 @@ fn signal_errors(plan: &DeploymentPlan, graph: &Graph) -> Vec<String> {
                         };
                         if thru(deployed) {
                             match buffers.get_mut(&own) {
-                                Some(held) => held.extend(value),
+                                Some(held) if held.is_disjoint(&value) => held.extend(value),
+                                Some(_) => error(format!("{at:?} mixes a source twice")),
                                 None => error(format!("{at:?} mixes into an unwritten buffer")),
                             }
                         } else {
@@ -1109,8 +1114,11 @@ fn checked(
     cores: &[(Slot, usize)],
 ) -> Option<Vec<String>> {
     let fit = cores_fit(specs, cores);
-    let plan = compile_graph_with(layout, graph, specs, options(false, false), &fit).ok()?;
-    Some(signal_errors(&plan, graph))
+    match compile_graph_with(layout, graph, specs, options(false, false), &fit) {
+        Ok(plan) => Some(signal_errors(&plan, graph)),
+        Err(CompileError::Links { .. } | CompileError::Slots { .. }) => None,
+        Err(error) => panic!("{cores:?}: {error}"),
+    }
 }
 
 /// Finding 1: a mix source on another core reaches the mix, for a block and an output target,
@@ -1323,6 +1331,17 @@ fn only_blocks_between_an_input_and_an_output_run() {
     assert!(plan.routers.lane_output[1].is_none() && plan.routers.lane_input[1].is_none());
     let fit = fit_graph(&layout, &graph, &specs, options(false, false).globals).unwrap();
     assert_eq!(fit.cores.keys().copied().collect::<Vec<_>>(), [a, b]);
+    // An edit of a block that does not run is saved, with nothing for the DSP.
+    let scene = SceneIndex::new(0).unwrap();
+    let options = options(false, false);
+    let (mut deployment, _) =
+        tetrad_engine::Deployment::new_free(layout, graph, &specs, options, scene, [].into())
+            .unwrap();
+    let site = Site::Slot(orphan);
+    let update = deployment.set_parameter(&specs, site, 0, 0.9).unwrap();
+    assert_eq!(update, tetrad_engine::Update::Ops(Vec::new()));
+    let saved = deployment.layout().instance(site).unwrap();
+    assert_eq!(saved.params[0].at(scene), 0.9);
 }
 
 /// Finding 2: a direct Input to Output wire at 0 dB is the stock empty-row forward; at another
@@ -1346,6 +1365,13 @@ fn a_direct_input_to_output_wire_applies_its_level() {
             .node,
         Node::Forward(Endpoint::LaneThrough(_))
     ));
+    // Eight stored levels of 0 dB are the same wire.
+    let mut scenes = graph.clone();
+    scenes.wires[id.index()].level = Scened::PerScene([WIRE_UNITY; 8]);
+    assert_eq!(
+        compile_graph(&layout, &scenes, &specs, options(false, false)).unwrap(),
+        plan
+    );
     let scene = SceneIndex::new(0).unwrap();
     let (mut deployment, _) = tetrad_engine::Deployment::new_free(
         layout,

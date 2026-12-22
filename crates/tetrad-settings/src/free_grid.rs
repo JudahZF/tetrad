@@ -94,7 +94,10 @@ impl FreeGridSettings {
                 self.file.set(SLOT_KEY, &Variant::Int(i32::from(last.slot)));
                 self.file.set(PATH_KEY, &Variant::String(last.path.clone()));
             }
-            None => self.file.remove("LastPreset"),
+            // Not the whole group: keys that Tetrad does not know stay.
+            None => [SETLIST_KEY, SLOT_KEY, PATH_KEY]
+                .iter()
+                .for_each(|key| self.file.remove(key)),
         }
         self.last = last;
     }
@@ -117,7 +120,8 @@ impl FreeGridSettings {
 mod tests {
     use super::*;
 
-    /// The record never names a stock preset, and it reads back as written.
+    /// The record never names a stock preset, it reads back as written, and a clear keeps the
+    /// unknown keys beside it.
     #[test]
     fn the_record_names_only_a_free_grid_preset_and_reads_back() {
         let path = "/media/p4/Presets/Live/Lead.tfg".to_owned();
@@ -126,12 +130,13 @@ mod tests {
         );
         assert!(LastFreeGrid::new("x".into(), 256, path.clone()).is_none());
         let last = LastFreeGrid::new("/media/p4/Presets/Live".into(), 9, path).unwrap();
-        let mut settings = FreeGridSettings::default();
+        let (mut settings, _) = FreeGridSettings::parse(b"[LastPreset]\nfuture=1\n");
         settings.set_last(Some(last.clone()));
         let (read, issues) = FreeGridSettings::parse(&settings.to_bytes());
         assert!(issues.is_empty());
         assert_eq!(read.last(), Some(&last));
         settings.set_last(None);
         assert_eq!(FreeGridSettings::parse(&settings.to_bytes()).0.last(), None);
+        assert_eq!(settings.to_bytes(), b"[LastPreset]\nfuture=1\n");
     }
 }

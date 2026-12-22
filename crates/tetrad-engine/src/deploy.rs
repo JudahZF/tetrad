@@ -311,7 +311,8 @@ impl Deployment {
         )
     }
 
-    /// The plan placement of a grid block. `None` for a dormant block, which has none.
+    /// The plan placement of a grid block. `None` for a block that does not run: a dormant
+    /// block, or (O) a Free Grid block on no path from an input to an output.
     fn placement(
         &self,
         plan: &DeploymentPlan,
@@ -325,7 +326,7 @@ impl Deployment {
             Some(at) => Ok(Some(at)),
             None if layout
                 .instance(site)
-                .is_some_and(|instance| self.dormant.contains(&instance.model)) =>
+                .is_some_and(|i| self.free.is_some() || self.dormant.contains(&i.model)) =>
             {
                 Ok(None)
             }

@@ -102,6 +102,9 @@ pub enum FreeGridError {
     ConvertFreeGrid,
     #[error("A Free Grid preset can go only into an empty slot. Select an empty slot.")]
     CopyTarget,
+    /// A save or a copy of a stock preset would overwrite a Free Grid preset.
+    #[error("That slot has a Free Grid preset. Select another slot.")]
+    SlotHeld,
     /// A DSP limit refused a Free Grid edit.
     #[error("{}", edit_message(.0))]
     Edit(DeployError),
@@ -309,6 +312,15 @@ impl FreeGridState {
             self.settings.set_last(last);
         }
         self.settings.is_dirty()
+    }
+
+    /// The record names its file, so it follows a rename from `old` to `new`. The caller runs
+    /// the returned effect.
+    pub(crate) fn follow_file(&mut self, old: Option<&str>, new: &str) -> Option<Effect> {
+        let last = (self.settings.last()).filter(|last| Some(last.path()) == old)?;
+        let renamed = LastFreeGrid::new(last.setlist().to_owned(), last.slot(), new.to_owned())?;
+        self.settings.set_last(Some(renamed));
+        Some(Effect::FreeGridFile)
     }
 }
 

@@ -249,10 +249,10 @@ mod tests {
 
     mod free_grid {
         use tetrad_catalog::{Catalog, Specs};
-        use tetrad_engine::graph::{GraphFit, compile_graph_with, convert_layout};
+        use tetrad_engine::graph::{ConvertError, GraphFit, compile_graph_with, convert_layout};
         use tetrad_engine::{
             Column, CompileOptions, Globals, InputPort, Layout, ModelId, OutputPort, Pair,
-            Placement, Row, SceneIndex, Scened, Slot, compile,
+            Placement, Row, SceneIndex, Scened, Site, Slot, compile,
         };
 
         use super::*;
@@ -311,7 +311,8 @@ mod tests {
         /// Phase 4: a stock Balance or A/B splitter with a Mixer, converted to wire levels,
         /// gives the stock junction push's gain writes (split 5 and 3, merge 7 and 9) in each
         /// scene. A/B and Mixer levels are the same values, so the writes are equal bits; a
-        /// Balance level is the nearest wire level to the Balance law, within 1 ppm.
+        /// Balance level is the nearest wire level to the Balance law, within 1 ppm. A Balance
+        /// side below the −40 dB floor of a wire is refused, not muted.
         #[test]
         fn wire_levels_give_the_stock_junction_gains() {
             let specs = Specs::resolve(&Catalog::parse(MODELS, REPORT).unwrap()).unwrap();
@@ -391,7 +392,7 @@ mod tests {
                         .map(|gain| wire_gain(at(gain.at), gain.index, gain.level.at(scene)))
                         .collect();
                     let actual = gains(&written, free_merge);
-                    assert_eq!(expected.len(), 4, "{name}");
+                    assert_eq!((expected.len(), actual.len()), (4, 4), "{name}");
                     for ((index, want), (got_index, got)) in expected.iter().zip(&actual) {
                         assert_eq!(index, got_index, "{name}");
                         let close = (want - got).abs() <= 1e-6 * want.max(1.0);
@@ -407,6 +408,14 @@ mod tests {
                     }
                 }
             }
+            let quiet = junction_layout(&specs, &[(2, Scened::Fixed(0.001))], 0.6);
+            assert_eq!(
+                convert_layout(&quiet, &specs).unwrap_err(),
+                ConvertError::Unsupported {
+                    site: Site::Splitter(Pair::Upper),
+                    index: 2
+                }
+            );
         }
     }
 

@@ -1066,23 +1066,27 @@ pub fn edit_directory(
             {
                 current.path = None;
             }
-            if state
-                .settings
-                .settings()
-                .last_preset
-                .setlist
-                .as_deref()
-                .is_some_and(|key| key == path || key == name)
-            {
+            let deleted = |key: Option<&str>| key.is_some_and(|key| key == path || key == name);
+            let last = deleted(state.settings.settings().last_preset.setlist.as_deref());
+            // (O) A selected Free Grid preset and `LastPreset` can name different setlists.
+            let selected = (state.free_grid.selected.as_ref())
+                .map_or(last, |slot| deleted(slot.setlist.as_deref()));
+            if last {
                 let next = library
                     .presets
                     .setlists()?
                     .first()
                     .map(|setlist| setlist.path.clone());
-                effects.extend(state.select_slot(&super::PresetRef {
-                    setlist: next,
-                    index: 0,
-                }));
+                state.settings.update(|settings| {
+                    settings.last_preset.setlist = next;
+                    settings.last_preset.preset_index = 0;
+                });
+            }
+            if selected {
+                state.free_grid.selected = None;
+                if let Some(slot) = state.selected_slot().slot() {
+                    effects.extend(state.select_slot(&slot));
+                }
             }
         }
         R::MovePreset {

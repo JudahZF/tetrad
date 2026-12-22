@@ -60,8 +60,7 @@ impl<P: Platform> Device<P> {
         target: PresetRef,
         undo: bool,
     ) -> Result<(), DeviceError> {
-        let setlist = &self.state.settings.settings().last_preset.setlist;
-        if !self.draining || target.setlist != *setlist {
+        if !self.draining || target.setlist != self.state.selected_slot().setlist {
             self.run_held_load();
             return self.load_preset(&target, undo);
         }
@@ -337,6 +336,7 @@ impl<P: Platform> Device<P> {
             ));
         };
         let renamed = name.is_some() && current.path.is_some() && copy_to.is_none();
+        let old = current.path.clone();
         let new_file = current.path.is_none() || copy_to.is_some();
         let name = preset::save_name(current, name).ok_or(actions::ActionError::Unsupported(
             "a new preset needs a name (Save As)",
@@ -424,6 +424,12 @@ impl<P: Platform> Device<P> {
         let stale = match followed {
             Ok(None) => saved.search_index,
             Ok(Some(renamed)) => {
+                let new = (self.state.current.as_ref()).and_then(|current| current.path.as_deref());
+                let record =
+                    new.and_then(|new| self.state.free_grid.follow_file(old.as_deref(), new));
+                if let Some(effect) = record {
+                    self.execute(effect);
+                }
                 // The rename is done; a failed later step (favorites, recents, old files) is named.
                 if let Some(error) = &renamed.tail_error {
                     let detail = format!("rename done, a later step failed: {error}");
@@ -480,7 +486,7 @@ impl<P: Platform> Device<P> {
     }
 
     /// The file slot `target` names.
-    fn slot_path(&self, target: &PresetRef) -> Result<Option<String>, DeviceError> {
+    pub(super) fn slot_path(&self, target: &PresetRef) -> Result<Option<String>, DeviceError> {
         let library = self
             .state
             .library

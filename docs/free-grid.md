@@ -9,8 +9,9 @@ the DSP cores and the routers.
 Stock presets do not change. Stock CorOS does not see a Free Grid preset.
 
 > **Not tested on a unit.** Free Grid works in the simulator and in host tests only. Its DSP
-> routing is not tested on a Quad Cortex yet, so it can sound wrong or stop the audio. For
-> this reason it is in dev builds (`--features dev`) only. Do not use it on stage.
+> routing is not tested on a Quad Cortex yet, so it can sound wrong or stop the audio, in every
+> build. For this reason only a dev build (`--features dev`) can make or convert a Free Grid
+> preset. A release build can load, play and edit one. Do not use it on stage.
 
 - [Make a Free Grid preset](#make-a-free-grid-preset)
 - [The canvas](#the-canvas)
@@ -46,13 +47,18 @@ Crossover split. Free Grid cannot convert it." Convert also refuses a preset wit
 more than 10 blocks, because the canvas has 10 columns between the Input and Output blocks.
 It refuses a split and a mix with no block between them whose levels add up to more than
 +12 dB, the top level of one connection. It refuses a sidechain source that the new columns
-put after its block, because the block could no longer select it.
+put after its block, because the block could no longer select it. It refuses a Balance split
+with a side at or below −40 dB that is not silent, because a connection level cannot hold it.
 
 A Mixer bypass in a pair with a split and no mix mutes the B output in those scenes, as in
 the stock preset. Convert keeps this as a level of Off on the connection to that output.
 
 A Free Grid preset shows a **FREE GRID** mark in the preset lists. You load, rename, copy,
 move and delete it as a stock preset.
+
+**Save as**, a copy and a move to another setlist put a Free Grid preset only into an empty
+slot. For a stock preset, they do not replace a Free Grid preset, also with **OVERWRITE**:
+Tetrad changes nothing and tells you to select another slot.
 
 ## The canvas
 
@@ -67,6 +73,7 @@ controls of stock row 1), and so on.
 - The canvas shows 9 × 4 cells at the stock block size. Drag an empty cell to see the other
   cells.
 - **FIT**, in the header, shows all 12 × 6 cells at a smaller size. **100%** goes back.
+  While the panel of a connection is open, the rows are closer together, so all cells still show.
 - A block that is not on a path from an input to an output is dimmed. It is not on the DSP
   and uses no DSP power. Its outgoing cables are dimmed too: they carry no signal.
 - A plugin block without an active licence shows its lock, also in Fit. It does not play.
@@ -78,7 +85,7 @@ controls of stock row 1), and so on.
 | To do this | Do this |
 | --- | --- |
 | Add a block | Tap an empty cell. The device list opens. Choose a device: it goes in that cell. If an Input or Output block is not on the canvas, a list opens first: choose **Add device**. |
-| Add a capture or an IR from the Directory | Tap the capture or the IR in the Directory. On the canvas, tap an empty cell to add a block, or a block to put the capture or IR in it. Tap outside the canvas to stop. |
+| Add a capture or an IR from the Directory | Tap the capture or the IR in the Directory. On the canvas, tap an empty cell to add a block, or a block to put the capture or IR in it. Tap outside the cells to stop. |
 | Edit a block | Tap it. The block editor opens, as on the stock Grid. |
 | Move a block | Drag it to an empty cell. If a connection must then go from right to left, Tetrad asks first and removes that connection. |
 | Remove a block | Drag it to the top of the screen, or use **Remove block from the grid** in its menu. Its connections go too. |
@@ -111,7 +118,8 @@ The input and the output of each lane are blocks on the canvas too: **IN 1** to 
 
 To connect two points:
 
-1. Tap a block, or an Input block. A round handle shows on its right edge.
+1. Tap a block, or an Input block. A round handle shows on its right edge. If the
+   editor of the block fills the screen, close the editor first: the handle shows then.
 2. Drag the handle to a block in a column more to the right, or to an Output block. During
    the drag, the canvas shows all 12 × 6 cells, so each block is in reach. The cells that you
    can connect to are marked. The line shows where the cable will go.
@@ -179,7 +187,10 @@ blocks.
 - Tetrad remembers the last Free Grid preset in its own file, also when the preset moved to
   another slot. The stock last-preset setting keeps the last stock preset, so a start of stock
   CorOS loads a stock preset. If the Free Grid preset does not load when Tetrad starts, the
-  last stock preset plays, and Tetrad tries the Free Grid preset again at the next start.
+  last stock preset plays, and Tetrad tries the Free Grid preset again at the next start. If a
+  Free Grid preset now has the slot of the last stock preset, an empty preset loads instead.
+- After you answer the DSP error dialog, the next start does not load the Free Grid preset,
+  unless you load it again first.
 - **Cortex Control** lists a Free Grid preset and shows its blocks in their stock slots,
   without the connections. Value and bypass edits work. Edits of the structure (add, change,
   move or delete a block, the ports, a split or a mix, a recall of a whole preset) are
@@ -209,7 +220,10 @@ valid, Tetrad does not load or change the preset and shows a message.
 
 If `tetrad-setlist` is damaged, the setlist shows its stock presets only, and they work as
 before. Tetrad shows a message once, never changes or deletes the damaged file, and refuses
-to save a Free Grid preset into that setlist until you fix or remove the file.
+to save a Free Grid preset into that setlist until you restore a good copy of the file or
+remove it. If you remove the file, the Free Grid presets lose their slots, but their `.tfg`
+files stay. If the sidecar of a Free Grid preset is damaged, the preset lists show its file
+name.
 
 The stock `setlist`, favorites, recents and search files never name a `.tfg` file. The
 Tetrad backup (Remote, Bluetooth) holds the whole `Presets` folder, so it has the Free Grid
@@ -217,7 +231,7 @@ presets. If a stock backup keeps them is not known yet.
 
 ## Not in this version
 
-- Free Grid in release builds.
+- A release build that makes or converts a Free Grid preset.
 - A Crossover split.
 - Pan on a connection.
 - An expression pedal or a stomp switch on a connection level.

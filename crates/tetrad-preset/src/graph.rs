@@ -23,7 +23,7 @@
 use serde::{Deserialize, Serialize};
 
 pub use crate::model::TETRAD_GRID_FIELD;
-use crate::{Error, Result, model::Preset};
+use crate::{Error, Limits, Result, model::Preset, wire};
 
 const VERSION: u32 = 1;
 /// Largest field Tetrad reads: 32 blocks and 96 wires with eight levels each take about 16 KiB.
@@ -106,17 +106,21 @@ fn invalid(reason: impl std::fmt::Display) -> Error {
     Error::GridRecord(reason.to_string())
 }
 
-/// True when the preset holds a Free Grid field.
+/// True when the preset holds a Free Grid field, readable or not.
 pub fn is_free_grid(preset: &Preset) -> bool {
-    preset.unknown.bytes_field(TETRAD_GRID_FIELD).is_some()
+    wire::parse(preset.unknown.as_bytes(), Limits::default())
+        .is_ok_and(|unknown| (unknown.fields.iter()).any(|f| f.number == TETRAD_GRID_FIELD))
 }
 
 /// The stored Free Grid, or `None` when the preset is a stock preset. A field that is too
-/// large, malformed, of another version or over a limit gives [`Error::GridRecord`].
+/// large, malformed, of another version or wire type or over a limit gives
+/// [`Error::GridRecord`].
 pub fn read(preset: &Preset) -> Result<Option<GridRecord>> {
-    let Some(bytes) = preset.unknown.bytes_field(TETRAD_GRID_FIELD) else {
+    if !is_free_grid(preset) {
         return Ok(None);
-    };
+    }
+    let bytes = (preset.unknown.bytes_field(TETRAD_GRID_FIELD))
+        .ok_or_else(|| invalid("the field does not hold bytes"))?;
     decode(&bytes).map(Some)
 }
 
@@ -159,7 +163,8 @@ fn decode(bytes: &[u8]) -> Result<GridRecord> {
 }
 
 /// Writes the Free Grid. A stored field that already decodes to `record` keeps its bytes, so a
-/// save without a change gives the same bytes.
+/// save without a change gives the same bytes. A record that [`read`] would refuse is not
+/// written.
 pub fn write(preset: &mut Preset, record: &GridRecord) -> Result<()> {
     if let Some(bytes) = preset.unknown.bytes_field(TETRAD_GRID_FIELD)
         && decode(&bytes).is_ok_and(|stored| stored == *record)
@@ -174,9 +179,7 @@ pub fn write(preset: &mut Preset, record: &GridRecord) -> Result<()> {
         wires: record.wires.clone(),
     };
     let bytes = serde_json::to_vec(&field).map_err(invalid)?;
-    if bytes.len() > MAX_FIELD_BYTES {
-        return Err(invalid(format!("{} bytes is above the limit", bytes.len())));
-    }
+    decode(&bytes)?;
     preset
         .unknown
         .set_bytes_field(TETRAD_GRID_FIELD, Some(bytes))
@@ -222,6 +225,11 @@ mod tests {
         changed.blocks[0].core = Some(0);
         changed.inputs[0].cell = [0, 3];
         write(&mut preset, &changed).unwrap();
+        assert_eq!(read(&preset).unwrap(), Some(changed.clone()));
+        // A record that would not read back is refused and the stored one stays.
+        let mut bad = changed.clone();
+        bad.wires[1].level = vec![1.0, 1.0];
+        assert!(write(&mut preset, &bad).is_err());
         assert_eq!(read(&preset).unwrap(), Some(changed));
     }
 
@@ -254,6 +262,9 @@ mod tests {
             " ".repeat(MAX_FIELD_BYTES)
         );
         assert!(read(&preset_with(&big)).is_err());
+        // Field 7004 as a varint: present, so not a stock preset.
+        let varint = Preset::decode(&[0xe0, 0xb5, 0x03, 0x01], Limits::default()).unwrap();
+        assert!(matches!(read(&varint), Err(Error::GridRecord(_))));
         assert_eq!(read(&Preset::default()).unwrap(), None);
     }
 }

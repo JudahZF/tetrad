@@ -673,6 +673,10 @@ pub fn sidechain_routes(
         .collect();
     order.sort();
     let order: Vec<Slot> = order.into_iter().map(|(_, slot)| slot).collect();
+    // `sidechains` needs a model in every slot; the public callers can pass an unchecked graph.
+    if let Some(&slot) = (order.iter()).find(|&&slot| layout.instance(Site::Slot(slot)).is_none()) {
+        return Err(super::GraphError::EmptySlot(slot).into());
+    }
     Ok(sidechains(layout, specs, &order, |sink| {
         graph.sidechain_sources(sink)
     })?)

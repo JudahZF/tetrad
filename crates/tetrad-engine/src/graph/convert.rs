@@ -5,7 +5,8 @@
 //! row. Splitter (Balance, A/B) and Mixer levels become wire levels per scene, and a bypassed
 //! Mixer mutes path B (`0x514378`; in a pair with no mix, the B output, `0x5147cc`). A wire that
 //! passes a split and a mix with no block between them takes both levels (the dB values add);
-//! a sum above the top wire level is refused. A Crossover splitter is refused, and so is a
+//! a sum above the top wire level is refused. A Crossover splitter is refused, and so are a
+//! Balance side at or below −40 dB that is not silent (no wire level holds it) and a
 //! sidechain selector whose source the canvas columns would put after its sink.
 //!
 //! Each wired lane gets its Input block in canvas column 0 and its Output block in the last
@@ -68,14 +69,14 @@ fn balance(x: f32) -> f32 {
 }
 
 /// The wire level whose [`router_level`] is nearest to `gain`: the inverse law, then a search
-/// of the nearest floats. Below −40 dB the level is 0 (silence).
-fn level_of(gain: f32) -> f32 {
+/// of the nearest floats. `None` at or below −40 dB, except silence: no wire level holds it.
+fn level_of(gain: f32) -> Option<f32> {
     if gain <= 0.0 || !gain.is_finite() {
-        return 0.0;
+        return Some(0.0);
     }
     let estimate = ((20.0 * gain.log10() + 40.0) / 52.0).clamp(0.0, 1.0);
     if estimate == 0.0 {
-        return 0.0;
+        return None;
     }
     let mut best = estimate;
     let mut candidate = estimate;
@@ -95,11 +96,11 @@ fn level_of(gain: f32) -> f32 {
             best = candidate;
         }
     }
-    best
+    Some(best)
 }
 
 /// Two levels in series: their dB values add. `None` when the sum is above the top of a wire
-/// level; a sum below its bottom (−40 dB) is silence, as [`level_of`] gives.
+/// level; a sum below its bottom (−40 dB) is silence.
 fn combine(a: f32, b: f32) -> Option<f32> {
     if a == WIRE_UNITY {
         Some(b)
@@ -203,7 +204,9 @@ fn splitter_sides(specs: &Specs, pair: Pair, splitter: &Instance) -> Result<Side
         let (a, b) = match splitter_type(specs, splitter, scene) {
             Some(SplitterType::Balance) => {
                 let x = param(2, scene);
-                (level_of(balance(1.0 - x)), level_of(balance(x)))
+                let level =
+                    |x| level_of(balance(x)).ok_or(ConvertError::Unsupported { site, index: 2 });
+                (level(1.0 - x)?, level(x)?)
             }
             Some(SplitterType::AB) => (param(3, scene), param(4, scene)),
             Some(SplitterType::Crossover) => return Err(ConvertError::Crossover(pair)),

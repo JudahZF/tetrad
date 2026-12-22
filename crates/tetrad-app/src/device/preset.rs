@@ -2348,6 +2348,14 @@ fn target_slot(
     Ok(index)
 }
 
+/// (O) A refused [`StockLibrary::replace`]: only a Free Grid preset keeps its slot.
+fn replace_error(error: tetrad_library::Error) -> PresetError {
+    match error {
+        tetrad_library::Error::SlotOccupied(_) => super::free_grid::FreeGridError::SlotHeld.into(),
+        error => error.into(),
+    }
+}
+
 /// Edit Details of the loaded preset (`0x5b91dc` → `0x5b7438`) after its save: the file
 /// follows the new name and the slot stays (`0x711aa4`). Refused when `slot` does not hold
 /// the loaded file.
@@ -2431,7 +2439,9 @@ pub(crate) fn copy_source_into(
     let target = target_slot(library, to, to_slot)?;
     let document = PresetDocument::parse(&preset.to_bytes(), tetrad_preset::Limits::default())?;
     let stored = match kind {
-        PresetKind::Stock => library.replace(to, target, &name, &document, &sidecar)?,
+        PresetKind::Stock => {
+            (library.replace(to, target, &name, &document, &sidecar)).map_err(replace_error)?
+        }
         // (O) A Free Grid preset stays a `.tfg` in the owned slot file, so no stock file names
         // it; an occupied target is refused before any write.
         PresetKind::FreeGrid => {
@@ -2636,9 +2646,9 @@ fn write(
                 tetrad_preset::Limits::default(),
             )?;
             let stored = match (kind, overwrite) {
-                (PresetKind::Stock, true) => {
-                    library.replace(&setlist.name, slot, request.name, &document, &sidecar)?
-                }
+                (PresetKind::Stock, true) => library
+                    .replace(&setlist.name, slot, request.name, &document, &sidecar)
+                    .map_err(replace_error)?,
                 (PresetKind::Stock, false) => {
                     library.store(&setlist.name, slot, request.name, &document, &sidecar)?
                 }

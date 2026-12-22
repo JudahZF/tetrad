@@ -94,12 +94,12 @@ impl StockLibrary {
         if !fs::symlink_metadata(self.preset_file(path)?).is_ok_and(|meta| meta.is_file()) {
             return Err(Error::PresetMissing(path.to_owned()));
         }
-        if self.referenced(path) {
-            return Err(Error::Unsupported("a Free Grid preset that a slot names"));
-        }
         let mut files = self.slot_files(setlist)?;
         if files.grid_invalid {
             return Err(Error::FreeGridSlotsInvalid(setlist.to_owned()));
+        }
+        if self.referenced(path) {
+            return Err(Error::Unsupported("a Free Grid preset that a slot names"));
         }
         if slot >= SETLIST_SLOTS {
             return Err(Error::SlotRange(slot));

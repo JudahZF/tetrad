@@ -98,10 +98,9 @@ impl Media {
     /// a line.
     fn check_resolvable(&self, library: &StockLibrary, setlists: &[&str]) {
         for setlist in setlists {
-            for (slot, preset) in library.merged_slots(setlist).unwrap().iter().enumerate() {
-                if let Some(preset) = preset {
-                    assert!(self.exists(preset.path()), "{setlist} {slot}: {preset:?}");
-                }
+            let files = library.slot_files(setlist).unwrap();
+            for path in files.stock.iter().chain(&files.grid).flatten() {
+                assert!(self.exists(path), "{setlist}: {path}");
             }
             assert_eq!(
                 library.unplaced_free_grid(setlist).unwrap(),
@@ -550,6 +549,12 @@ fn a_damaged_free_grid_slot_file_leaves_the_stock_presets_working() {
                 .unwrap_err()
         ));
         assert!(invalid(library.repair_free_grid("Live").unwrap_err()));
+        let old = format!("{LIVE}/Old.tfg");
+        fs::write(media.0.join("Presets/Live/Old.tfg"), "").unwrap();
+        assert!(invalid(
+            library.place_free_grid("Live", 3, &old).unwrap_err()
+        ));
+        fs::remove_file(media.0.join("Presets/Live/Old.tfg")).unwrap();
         assert!(invalid(
             library.delete_setlist_with_presets("Live").unwrap_err()
         ));
@@ -570,6 +575,31 @@ fn a_damaged_free_grid_slot_file_leaves_the_stock_presets_working() {
                 })
         );
     }
+}
+
+/// (O) A damaged Free Grid sidecar costs its own row the roles only: the row shows its file
+/// name (less one extension) and the stock rows stay. A setlist whose name ends in `.tfg` is a
+/// stock folder: its stock presets go in favorites.
+#[test]
+fn a_damaged_sidecar_or_a_tfg_setlist_name_keeps_the_stock_presets() {
+    let media = Media::new();
+    let mut library = media.library();
+    let folder = library.create_setlist("Tour.tfg").unwrap().path;
+    let item = stock_save(&media, "Tour.tfg", 0, "Lead");
+    library
+        .store_free_grid("Tour.tfg", 1, "Pad.tfg", &document("Pad"), &sidecar("Pad"))
+        .unwrap();
+    fs::write(media.0.join("Presets/Tour.tfg/Pad.tfg.tfj"), "{").unwrap();
+    let rows = library
+        .merged_directory_slots("Tour.tfg", &mut SidecarMemo::default())
+        .unwrap();
+    assert_eq!([&*rows[0].name, &*rows[1].name], ["Lead", "Pad.tfg"]);
+    library
+        .push_item(
+            ItemList::Favorites(Collection::Presets),
+            &ItemRef { folder, item },
+        )
+        .unwrap();
 }
 
 /// (O) A plugin preset is a stock `.pb` file: a Free Grid source is refused before any write.

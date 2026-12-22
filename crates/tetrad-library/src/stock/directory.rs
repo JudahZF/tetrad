@@ -142,7 +142,8 @@ impl StockLibrary {
     }
 
     /// [`Self::directory_slots`] over [`Self::merged_slots`] (O): Free Grid presets take
-    /// their roles from their `.tfj` sidecar.
+    /// their roles from their `.tfj` sidecar. One that does not read or parse counts as
+    /// missing, so it never hides the stock presets of its setlist.
     pub fn merged_directory_slots(
         &self,
         setlist: &str,
@@ -162,9 +163,12 @@ impl StockLibrary {
                 let texts = match &preset {
                     Some(preset) => {
                         let file = sidecar_of(&self.preset_file_in(preset.path(), true)?);
-                        match read_file(&file, self.limits.max_file_bytes)? {
-                            Some(bytes) => Some(memo.texts(file, bytes)?),
-                            None => None,
+                        let texts = read_file(&file, self.limits.max_file_bytes)
+                            .map_err(Error::from)
+                            .and_then(|bytes| bytes.map(|b| memo.texts(file, b)).transpose());
+                        match preset.kind() {
+                            PresetKind::Stock => texts?,
+                            PresetKind::FreeGrid => texts.unwrap_or(None),
                         }
                     }
                     None => None,
@@ -181,10 +185,8 @@ impl StockLibrary {
                                     PresetKind::Stock => ".pb",
                                     PresetKind::FreeGrid => ".tfg",
                                 };
-                                path.rsplit('/')
-                                    .next()
-                                    .unwrap_or(path)
-                                    .trim_end_matches(suffix)
+                                let file = path.rsplit('/').next().unwrap_or(path);
+                                file.strip_suffix(suffix).unwrap_or(file)
                             })
                             .to_owned()
                     });

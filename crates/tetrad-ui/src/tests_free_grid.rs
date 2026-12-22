@@ -1,7 +1,7 @@
 //! Free Grid canvas (O): frame goldens of the canvas and its gestures. Set `TETRAD_FRAME_DIR`
 //! to an absolute directory to write each golden frame there as PNG.
 
-use crate::screens::free_grid::MAX_PAN;
+use crate::screens::free_grid::{MAX_PAN, Selection};
 use crate::tests::{cell, rich};
 use crate::*;
 
@@ -240,11 +240,11 @@ const STEPS: [Step; 5] = [
 ];
 
 const GOLDEN: [u64; 5] = [
-    0x2bae98996cbe9406,
-    0x39e3fb2c7c6b8cbd,
-    0x900793a99c18ceeb,
-    0x7adeac682f82d6e3,
-    0xcdd11596cae6b919,
+    0x80eef3a5e99284e5,
+    0x48517f14e9aca753,
+    0x30336ded0f2d31c8,
+    0xd5ce752fb29ca17f,
+    0x147818ea3f1a7652,
 ];
 
 /// The canvas at 100 % and in Fit, a selected cable with its panel, a wire drag with its
@@ -295,6 +295,21 @@ fn a_drag_on_an_empty_cell_pans_inside_the_canvas() {
     moved(&mut ui, (from.0 + 2000, from.1 + 2000));
     assert_eq!(ui.free_grid.pan, (0, 0));
     assert!(up(&mut ui, (from.0 + 2000, from.1 + 2000)).is_empty());
+    // Fit shows every cell, also above the wire panel, and keeps the pan of the 100 % view.
+    ui.free_grid.fit = true;
+    let wire = ui.snapshot().free_grid.as_ref().unwrap().wires[0];
+    ui.select_on_canvas(Selection::Wire {
+        from: wire.from,
+        to: wire.to,
+    });
+    let geometry = ui.canvas_geometry();
+    assert!(CanvasCell::all().all(|cell| {
+        geometry.cell(cell).intersect(geometry.viewport) == Some(geometry.cell(cell))
+    }));
+    let from = center(&ui, at(5, 3));
+    down(&mut ui, from);
+    moved(&mut ui, (from.0 - 100, from.1));
+    assert_eq!(ui.free_grid.pan, (0, 0));
 }
 
 /// Wires go left to right only: a drag from the handle to a block in a lower column adds
@@ -323,13 +338,17 @@ fn a_handle_drag_adds_a_wire_only_to_the_right() {
 }
 
 /// A wire drag shows the whole canvas, so a block in any row or column is a target: from IR in
-/// canvas row 3 (under the docked editor only that row shows) to AMP A in row 0 and to EQ in
-/// column 10, which the 100 % view does not show.
+/// canvas row 3 to AMP A in row 0 and to EQ in column 10, which the 100 % view does not show.
+/// The editor of IR fills the screen, so its handle shows after the editor closes.
 #[test]
 fn a_handle_drag_reaches_every_row_and_column() {
     for (target, to) in [(at(4, 0), AMP_A), (at(10, 1), EQ)] {
         let mut ui = start();
         select(&mut ui, IR);
+        assert_eq!(ui.wire_source(), None);
+        let mut s = ui.snapshot().clone();
+        s.selected_block = None;
+        ui.set_snapshot(s).unwrap();
         let from = handle(&ui);
         down(&mut ui, from);
         moved(&mut ui, (from.0 + 20, from.1));
@@ -345,7 +364,8 @@ fn a_handle_drag_reaches_every_row_and_column() {
     }
 }
 
-/// A tap between two cables in reach selects the nearer one.
+/// A tap between two cables in reach selects the nearer one. Cables with no end in common have
+/// their own vertical legs, also when a third cable shares an end with each of them.
 #[test]
 fn a_tap_selects_the_nearest_cable() {
     let mut s = fixture();
@@ -368,7 +388,7 @@ fn a_tap_selects_the_nearest_cable() {
             .unwrap();
         block.cell = cell;
     }
-    view.wires = [(COMP, AMP_A), (DRIVE, AMP_B)]
+    view.wires = [(COMP, AMP_A), (COMP, AMP_B), (DRIVE, AMP_A)]
         .into_iter()
         .enumerate()
         .map(|(index, (from, to))| WireView {
@@ -385,7 +405,7 @@ fn a_tap_selects_the_nearest_cable() {
     // The gap between columns 1 and 2, at the height of row 2's top.
     let gap = (geometry.slot(at(1, 2)).right() + geometry.slot(at(2, 2)).x) / 2;
     let y = geometry.slot(at(1, 2)).y + 10;
-    for (dx, nearer) in [(-3, (COMP, AMP_A)), (3, (DRIVE, AMP_B))] {
+    for (dx, nearer) in [(-3, (COMP, AMP_A)), (3, (DRIVE, AMP_A))] {
         crate::tests::tap(&mut ui, gap + dx, y);
         let wire = ui.selected_wire().expect("a selected cable");
         assert_eq!(
@@ -394,6 +414,12 @@ fn a_tap_selects_the_nearest_cable() {
             "{dx}"
         );
     }
+    // A release on another control, still in reach of a cable, selects nothing.
+    let mut ui = start();
+    let tile = ui.canvas_geometry().slot(at(5, 0));
+    down(&mut ui, (tile.right() + 3, tile.center().1));
+    up(&mut ui, (tile.right() - 3, tile.center().1));
+    assert!(ui.selected_wire().is_none());
 }
 
 /// A block move that would make wires go right to left asks first: the drop sends nothing,
@@ -486,8 +512,15 @@ fn add_to_grid_on_the_canvas_places_the_media_on_the_tapped_cell() {
         crate::tests::tap(&mut ui, x, y),
         vec![UiCommand::AddToGrid {
             position: slot(DRIVE),
-            media,
+            media: media.clone(),
         }]
+    );
+    // The margin beside the cells of Fit cancels.
+    let mut ui = start_mode();
+    ui.free_grid.fit = true;
+    assert_eq!(
+        crate::tests::tap(&mut ui, 10, 300),
+        vec![UiCommand::CancelAddToGrid]
     );
 }
 
@@ -558,8 +591,20 @@ fn a_tap_on_an_empty_cell_adds_an_io_block() {
             cell: at(3, 0),
         })]
     );
-    // "Add device" in a full preset: the toast, no device list.
+    // Input 3 arrives during a press on "Add Input 3": its row is now "Add Input 4".
     crate::tests::tap(&mut ui, x, y);
+    let row = (ui.hit_regions().into_iter())
+        .find(|region| region.control == Control::Choose(1))
+        .unwrap()
+        .bounds
+        .center();
+    down(&mut ui, row);
+    let mut s = ui.snapshot().clone();
+    let view = s.free_grid.as_mut().unwrap();
+    view.io.push(io(WireEnd::Input(lane(2)), at(0, 5)));
+    ui.set_snapshot(s).unwrap();
+    assert_eq!(up(&mut ui, row), Vec::new());
+    // "Add device" in a full preset: the toast, no device list.
     assert_eq!(
         crate::tests::activate(&mut ui, Control::Choose(0)),
         Vec::new()
@@ -606,6 +651,22 @@ fn io_blocks_move_and_go_with_the_block_gestures() {
         drag(&mut ui, at(1, 3), trash),
         vec![UiCommand::FreeGrid(FreeGridCommand::RemoveIo { end: in2 })]
     );
+    // A device notice that opens during the drag: the drop does nothing.
+    for from in [at(1, 3), at(2, 1)] {
+        let mut ui = start();
+        let from = center(&ui, from);
+        down(&mut ui, from);
+        moved(&mut ui, (from.0 + 30, from.1));
+        let mut s = ui.snapshot().clone();
+        s.notice = Some(NoticeView {
+            id: 1,
+            title: "Notice".into(),
+            body: "Body".into(),
+            button: "OK",
+        });
+        ui.set_snapshot(s).unwrap();
+        assert_eq!(up(&mut ui, trash), Vec::new());
+    }
     // IN 1: a first tap selects it, a second opens its menu.
     let (x, y) = center(&ui, at(0, 1));
     crate::tests::tap(&mut ui, x, y);

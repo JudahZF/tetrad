@@ -16,6 +16,7 @@ use super::grid::{
     BEND, CLIP_FILL, GRAY_BLOCK, PANEL_TOP, SLOT, block_look, gate_meter, input_text, output_text,
     rounded_cable, tile_marks,
 };
+use super::model_editor::ModelEditor;
 use crate::free_grid::level_text;
 use crate::layout::{BODY_BOLD, ButtonStyle, CAPTION, Layout, Look, MEDIUM};
 use crate::render::{Align, Font, HEIGHT, WIDTH, fit};
@@ -77,6 +78,8 @@ pub(crate) struct CanvasUi {
 pub(crate) enum Selection {
     /// An Input block: it shows its handle.
     Input(Row),
+    /// A block whose full-screen editor closed: it shows its handle.
+    Block(GridPosition),
     /// A wire by its ends (ids move when a wire before it goes): its panel shows.
     Wire { from: WireEnd, to: WireEnd },
 }
@@ -176,15 +179,18 @@ impl UiState {
     }
 
     /// The wire end whose port handle shows: the selected Input block, else the selected
-    /// block.
+    /// block. A full-screen model editor covers the canvas, so its block has no handle until
+    /// the editor closes.
     pub(crate) fn wire_source(&self) -> Option<WireEnd> {
         let view = self.snapshot.free_grid.as_ref()?;
         match self.free_grid.selection {
             Some(Selection::Input(row)) => {
                 Some(WireEnd::Input(row)).filter(|end| view.io(*end).is_some())
             }
+            Some(Selection::Block(slot)) => view.block(slot).map(|_| WireEnd::Block(slot)),
             _ => (self.editing_block())
                 .filter(|slot| view.block(*slot).is_some())
+                .filter(|_| !self.model_editor().is_some_and(ModelEditor::full_screen))
                 .map(WireEnd::Block),
         }
     }
@@ -227,17 +233,18 @@ impl UiState {
         let viewport = Rect::new(VIEW_X, HEADER, VIEW_WIDTH, (bottom - HEADER) as u32);
         let ui = self.free_grid;
         let mut geometry = if ui.fit || wiring {
-            let size = (
-                i32::from(CANVAS_COLUMNS) * FIT_PITCH.0,
-                i32::from(CANVAS_ROWS) * FIT_PITCH.1,
-            );
+            // Above the wire panel the rows sit closer, so every cell shows.
+            let height = if editor { HEIGHT as i32 } else { bottom } - HEADER;
+            let rows = i32::from(CANVAS_ROWS);
+            let pitch = (FIT_PITCH.0, FIT_PITCH.1.min(height / rows));
+            let size = (i32::from(CANVAS_COLUMNS) * pitch.0, rows * pitch.1);
             let origin = (
                 VIEW_X + (VIEW_WIDTH as i32 - size.0) / 2,
-                HEADER + (HEIGHT as i32 - HEADER - size.1) / 2,
+                HEADER + (height - size.1) / 2,
             );
             Geometry {
                 origin,
-                pitch: FIT_PITCH,
+                pitch,
                 slot: FIT_SLOT,
                 viewport,
             }
@@ -321,8 +328,11 @@ impl UiState {
         }
     }
 
-    /// A pan move: the view follows the finger, inside the canvas.
+    /// A pan move: the view follows the finger, inside the canvas. Fit does not pan.
     pub(crate) fn pan_canvas(&mut self, origin: (i32, i32), start: (i32, i32), x: i32, y: i32) {
+        if self.free_grid.fit {
+            return;
+        }
         let clamp = |value: i32, max: i32| value.clamp(0, max);
         self.free_grid.pan = (
             clamp(start.0 - (x - origin.0), MAX_PAN.0),
@@ -452,8 +462,8 @@ impl UiState {
     }
 
     /// Keeps the canvas state true to a new snapshot: a load or a stock preset resets it, a
-    /// selected wire or Input block that went is dropped, and a block selection replaces the
-    /// canvas one.
+    /// selected wire, Input block or block that went is dropped, and a block selection replaces
+    /// the canvas one. A block whose full-screen editor closed stays selected on the canvas.
     pub(crate) fn follow_free_grid(&mut self, old: &UiSnapshot) {
         let s = &self.snapshot;
         if s.free_grid.is_none() || s.preset_load != old.preset_load || s.preset_id != old.preset_id
@@ -466,9 +476,16 @@ impl UiState {
         }
         let selected = s.selected_block.is_some() || s.selected_site.is_some();
         let was = old.selected_block.is_some() || old.selected_site.is_some();
+        if !selected && self.free_grid.selection.is_none() {
+            self.free_grid.selection = (old.selected_block)
+                .filter(|slot| {
+                    ModelEditor::of(old.blocks[slot.index()]).is_some_and(ModelEditor::full_screen)
+                })
+                .map(Selection::Block);
+        }
         if (selected && !was)
             || matches!(self.free_grid.selection, Some(Selection::Wire { .. }) if self.selected_wire().is_none())
-            || matches!(self.free_grid.selection, Some(Selection::Input(_)) if self.wire_source().is_none())
+            || matches!(self.free_grid.selection, Some(Selection::Input(_) | Selection::Block(_)) if self.wire_source().is_none())
         {
             self.free_grid.selection = None;
         }
@@ -626,8 +643,8 @@ struct Plan {
 /// vertical leg there, as the stock Mixer cable does. When its run along the source row would
 /// pass behind another tile and a turn just after the source avoids that, it turns there. A
 /// cable between two blocks of one row with tiles between them runs through the gap above the
-/// row. Cables share a vertical leg only with cables of the same source or the same target;
-/// other legs in that gap sit [`TRUNK_GAP`] apart.
+/// row. Cables share a vertical leg only when all of them have the same source or all have the
+/// same target; other legs in that gap sit [`TRUNK_GAP`] apart.
 pub(crate) fn paths(geometry: Geometry, view: &FreeGridView) -> Vec<Option<Path>> {
     let gap = geometry.gap();
     let tiles: Vec<(WireEnd, Rect)> = (view.blocks.iter())
@@ -677,24 +694,28 @@ pub(crate) fn paths(geometry: Geometry, view: &FreeGridView) -> Vec<Option<Path>
         .collect();
     // The trunk of each turning cable: its gap (x) and its group in that gap.
     let mut trunks: Vec<Option<(i32, usize)>> = Vec::with_capacity(plans.len());
-    for (index, plan) in plans.iter().enumerate() {
+    for plan in &plans {
         let trunk = plan.as_ref().and_then(|plan| {
             let Route::Turn(x) = plan.route else {
                 return None;
             };
             let x = x.round() as i32;
-            let shared = (0..index).find_map(|earlier| {
-                let (other_x, group) = trunks[earlier]?;
-                let other = plans[earlier].as_ref()?;
-                let related = other.ends[0] == plan.ends[0] || other.ends[1] == plan.ends[1];
-                (other_x == x && related).then_some(group)
-            });
+            // The end that all cables of the group have in common.
+            let joins = |group: &usize| {
+                (0..2).any(|end| {
+                    (plans.iter().zip(&trunks))
+                        .filter(|(_, trunk)| **trunk == Some((x, *group)))
+                        .all(|(other, _)| {
+                            matches!(other, Some(other) if other.ends[end] == plan.ends[end])
+                        })
+                })
+            };
             let next = (trunks.iter().flatten())
                 .filter(|(other_x, _)| *other_x == x)
                 .map(|(_, group)| group + 1)
                 .max()
                 .unwrap_or(0);
-            Some((x, shared.unwrap_or(next)))
+            Some((x, (0..next).find(joins).unwrap_or(next)))
         });
         trunks.push(trunk);
     }
@@ -757,6 +778,7 @@ pub(super) fn canvas(ui: &UiState, l: &mut Layout, view: &FreeGridView) {
         }
         let paths = paths(geometry, view);
         let selected = ui.selected_wire().map(|wire| wire.id);
+        let selection = ui.free_grid.selection;
         let cables = view.wires.iter().zip(&paths);
         for (wire, path) in cables.clone().filter(|(wire, _)| Some(wire.id) != selected) {
             if let Some(path) = path {
@@ -788,7 +810,7 @@ pub(super) fn canvas(ui: &UiState, l: &mut Layout, view: &FreeGridView) {
                 &p,
                 s,
                 slot,
-                s.selected_block == Some(slot),
+                s.selected_block == Some(slot) || selection == Some(Selection::Block(slot)),
                 target(WireEnd::Block(slot)),
                 false,
             );
@@ -820,11 +842,10 @@ pub(super) fn canvas(ui: &UiState, l: &mut Layout, view: &FreeGridView) {
                 l.push(at.inset(2, 2), "", veil);
             }
         }
-        let selected = ui.free_grid.selection;
         for io in view.io.iter().filter(|io| geometry.shown(io.cell)) {
             let at = geometry.slot(io.cell);
             let marked = target(io.end)
-                || matches!((selected, io.end), (Some(Selection::Input(a)), WireEnd::Input(b)) if a == b);
+                || matches!((selection, io.end), (Some(Selection::Input(a)), WireEnd::Input(b)) if a == b);
             if marked {
                 l.panel(at.inset(1, 1), p.accent, 16.0, None);
             }
@@ -853,7 +874,7 @@ fn locked(s: &UiSnapshot, slot: GridPosition) -> bool {
 
 /// Add to Grid on the canvas (O): the stock overlay look over the canvas cells, a gray block
 /// with a plus on an empty cell and the change mark on a block. A tap on a cell places the
-/// media there; a tap outside the canvas cancels.
+/// media there; a tap outside the cells cancels.
 pub(super) fn add_to_grid(ui: &UiState, l: &mut Layout, view: &FreeGridView) {
     let p = l.palette;
     let geometry = ui.canvas_geometry();
@@ -896,7 +917,14 @@ pub(super) fn add_to_grid(ui: &UiState, l: &mut Layout, view: &FreeGridView) {
             l.control(geometry.cell(cell), control, true, label, Look::Area);
         }
     });
-    let viewport = geometry.viewport;
+    let Geometry { origin, pitch, .. } = geometry;
+    let cells = Rect::new(
+        origin.0,
+        origin.1,
+        (i32::from(CANVAS_COLUMNS) * pitch.0) as u32,
+        (i32::from(CANVAS_ROWS) * pitch.1) as u32,
+    );
+    let viewport = (cells.intersect(geometry.viewport)).unwrap_or(geometry.viewport);
     for zone in [
         Rect::new(0, 0, WIDTH, viewport.y.max(0) as u32),
         Rect::new(0, viewport.y, viewport.x.max(0) as u32, viewport.height),
@@ -905,6 +933,12 @@ pub(super) fn add_to_grid(ui: &UiState, l: &mut Layout, view: &FreeGridView) {
             viewport.y,
             (WIDTH as i32 - viewport.right()).max(0) as u32,
             viewport.height,
+        ),
+        Rect::new(
+            0,
+            viewport.bottom(),
+            WIDTH,
+            HEIGHT - viewport.bottom() as u32,
         ),
     ] {
         l.control(zone, Control::AddToGrid(None), true, "", Look::Area);
