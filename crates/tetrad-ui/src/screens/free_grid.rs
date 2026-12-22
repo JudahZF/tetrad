@@ -270,7 +270,8 @@ impl UiState {
         geometry
     }
 
-    /// The nearest cable within [`CABLE_REACH`] of a point of the canvas.
+    /// The nearest cable within [`CABLE_REACH`] of a point of the canvas. Of cables that share
+    /// a leg, the shortest: longer ones can cover it in full.
     pub(crate) fn wire_at(&self, x: i32, y: i32) -> Option<WireView> {
         let view = self.snapshot.free_grid.as_ref()?;
         let geometry = self.canvas_geometry();
@@ -280,10 +281,14 @@ impl UiState {
         let point = (x as f32 + 0.5, y as f32 + 0.5);
         let paths = paths(geometry, view);
         (view.wires.iter().zip(&paths))
-            .filter_map(|(wire, path)| Some((wire, path.as_ref()?.distance(point))))
-            .filter(|(_, distance)| *distance <= CABLE_REACH)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(wire, _)| *wire)
+            .filter_map(|(wire, path)| {
+                let (path, columns) = (path.as_ref()?, |end| view.column(end));
+                let span = columns(wire.to)?.saturating_sub(columns(wire.from)?);
+                Some((wire, path.distance(point), span))
+            })
+            .filter(|(_, distance, _)| *distance <= CABLE_REACH)
+            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.cmp(&b.2)))
+            .map(|(wire, ..)| *wire)
     }
 
     /// The wire end under a point during a wire drag: the block or I/O block of the cell. The

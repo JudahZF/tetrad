@@ -47,15 +47,15 @@ Convert puts the blocks on the canvas again:
 
 Convert refuses some presets. The message tells you why, for example "This preset has a
 Crossover split. Free Grid cannot convert it." Convert also refuses a preset with a path of
-more than 10 blocks, because the canvas has 10 columns between the Input and Output blocks.
-It refuses a split and a mix with no block between them whose levels add up to more than
-+12 dB, or to −40 dB or less, because one connection cannot hold that level. It refuses a row
-that feeds the next row when the volume, pan or solo of that row, or the input gain of the next
-row, is not neutral in a scene, because a connection does not have these controls. An
-expression pedal on one of these controls is not checked, and it has no effect after Convert.
-It refuses a sidechain source that the new columns put after its block, because the block could
-no longer select it. It refuses a Balance split with a side at or below −40 dB that is not
-silent, because a connection level cannot hold it.
+more than 10 blocks, because the canvas has 10 columns between the Input and Output blocks. It
+refuses a split and a mix with no block between them whose levels add up to more than +12 dB,
+or to −40 dB or less, because one connection cannot hold that level. It refuses a row that
+feeds the next row when the volume, pan or solo of that row, or the input gain of the next row,
+is not neutral in a scene, because a connection does not have these controls. An expression
+pedal on one of these controls is not checked, and it has no effect after Convert. It refuses a
+sidechain source that the new columns put beside or after its block, because the block could no
+longer select it. It refuses a Balance split with a side at or below −40 dB that is not silent,
+because a connection level cannot hold it.
 
 A Mixer bypass in a pair with a split and no mix mutes the B output in those scenes, as in
 the stock preset. Convert keeps this as a level of Off on the connection to that output.
@@ -272,8 +272,8 @@ holds the whole `Presets` folder, so it has the Free Grid presets. If a stock ba
 - A Crossover split.
 - Pan on a connection.
 - An expression pedal or a stomp switch on a connection level.
-- An expression pedal on a sidechain **SOURCE** cannot select a source that needs the blocks to
-  run in a different order or on different cores. The source in the preset plays then.
+- An expression pedal on a sidechain **SOURCE**: the pedal has no effect, and the source in the
+  preset plays.
 - A conversion of a Free Grid preset back to a stock preset.
 - Connection edits from Cortex Control and the phone app.
 - Free Grid presets in favorites and recents.

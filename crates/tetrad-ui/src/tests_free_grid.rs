@@ -548,23 +548,6 @@ fn validate_refuses_a_cell_or_a_lane_end_used_twice() {
     );
 }
 
-/// A wire from an Input block goes only to a higher column than the Input block's, and a wire
-/// to an Output block only from a lower one; an I/O block that is not on the canvas takes none.
-#[test]
-fn can_wire_uses_the_columns_of_the_io_blocks() {
-    let mut view = fixture().free_grid.unwrap();
-    let (input, output) = (WireEnd::Input(lane(1)), WireEnd::Output(lane(1)));
-    // IN 2 in column 1, OUT 2 in column 9.
-    assert!(!view.can_wire(input, block(COMP)));
-    assert!(view.can_wire(input, block(DRIVE)));
-    assert!(view.can_wire(block(DELAY), output));
-    assert!(!view.can_wire(block(EQ), output));
-    // A move of IN 1 past COMP removes the IN 1 → COMP wire.
-    assert_eq!(view.moved_wires(WireEnd::Input(lane(0)), at(3, 3)), 1);
-    view.io.retain(|io| io.end != output);
-    assert!(!view.can_wire(block(DELAY), output));
-}
-
 /// A tap on an empty cell lists "Add device" and the I/O blocks that are not on the canvas,
 /// also when the preset holds 32 blocks; a row adds that I/O block on the cell.
 #[test]

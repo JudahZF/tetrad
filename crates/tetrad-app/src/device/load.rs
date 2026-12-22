@@ -627,11 +627,13 @@ impl<P: Platform> Device<P> {
     ) -> Result<(), DeviceError> {
         let kind = working.kind;
         if (self.state.current.as_ref()).is_some_and(|current| current.kind() != kind) {
-            let recalled = self.recall_preset(working.preset.clone(), Some(kind));
-            if recalled.is_err() {
-                self.state.history.keep_working(redo, working);
-            }
-            return recalled;
+            // A preset with a file keeps what the file holds: its next save must not write a
+            // preset of the other kind there. A failed recall leaves no frame, which could
+            // never apply to this kind.
+            return match (self.state.current.as_ref()).is_some_and(|c| c.path.is_some()) {
+                true => Ok(()),
+                false => self.recall_preset(working.preset, Some(kind)),
+            };
         }
         control::refresh_capture_names(&mut working.preset, &self.state.capture_names);
         let restore = match (&self.state.specs, &*self.state.current) {

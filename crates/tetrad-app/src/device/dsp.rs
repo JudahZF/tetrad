@@ -2651,6 +2651,11 @@ fn sidechain_sinks(push: Push) -> Result<Vec<SidechainSink>, DspError> {
                 None => sidechain::SidechainSource::FollowInput,
             },
             SidechainSource::External(port) => sidechain::SidechainSource::Input(port as u32),
+            // (O) A Free Grid block that does not run gives no signal: Off also unroutes the
+            // source before it.
+            SidechainSource::Block(slot) if graph.is_some() && plan.block(slot).is_none() => {
+                sidechain::SidechainSource::Off
+            }
             SidechainSource::Block(slot) => sidechain::SidechainSource::Block {
                 cell: grid_cell(slot),
                 placement: plan.block(slot).map(target).transpose()?,

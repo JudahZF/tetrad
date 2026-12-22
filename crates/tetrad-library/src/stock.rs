@@ -1375,8 +1375,8 @@ impl StockLibrary {
     /// succeeded and only the folder sync failed. When that write-back fails too, its new
     /// files stay, because its slot file may name them. Then a new file that no write of `done`
     /// names goes (review r30 C3: it frees space for the next write); then the done writes go
-    /// back in reverse order, each one also when another write-back failed; then, when each file is
-    /// back, the other new files go. When a write-back fails,
+    /// back in reverse order, up to the first failure; then, when each file is back, the other
+    /// new files go. When a write-back fails,
     /// [`Error::SwapIncomplete`] names each old or new preset file that is on disk and that no
     /// slot names now.
     fn undo_swap(
@@ -1400,13 +1400,13 @@ impl StockLibrary {
                 let _ = remove_preset_files(file);
             }
         }
-        let mut all_back = failed_back.is_ok();
-        for write in done.iter().rev() {
-            let back = (self.crash_point("swap_between: a back"))
-                .and_then(|()| self.write_slot_file(write.setlist, write.kind, write.before));
-            all_back &= back.is_ok();
-        }
-        if all_back {
+        // Stops at the first failure: the last writes removed the old names, so a new file
+        // keeps its slot until its old file has one again.
+        let done_back = done.iter().rev().try_for_each(|write| {
+            self.crash_point("swap_between: a back")?;
+            self.write_slot_file(write.setlist, write.kind, write.before)
+        });
+        if done_back.and(failed_back).is_ok() {
             for (_, file) in new {
                 let _ = remove_preset_files(file);
             }

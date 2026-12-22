@@ -137,7 +137,7 @@ pub struct FreeGridView {
     /// At most [`MAX_WIRES`], in graph order, ids unique.
     pub wires: Vec<WireView>,
     /// The latency of each lane output in the selected scene, in samples at [`SAMPLE_RATE`];
-    /// `None` for an output that no wire reaches. The CPU Monitor shows it.
+    /// `None` for an output that no path from an input reaches. The CPU Monitor shows it.
     pub latency: [Option<u32>; 4],
 }
 

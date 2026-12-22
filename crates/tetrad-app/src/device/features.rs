@@ -742,6 +742,20 @@ fn live_parameter(
     })
 }
 
+/// (O) The sidechain SOURCE of a block in a Free Grid preset. A pedal does not control it: a
+/// new source can need other cores, and the core fit is too slow for each pedal event.
+fn selects_grid_source(
+    deployment: &tetrad_engine::Deployment,
+    specs: &tetrad_catalog::Specs,
+    site: Site,
+    index: u32,
+) -> bool {
+    deployment.graph().is_some()
+        && (deployment.layout().instance(site))
+            .and_then(|block| specs.model(block.model.0)?.sidechain)
+            .is_some_and(|sidechain| sidechain.source_param == index)
+}
+
 /// The live state of a switch target: its override, else the deployed bypass or the stored
 /// parameter at the current scene.
 fn switch_state(
@@ -791,9 +805,8 @@ fn apply_switch(
 }
 
 /// The proposed preset's push overrides, before committing a deploy (`0x322108`), and a
-/// notice detail per link that loads with a default. (O) A Free Grid sidechain source that
-/// needs a redeploy is no override ([`preset::set_live_parameter`] refuses it): the stored
-/// source plays.
+/// notice detail per link that loads with a default. (O) A Free Grid sidechain source is no
+/// override (`selects_grid_source`): the stored source plays.
 pub fn expression_for(
     preset: &Preset,
     deployment: &Deployment,
@@ -872,14 +885,7 @@ pub fn expression_for(
             bypasses.insert(site, bypassed);
         }
     }
-    if deployment.graph().is_some() {
-        values.retain(|&(site, index), &mut value| {
-            let sidechain = (deployment.layout().instance(site))
-                .and_then(|block| specs.model(block.model.0)?.sidechain);
-            sidechain.is_none_or(|sidechain| sidechain.source_param != index)
-                || preset::set_live_parameter(deployment, specs, site, index, value).is_ok()
-        });
-    }
+    values.retain(|&(site, index), _| !selects_grid_source(deployment, specs, site, index));
     let deadlines = previous
         .deadlines
         .iter()
@@ -1020,6 +1026,9 @@ pub fn expression_event(
     }
     if let (Some(current), Some(specs)) = (state.current.as_ref(), state.specs.as_ref()) {
         for (site, parameter, value) in edits {
+            if selects_grid_source(&current.deployment, specs, site, parameter) {
+                continue;
+            }
             match live_parameter(current, specs, site, parameter, value) {
                 Ok(effect) => {
                     effects.push(effect);

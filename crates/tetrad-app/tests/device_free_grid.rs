@@ -407,7 +407,7 @@ fn undo_of_a_wire_edit_restores_the_graph_and_the_deployment() {
 }
 
 /// A sidechain SOURCE that must run before its block loads the blocks again: the edit changes
-/// the preset and adds its undo frame only when the deploy is good. A pedal cannot select it.
+/// the preset and adds its undo frame only when the deploy is good. A pedal does not control it.
 #[test]
 fn a_source_that_needs_a_redeploy_changes_nothing_before_the_deploy() {
     let specs = STOCK.specs();
@@ -440,7 +440,6 @@ fn a_source_that_needs_a_redeploy_changes_nothing_before_the_deploy() {
         Duration::ZERO,
     );
     assert!(!sweep.iter().any(|e| matches!(e, Effect::Deploy(_))));
-    assert!(sweep.iter().any(|e| matches!(e, Effect::Notice(..))));
     assert!(state.expression.values.is_empty());
 
     let edit = Action::SetParameter {
@@ -982,6 +981,43 @@ fn a_deleted_setlist_drops_its_free_grid_selection() {
         assert_eq!(current.deployment.graph().is_some(), grid);
     }
     assert_eq!(graph(device.state()).wires, playing.wires);
+}
+
+/// UNDO never puts a stock preset under a `.tfg` path: its next save would destroy the file. The
+/// stock preset plays, the Free Grid preset of another slot goes, and a MIDI program change (no
+/// undo frame) selects that empty slot. UNDO then loads the Free Grid preset as its file has it.
+#[test]
+fn undo_of_a_delete_keeps_a_free_grid_file_a_free_grid_preset() {
+    let (mut device, _log, _media, _) = grid_device();
+    let target = |index| PresetRef {
+        setlist: None,
+        index,
+    };
+    let load = Action::LoadPreset {
+        target: target(0),
+        reload: false,
+    };
+    let delete = Action::DeletePreset {
+        setlist: "My Presets".into(),
+        slot: 1,
+    };
+    let change = Action::ProgramChange {
+        target: target(1),
+        reload: false,
+    };
+    // A delete keeps an undo frame only for a preset with a stored name.
+    let name = Action::RenamePreset {
+        setlist: "My Presets".into(),
+        slot: 1,
+        name: "Named".into(),
+    };
+    for action in [load, name, delete, change, Action::Undo] {
+        drive(&mut device, Event::Action(action));
+    }
+    let current = device.state().current.as_ref().unwrap();
+    let path = current.path.as_deref().unwrap();
+    assert_eq!(PresetKind::of(path), Some(FREE_GRID), "{path}");
+    assert!(current.deployment.graph().is_some());
 }
 
 /// OVERWRITE never replaces a Free Grid preset: the save is refused with the user text.
