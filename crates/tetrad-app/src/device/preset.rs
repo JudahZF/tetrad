@@ -3397,8 +3397,7 @@ impl Restore {
             layout,
             kind,
         } = frame;
-        // (O) A load step whose recall failed left a frame of the other kind
-        // ([`History::keep_working`]): it never plays as this kind.
+        // (O) A frame of the other kind never plays as this kind.
         if kind != current.kind() {
             return Err(PresetError::Unsupported("a preset frame of another kind"));
         }

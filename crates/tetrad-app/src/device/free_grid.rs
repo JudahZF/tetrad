@@ -318,7 +318,7 @@ impl FreeGridState {
                 LastFreeGrid::new(setlist, index, path.to_owned())
             });
         self.selected = last.is_some().then(|| slot.clone());
-        let keep = last.is_none() && self.keep_record;
+        let keep = self.keep_record && (last.is_none() || self.settings.last().is_none());
         if !keep && self.settings.last() != last.as_ref() {
             self.settings.set_last(last);
         }
@@ -694,7 +694,7 @@ pub(super) fn repair(state: &mut State, setlist: &str) -> Vec<Effect> {
                 setlist: key.as_ref().ok().cloned(),
                 index: *to as u32,
             };
-            effects.extend(state.select_slot(&slot));
+            effects.extend(state.follow_slot(&slot));
         }
         state.free_grid.note(displaced);
     }

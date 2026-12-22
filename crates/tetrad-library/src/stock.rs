@@ -1402,11 +1402,13 @@ impl StockLibrary {
         }
         // Stops at the first failure: the last writes removed the old names, so a new file
         // keeps its slot until its old file has one again.
-        let done_back = done.iter().rev().try_for_each(|write| {
-            self.crash_point("swap_between: a back")?;
-            self.write_slot_file(write.setlist, write.kind, write.before)
+        let back = failed_back.and_then(|()| {
+            done.iter().rev().try_for_each(|write| {
+                self.crash_point("swap_between: a back")?;
+                self.write_slot_file(write.setlist, write.kind, write.before)
+            })
         });
-        if done_back.and(failed_back).is_ok() {
+        if back.is_ok() {
             for (_, file) in new {
                 let _ = remove_preset_files(file);
             }

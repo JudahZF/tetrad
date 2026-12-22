@@ -270,8 +270,8 @@ impl UiState {
         geometry
     }
 
-    /// The nearest cable within [`CABLE_REACH`] of a point of the canvas. Of cables that share
-    /// a leg, the shortest: longer ones can cover it in full.
+    /// The nearest cable within [`CABLE_REACH`] of a point of the canvas. Cables can share a
+    /// line: then the one after the selected cable, so taps go through all of them.
     pub(crate) fn wire_at(&self, x: i32, y: i32) -> Option<WireView> {
         let view = self.snapshot.free_grid.as_ref()?;
         let geometry = self.canvas_geometry();
@@ -279,16 +279,16 @@ impl UiState {
             return None;
         }
         let point = (x as f32 + 0.5, y as f32 + 0.5);
-        let paths = paths(geometry, view);
-        (view.wires.iter().zip(&paths))
-            .filter_map(|(wire, path)| {
-                let (path, columns) = (path.as_ref()?, |end| view.column(end));
-                let span = columns(wire.to)?.saturating_sub(columns(wire.from)?);
-                Some((wire, path.distance(point), span))
-            })
-            .filter(|(_, distance, _)| *distance <= CABLE_REACH)
-            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.cmp(&b.2)))
-            .map(|(wire, ..)| *wire)
+        let mut near: Vec<(WireView, f32)> = (view.wires.iter().zip(paths(geometry, view)))
+            .filter_map(|(wire, path)| Some((*wire, path?.distance(point))))
+            .filter(|(_, distance)| *distance <= CABLE_REACH)
+            .collect();
+        let nearest = near.iter().map(|near| near.1).min_by(f32::total_cmp)?;
+        near.retain(|(_, distance)| distance - nearest < 0.5);
+        let selected = self.selected_wire().map(|wire| wire.id);
+        let after = near.iter().position(|(wire, _)| Some(wire.id) == selected);
+        let next = after.map_or(0, |index| (index + 1) % near.len());
+        near.get(next).map(|(wire, _)| *wire)
     }
 
     /// The wire end under a point during a wire drag: the block or I/O block of the cell. The

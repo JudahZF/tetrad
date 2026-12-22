@@ -2256,7 +2256,7 @@ fn follow_loaded(state: &mut State, (setlist, index): &(String, usize)) -> Vec<E
         setlist: setlist_key(state, Some(setlist.clone())),
         index: *index as u32,
     };
-    let record = state.select_slot(&slot);
+    let record = state.follow_slot(&slot);
     record
         .into_iter()
         .chain(settings_flush(&state.settings))

@@ -783,6 +783,14 @@ fn a_dsp_error_answer_clears_the_free_grid_record() {
     drive(&mut device, Event::Dsp(core, crash));
     let cancel = Action::DspErrorDialog(DspErrorChoice::Cancel);
     drive(&mut device, Event::Action(cancel));
+    // A move of another preset does not record it again.
+    let other = Action::Directory(tetrad_ui::DirectoryRequest::MovePreset {
+        setlist: "My Presets".into(),
+        from: 0,
+        to: 5,
+        overwrite: false,
+    });
+    drive(&mut device, Event::Action(other));
     assert!(!recorded());
     assert!(free_grid::view(device.state()).is_some());
     assert!(!device.bridges().ui.view().snapshot().preset_read_only);
@@ -988,7 +996,11 @@ fn a_deleted_setlist_drops_its_free_grid_selection() {
 /// undo frame) selects that empty slot. UNDO then loads the Free Grid preset as its file has it.
 #[test]
 fn undo_of_a_delete_keeps_a_free_grid_file_a_free_grid_preset() {
-    let (mut device, _log, _media, _) = grid_device();
+    let specs = STOCK.specs();
+    let media = Media::new([("Light", light_preset(&specs, 2))]);
+    put_free_grid(&media, 1, "Grid", &grid_preset(&specs));
+    let files = MemFiles::default();
+    let (mut device, _log, _media) = common::boot_with_files(media, files.clone());
     let target = |index| PresetRef {
         setlist: None,
         index,
@@ -1018,6 +1030,9 @@ fn undo_of_a_delete_keeps_a_free_grid_file_a_free_grid_preset() {
     let path = current.path.as_deref().unwrap();
     assert_eq!(PresetKind::of(path), Some(FREE_GRID), "{path}");
     assert!(current.deployment.graph().is_some());
+    // The next boot loads it again.
+    let record = files.get(LAST_FREE_GRID).unwrap();
+    assert!(String::from_utf8(record).unwrap().contains("/Named.tfg"));
 }
 
 /// OVERWRITE never replaces a Free Grid preset: the save is refused with the user text.

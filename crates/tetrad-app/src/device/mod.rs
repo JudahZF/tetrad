@@ -1079,6 +1079,16 @@ impl State {
         changed.then_some(Effect::FreeGridFile)
     }
 
+    /// [`Self::select_slot`] for a loaded preset that moved: (O) a record that the answer to the
+    /// DSP error dialog cleared stays clear, so the next boot does not load that preset.
+    #[must_use]
+    pub(crate) fn follow_slot(&mut self, slot: &PresetRef) -> Option<Effect> {
+        self.free_grid.keep_record = self.free_grid.settings.last().is_none();
+        let record = self.select_slot(slot);
+        self.free_grid.keep_record = false;
+        record
+    }
+
     /// The loaded slot: the Free Grid preset's slot while one is selected, else `LastPreset`
     /// (stock: the current folder `0x7c4ba4` `+8` and index `0x7c28cc`). A negative
     /// `LastPreset` index selects no slot: `index` is `None`, never slot 0.

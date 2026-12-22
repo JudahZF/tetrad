@@ -1036,7 +1036,7 @@ pub fn edit_directory(
                     setlist: Some(new.clone()),
                     ..selected
                 };
-                effects.extend(state.select_slot(&slot));
+                effects.extend(state.follow_slot(&slot));
             }
             if state.settings.settings().last_preset.setlist.as_deref() == Some(&old) {
                 state.settings.update(|settings| {
@@ -1123,7 +1123,7 @@ pub fn edit_directory(
                 && let Some(path) = &current.path
                 && let Some(slot) = super::preset::locate(&library.presets, path)?
             {
-                effects.extend(state.select_slot(&slot));
+                effects.extend(state.follow_slot(&slot));
             }
         }
         R::CreateFolder { kind, parent, name } => {

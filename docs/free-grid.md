@@ -143,7 +143,8 @@ A second tap on an Input block opens its menu (**CHANGE INPUT**, **Remove block 
 grid**). An Output block opens its menu (**CHANGE OUTPUT**, **Remove block from the grid**) at
 the first tap. A Free Grid preset has no **Split / Mix**: connections do that.
 
-Tap a cable to select it. A panel shows:
+Tap a cable to select it. When cables share a line, tap again to select the next one. A panel
+shows:
 
 - the two ends of the connection,
 - **LEVEL**: drag the knob, or turn knob 1,

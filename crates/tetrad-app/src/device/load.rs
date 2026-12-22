@@ -628,12 +628,17 @@ impl<P: Platform> Device<P> {
         let kind = working.kind;
         if (self.state.current.as_ref()).is_some_and(|current| current.kind() != kind) {
             // A preset with a file keeps what the file holds: its next save must not write a
-            // preset of the other kind there. A failed recall leaves no frame, which could
-            // never apply to this kind.
-            return match (self.state.current.as_ref()).is_some_and(|c| c.path.is_some()) {
+            // preset of the other kind there.
+            let recalled = match (self.state.current.as_ref()).is_some_and(|c| c.path.is_some()) {
                 true => Ok(()),
                 false => self.recall_preset(working.preset, Some(kind)),
             };
+            // Without the recall the loaded preset is not the frame's preset: a new identity
+            // drops the frames of the other kind, which could never apply.
+            if (self.state.current.as_ref()).is_some_and(|current| current.kind() != kind) {
+                self.state.history.record_load(None);
+            }
+            return recalled;
         }
         control::refresh_capture_names(&mut working.preset, &self.state.capture_names);
         let restore = match (&self.state.specs, &*self.state.current) {
@@ -685,12 +690,15 @@ impl<P: Platform> Device<P> {
         owner: preset::LoadId,
     ) -> Result<(), DeviceError> {
         // A selection without a slot names no file: the template plays.
-        let path = match self.state.selected_slot().slot() {
-            Some(slot) => self.slot_path(&slot)?,
+        let slot = self.state.selected_slot().slot();
+        let path = match &slot {
+            Some(slot) => self.slot_path(slot)?,
             None => None,
         };
+        // (O) `LastPreset` can select the slot of a Free Grid preset: its own record names it.
+        let grid = path.as_deref().and_then(PresetKind::of) == Some(PresetKind::FreeGrid);
         let history = self.state.history.clone();
-        let loaded = self.load_preset_path(path, None, false);
+        let loaded = self.load_preset_path(path, slot.as_ref().filter(|_| grid), false);
         // The load's new identity goes: the frame's preset plays.
         self.state.history = history;
         loaded?;

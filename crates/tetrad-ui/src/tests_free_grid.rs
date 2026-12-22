@@ -414,6 +414,15 @@ fn a_tap_selects_the_nearest_cable() {
             "{dx}"
         );
     }
+    // The two COMP cables share the line from COMP: taps go through both.
+    let mut tapped = || {
+        let start = geometry.slot(at(0, 0));
+        crate::tests::tap(&mut ui, start.right() + 6, start.center().1);
+        ui.selected_wire().expect("a selected cable").id
+    };
+    let (first, second) = (tapped(), tapped());
+    assert_ne!(first, second);
+    assert_eq!(tapped(), first);
     // A release on another control, still in reach of a cable, selects nothing.
     let mut ui = start();
     let tile = ui.canvas_geometry().slot(at(5, 0));
