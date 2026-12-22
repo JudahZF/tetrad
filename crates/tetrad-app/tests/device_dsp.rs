@@ -196,7 +196,15 @@ impl Rig {
         let library = StockLibrary::open(MediaRoot::new(&media.0), StockLimits::default()).unwrap();
         let path = preset::last_preset_path(&library, None, 0).unwrap();
         let read = preset::read(&library, path.as_deref(), &specs).unwrap();
-        let prepared = preset::prepare(read, &specs, false, None, Default::default()).unwrap();
+        let prepared = preset::prepare(
+            read,
+            tetrad_storage::media::PresetKind::Stock,
+            &specs,
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
         assert!(matches!(prepared.update, Update::Redeploy { .. }));
         let mut dsp = booted.dsp;
         let context = context(&specs, &prepared.deployment);

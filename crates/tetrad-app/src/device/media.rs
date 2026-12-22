@@ -37,6 +37,7 @@ use tetrad_storage::stock::{
 use tetrad_ui::{MAX_MEDIA_ITEMS, MediaEntry, MediaFolder};
 
 use super::dsp::ResolvedMedia;
+use super::free_grid::SlotPaths as _;
 use super::platform::{DspFile, ServiceBackends as _};
 use tetrad_services::exec::Files as _;
 
@@ -1027,6 +1028,16 @@ pub fn edit_directory(
             {
                 current.path = Some(format!("{new}/{rest}"));
             }
+            // (O) A selected Free Grid preset follows its setlist too.
+            if let Some(selected) = state.free_grid.selected.clone()
+                && selected.setlist.as_deref() == Some(&old)
+            {
+                let slot = super::PresetRef {
+                    setlist: Some(new.clone()),
+                    ..selected
+                };
+                effects.extend(state.follow_slot(&slot));
+            }
             if state.settings.settings().last_preset.setlist.as_deref() == Some(&old) {
                 state.settings.update(|settings| {
                     settings.last_preset.setlist = Some(new);
@@ -1055,23 +1066,27 @@ pub fn edit_directory(
             {
                 current.path = None;
             }
-            if state
-                .settings
-                .settings()
-                .last_preset
-                .setlist
-                .as_deref()
-                .is_some_and(|key| key == path || key == name)
-            {
+            let deleted = |key: Option<&str>| key.is_some_and(|key| key == path || key == name);
+            let last = deleted(state.settings.settings().last_preset.setlist.as_deref());
+            // (O) A selected Free Grid preset and `LastPreset` can name different setlists.
+            let selected = (state.free_grid.selected.as_ref())
+                .map_or(last, |slot| deleted(slot.setlist.as_deref()));
+            if last {
                 let next = library
                     .presets
                     .setlists()?
                     .first()
                     .map(|setlist| setlist.path.clone());
-                state.select_slot(&super::PresetRef {
-                    setlist: next,
-                    index: 0,
+                state.settings.update(|settings| {
+                    settings.last_preset.setlist = next;
+                    settings.last_preset.preset_index = 0;
                 });
+            }
+            if selected {
+                state.free_grid.selected = None;
+                if let Some(slot) = state.selected_slot().slot() {
+                    effects.extend(state.select_slot(&slot));
+                }
             }
         }
         R::MovePreset {
@@ -1088,7 +1103,7 @@ pub fn edit_directory(
             // r35-library MR 2: a move onto an occupied slot without OVERWRITE is a stock swap
             // (undo frame type 2, `0x648a24`).
             let swap = !overwrite
-                && (library.presets.slots(&setlist)?)
+                && (library.presets.slot_paths(&setlist)?)
                     .get(to)
                     .is_some_and(Option::is_some);
             stale = library
@@ -1096,7 +1111,7 @@ pub fn edit_directory(
                 .move_slot(&setlist, from, to, mode)?
                 .search_index;
             if swap {
-                let slots = library.presets.slots(&setlist)?;
+                let slots = library.presets.slot_paths(&setlist)?;
                 let side = |slot: usize| super::preset::SwapSide {
                     setlist: setlist.clone(),
                     slot,
@@ -1108,7 +1123,7 @@ pub fn edit_directory(
                 && let Some(path) = &current.path
                 && let Some(slot) = super::preset::locate(&library.presets, path)?
             {
-                state.select_slot(&slot);
+                effects.extend(state.follow_slot(&slot));
             }
         }
         R::CreateFolder { kind, parent, name } => {

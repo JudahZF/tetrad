@@ -253,7 +253,11 @@ impl UiState {
                 let (Some(setlist), Some(slot)) = (target.setlist, target.slot) else {
                     return Vec::new();
                 };
-                if slot_title(&self.snapshot, setlist, slot).is_some() {
+                // A Free Grid save into a slot that filled up goes to the application, which
+                // refuses it with a message.
+                if self.snapshot.free_grid.is_none()
+                    && slot_title(&self.snapshot, setlist, slot).is_some()
+                {
                     target.conflict = true;
                     return Vec::new();
                 }
@@ -359,6 +363,7 @@ pub(super) fn save_page(ui: &UiState, l: &mut Layout, target: &SaveTarget) {
         .map(|setlist| setlist.title.as_str());
     let caption = match (setlist, target.slot) {
         (Some(setlist), Some(slot)) => format!("{setlist}, slot {}", slot_label(slot, size)),
+        (Some(setlist), None) if s.free_grid.is_some() => format!("{setlist} is full"),
         (Some(setlist), None) => format!("{setlist} is full: choose a slot to replace"),
         (None, _) => "Choose a setlist, then a slot".to_owned(),
     };
@@ -391,7 +396,15 @@ pub(super) fn save_page(ui: &UiState, l: &mut Layout, target: &SaveTarget) {
             .filter(|(id, _)| *id == setlist)
             .map(|(_, slot)| slot);
         let control = |slot| Control::SaveTarget(SaveTargetControl::Slot(slot));
-        slot_rows(ui, l, setlist, own, target.slot, control);
+        slot_rows(
+            ui,
+            l,
+            setlist,
+            own,
+            target.slot,
+            s.free_grid.is_some(),
+            control,
+        );
     } else {
         l.panel(CONTENT, p.panel, 8.0, None);
     }
@@ -485,13 +498,15 @@ fn setlist_rows(
 }
 
 /// Every slot of setlist `setlist`: "1A Name", or a faint "Empty". `own` (the preset's own
-/// slot) is green and cannot be chosen; `chosen` is highlighted.
+/// slot) is green and cannot be chosen; `chosen` is highlighted. With `empty_only` (O: a
+/// Free Grid preset does not replace a preset) an occupied slot is dimmed and cannot be chosen.
 fn slot_rows(
     ui: &UiState,
     l: &mut Layout,
     setlist: u64,
     own: Option<u64>,
     chosen: Option<u64>,
+    empty_only: bool,
     control: impl Fn(u64) -> Control,
 ) {
     let p = l.palette;
@@ -526,12 +541,13 @@ fn slot_rows(
                 l.control(
                     b,
                     control(slot),
-                    !is_own,
+                    !(is_own || empty_only && title.is_some()),
                     format!("{label} {name}"),
                     Look::Area,
                 );
                 let color = match title {
                     _ if is_own => p.accent,
+                    Some(_) if empty_only => p.muted,
                     Some(_) => p.text,
                     None => p.faint,
                 };
@@ -603,7 +619,7 @@ fn slots(ui: &UiState, l: &mut Layout, target: &PresetTarget) {
     let s = &ui.snapshot;
     let own = (s.active_setlist == Some(target.setlist)).then_some(target.slot);
     let control = |slot| Control::Library(LibraryControl::TargetSlot(slot));
-    slot_rows(ui, l, target.setlist, own, None, control);
+    slot_rows(ui, l, target.setlist, own, None, false, control);
 }
 
 /// "This slot is not empty": CANCEL, SWAP (a move inside the browsed setlist) and OVERWRITE.

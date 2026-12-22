@@ -374,7 +374,7 @@ pub const PATH_HEAD: u32 = 10_003;
 /// use the core engines 12014/12116/12114. Stereo cabs use 32000/32089/32100.
 /// The core engines themselves keep their id and do not count as the first.
 #[derive(Default)]
-struct CabRemap {
+pub(crate) struct CabRemap {
     mono_seen: bool,
 }
 
@@ -398,7 +398,7 @@ impl CabRemap {
     }
 }
 
-fn item(
+pub(crate) fn item(
     specs: &Specs,
     cabs: &mut CabRemap,
     node: ItemNode,

@@ -35,9 +35,10 @@ opens [Save as](#save-as), so you keep a copy in your own setlist. **Edit Detail
      slot.
 4. Tap **SAVE**.
 
-If the slot holds a preset, Tetrad asks first. **OVERWRITE** replaces that preset; **CANCEL**
+If the slot holds a preset, Tetrad asks first. **OVERWRITE** replaces that preset, but never a
+[Free Grid](free-grid.md) preset: then Tetrad does not save, and tells you why. **CANCEL**
 keeps it. If a preset gets into the slot after you chose it, Tetrad does not save, and tells
-you why.
+you why. When the loaded preset is a Free Grid preset, you can choose only an empty slot.
 
 **CANCEL** on the page goes back to your name. If a save does not finish, the next Save As
 starts with the name you typed.

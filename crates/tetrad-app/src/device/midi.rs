@@ -619,7 +619,7 @@ fn program_target(setlist: SetlistSelect, index: u16, state: &State) -> Option<P
         .as_ref()
         .and_then(|current| current.path.as_deref())
         .is_some_and(super::media::auditioned_path);
-    let current = || (!auditioned).then(|| state.settings.settings().last_preset.setlist.clone());
+    let current = || (!auditioned).then(|| state.selected_slot().setlist);
     let setlist = match setlist {
         SetlistSelect::Current => current()?,
         SetlistSelect::Root => Some(super::FACTORY_SETLIST.to_owned()),

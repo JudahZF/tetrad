@@ -53,3 +53,10 @@ screen with the synthetic preset.
 cargo run --locked -p tetrad-ui --example render_owned -- gig-scenes /tmp/gig-scenes.png
 cargo run --locked -p tetrad-ui --example render_owned -- draft /tmp/scene-editor.png
 ```
+
+The `free-grid-*.png` images of [free-grid.md](free-grid.md) come from the frames of a test.
+Make them again in a temporary folder and copy the ones that the page uses:
+
+```sh
+mkdir -p /tmp/frames && TETRAD_FRAME_DIR=/tmp/frames cargo test --locked -p tetrad-ui canvas_frames
+```

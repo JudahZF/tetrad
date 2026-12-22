@@ -485,7 +485,8 @@ fn rename_setlist_crash_at_any_step_leaves_every_slot_resolvable() {
 }
 
 /// Review r20 G4: a replace writes the new files before it touches the slot, so a write
-/// error (here a directory where the new sidecar goes) keeps the old preset in its slot.
+/// error (here a directory where the new sidecar goes) keeps the old preset in its slot. A
+/// store with that error leaves no file.
 /// After a good replace the old files are gone and `<name>.pb` of a sole slot is reused.
 #[test]
 fn a_failed_replace_keeps_the_old_preset_in_its_slot() {
@@ -493,6 +494,9 @@ fn a_failed_replace_keeps_the_old_preset_in_its_slot() {
     let mut library = media.library();
     let old = saved(library.store(DEFAULT_SETLIST, 0, "Old", &document("Old"), &sidecar("Old")));
     fs::create_dir(media.0.join("Presets/My Presets/New.json")).unwrap();
+    let stored = library.store(DEFAULT_SETLIST, 1, "New", &document("New"), &sidecar("New"));
+    assert!(stored.is_err());
+    assert!(!media.0.join("Presets/My Presets/New.pb").exists());
     let replaced = library.replace(DEFAULT_SETLIST, 0, "New", &document("New"), &sidecar("New"));
     assert!(replaced.is_err());
     assert_eq!(
@@ -943,6 +947,8 @@ fn swap_between_moves_each_preset_into_the_other_setlist_as_a_new_file() {
     ));
 }
 
+/// Each write of setlist `b` fails, as on a full disk: also a write-back of its unchanged file,
+/// so the rollback must not need one.
 #[test]
 fn swap_between_keeps_both_presets_when_the_second_setlist_write_fails() {
     let media = Media::new();
@@ -1141,6 +1147,7 @@ fn plugin_presets_add_with_a_free_name_and_replace_by_key() {
             Some("cortex-key"),
             &document("Lead"),
             &sidecar("Lead"),
+            PresetKind::Stock,
         )
         .unwrap();
     assert_eq!(
@@ -1153,13 +1160,25 @@ fn plugin_presets_add_with_a_free_name_and_replace_by_key() {
     );
     // Another preset of the same name never overwrites the first (O).
     let twin = library
-        .store_plugin_preset(user, None, &document("Lead"), &sidecar("Lead"))
+        .store_plugin_preset(
+            user,
+            None,
+            &document("Lead"),
+            &sidecar("Lead"),
+            PresetKind::Stock,
+        )
         .unwrap();
     assert_eq!(twin.path, "/media/p4/Plugins/Owned/Lead_1.pb");
     let mut louder = sidecar("Lead");
     louder.set_text("author", "Owned");
     let in_place = library
-        .store_plugin_preset(user, Some(&added.path), &document("Lead"), &louder)
+        .store_plugin_preset(
+            user,
+            Some(&added.path),
+            &document("Lead"),
+            &louder,
+            PresetKind::Stock,
+        )
         .unwrap();
     assert_eq!(in_place.path, added.path);
     assert_eq!(
@@ -1173,7 +1192,13 @@ fn plugin_presets_add_with_a_free_name_and_replace_by_key() {
     let favorites = ItemList::Favorites(Collection::Presets);
     library.push_item(favorites, &item(&twin.path)).unwrap();
     let renamed = library
-        .store_plugin_preset(user, Some(&twin.path), &document("Solo"), &sidecar("Solo"))
+        .store_plugin_preset(
+            user,
+            Some(&twin.path),
+            &document("Solo"),
+            &sidecar("Solo"),
+            PresetKind::Stock,
+        )
         .unwrap();
     assert_eq!(
         (renamed.path.as_str(), renamed.replaced.as_deref()),
@@ -1189,6 +1214,7 @@ fn plugin_presets_add_with_a_free_name_and_replace_by_key() {
             None,
             &document("Lead"),
             &sidecar("Lead"),
+            PresetKind::Stock,
         )
         .unwrap();
     assert_eq!(live.path, "/media/p4/Plugins/Owned/Live/Lead.pb");
@@ -1197,7 +1223,13 @@ fn plugin_presets_add_with_a_free_name_and_replace_by_key() {
         "/opt/neuraldsp/Plugins/Owned/Neural DSP",
     ] {
         assert!(matches!(
-            library.store_plugin_preset(read_only, None, &document("X"), &sidecar("X")),
+            library.store_plugin_preset(
+                read_only,
+                None,
+                &document("X"),
+                &sidecar("X"),
+                PresetKind::Stock
+            ),
             Err(Error::Storage(tetrad_storage::Error::ReadOnly))
         ));
     }
@@ -1241,7 +1273,13 @@ fn plugin_sub_folders_create_rename_and_delete() {
     }
 
     let stored = library
-        .store_plugin_preset(&live, None, &document("Lead"), &sidecar("Lead"))
+        .store_plugin_preset(
+            &live,
+            None,
+            &document("Lead"),
+            &sidecar("Lead"),
+            PresetKind::Stock,
+        )
         .unwrap();
     assert_eq!(stored.path, "/media/p4/Plugins/Owned/Live/Lead.pb");
     let favorites = ItemList::Favorites(Collection::Presets);
@@ -1292,6 +1330,7 @@ fn plugin_preset_copies_into_a_setlist_slot_and_deletes_from_a_user_folder() {
             None,
             &document("Lead"),
             &sidecar("Lead"),
+            PresetKind::Stock,
         )
         .unwrap()
         .path;

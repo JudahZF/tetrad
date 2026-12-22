@@ -214,7 +214,14 @@ impl Sidechains {
             ChannelKind::NextRow => u32::from(cell.row).wrapping_sub(2),
             _ => 0,
         };
-        let same_soc = source.is_some_and(|(from, _)| from.soc1() == cell.soc1());
+        // The deployed cores decide when the source is placed: a Free Grid block can run on
+        // the other SOC than its stock row (O). In a stock preset a row runs on its own SOC, so
+        // both tests agree.
+        let soc1 = |core: DspCore| (core as u8) < 2;
+        let same_soc = source.is_some_and(|(from, placement)| match placement {
+            Some(placement) => soc1(placement.core) == soc1(sink.placement.core),
+            None => from.soc1() == cell.soc1(),
+        });
         let level = sink.level.unwrap_or(DEFAULT_LEVEL);
         let cut = context
             .tuner_input

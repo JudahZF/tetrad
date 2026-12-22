@@ -16,7 +16,7 @@ use tetrad_dsp_protocol::CodecLimits;
 use tetrad_dsp_protocol::controls::{ControlRequest, MetronomeSoundBundle};
 use tetrad_dsp_protocol::responses::MetronomeStatus;
 use tetrad_dsp_protocol::tuner_looper::{TunerEnableDestination, TunerLooperRequest};
-use tetrad_engine::{Column, Pair, Row, Site, Slot};
+use tetrad_engine::{Column, Deployment, Pair, Row, Site, Slot};
 use tetrad_hal::node::Pedal;
 use tetrad_preset::{Model, Param, ParamValue, Preset, SceneValue};
 use tetrad_ui::{Screen, SettingId, SettingValue};
@@ -733,9 +733,27 @@ fn live_parameter(
             current, specs, row, index, value,
         )?),
         site => Effect::Deploy(preset::set_live_parameter(
-            current, specs, site, index, value,
+            &current.deployment,
+            specs,
+            site,
+            index,
+            value,
         )?),
     })
+}
+
+/// (O) The sidechain SOURCE of a block in a Free Grid preset. A pedal does not control it: a
+/// new source can need other cores, and the core fit is too slow for each pedal event.
+fn selects_grid_source(
+    deployment: &tetrad_engine::Deployment,
+    specs: &tetrad_catalog::Specs,
+    site: Site,
+    index: u32,
+) -> bool {
+    deployment.graph().is_some()
+        && (deployment.layout().instance(site))
+            .and_then(|block| specs.model(block.model.0)?.sidechain)
+            .is_some_and(|sidechain| sidechain.source_param == index)
 }
 
 /// The live state of a switch target: its override, else the deployed bypass or the stored
@@ -787,9 +805,12 @@ fn apply_switch(
 }
 
 /// The proposed preset's push overrides, before committing a deploy (`0x322108`), and a
-/// notice detail per link that loads with a default.
+/// notice detail per link that loads with a default. (O) A Free Grid sidechain source is no
+/// override (`selects_grid_source`): the stored source plays.
 pub fn expression_for(
     preset: &Preset,
+    deployment: &Deployment,
+    specs: &tetrad_catalog::Specs,
     pedals: &[tetrad_core::performance::PedalState; 2],
     previous: &Expression,
 ) -> (Expression, Vec<String>) {
@@ -864,6 +885,7 @@ pub fn expression_for(
             bypasses.insert(site, bypassed);
         }
     }
+    values.retain(|&(site, index), _| !selects_grid_source(deployment, specs, site, index));
     let deadlines = previous
         .deadlines
         .iter()
@@ -883,10 +905,16 @@ pub fn expression_for(
 /// Parameter switch states go out on a change like bypasses. A link that cannot be sent is
 /// a notice; the other links still go out.
 pub fn refresh_expression(state: &mut State, dispatch: bool) -> Vec<Effect> {
-    let Some(current) = &*state.current else {
+    let (Some(current), Some(specs)) = (&*state.current, &state.specs) else {
         return Vec::new();
     };
-    let (mut next, notices) = expression_for(&current.preset, &state.pedals, &state.expression);
+    let (mut next, notices) = expression_for(
+        &current.preset,
+        &current.deployment,
+        specs,
+        &state.pedals,
+        &state.expression,
+    );
     let mut effects: Vec<Effect> = notices
         .into_iter()
         .map(|detail| Effect::Notice(super::Subsystem::Preset, detail))
@@ -998,6 +1026,9 @@ pub fn expression_event(
     }
     if let (Some(current), Some(specs)) = (state.current.as_ref(), state.specs.as_ref()) {
         for (site, parameter, value) in edits {
+            if selects_grid_source(&current.deployment, specs, site, parameter) {
+                continue;
+            }
             match live_parameter(current, specs, site, parameter, value) {
                 Ok(effect) => {
                     effects.push(effect);

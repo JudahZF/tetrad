@@ -1608,11 +1608,11 @@ fn setlist_position(state: &State) -> SetlistPositionMessage {
             ..Default::default()
         };
     }
-    let last = &state.settings.settings().last_preset;
+    let last = state.selected_slot();
     SetlistPositionMessage {
-        folder_key: last.setlist.clone(),
-        position: u32::try_from(last.preset_index).ok(),
         is_factory: Some(last.setlist.as_deref() == Some(super::FACTORY_SETLIST)),
+        folder_key: last.setlist,
+        position: last.index,
         ..Default::default()
     }
 }
