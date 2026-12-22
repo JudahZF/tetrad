@@ -1079,11 +1079,12 @@ impl State {
         changed.then_some(Effect::FreeGridFile)
     }
 
-    /// [`Self::select_slot`] for a loaded preset that moved: (O) a record that the answer to the
-    /// DSP error dialog cleared stays clear, so the next boot does not load that preset.
+    /// [`Self::select_slot`] for a loaded preset that moved. (O) It neither makes nor clears a
+    /// record: one that the answer to the DSP error dialog cleared stays clear, and one that a
+    /// failed boot load kept stays for the next boot.
     #[must_use]
     pub(crate) fn follow_slot(&mut self, slot: &PresetRef) -> Option<Effect> {
-        self.free_grid.keep_record = self.free_grid.settings.last().is_none();
+        self.free_grid.keep_record = true;
         let record = self.select_slot(slot);
         self.free_grid.keep_record = false;
         record

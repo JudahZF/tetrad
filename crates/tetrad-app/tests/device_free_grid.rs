@@ -731,8 +731,19 @@ fn a_boot_loads_the_last_free_grid_preset_and_last_preset_stays_stock() {
         light_preset(&specs, 2).to_bytes(),
     )
     .unwrap();
-    let (device, _, media) = common::boot_with_files(media, files.clone());
+    let (mut device, _, media) = common::boot_with_files(media, files.clone());
     assert_eq!(loaded(&device).unwrap(), format!("{SETLIST}/Light.pb"));
+    // Also after a move of another preset.
+    let taken = |from, to| {
+        Event::Action(Action::Directory(tetrad_ui::DirectoryRequest::MovePreset {
+            setlist: "My Presets".into(),
+            from,
+            to,
+            overwrite: false,
+        }))
+    };
+    drive(&mut device, taken(1, 5));
+    drive(&mut device, taken(5, 1));
     assert_eq!(
         files.get(LAST_FREE_GRID).unwrap(),
         record,

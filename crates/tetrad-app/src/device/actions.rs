@@ -2240,11 +2240,17 @@ fn loaded_swapped(
     if !(reload && clean) {
         return follow_loaded(state, &sides[1 - side]);
     }
+    // (O) A Free Grid preset plays on when the reload fails, so its record follows its file.
+    let mut effects = match (state.current.as_ref()).map(|current| current.kind()) {
+        Some(PresetKind::FreeGrid) => follow_loaded(state, &sides[1 - side]),
+        _ => Vec::new(),
+    };
     let (setlist, index) = &sides[side];
-    vec![Effect::LoadPreset(PresetRef {
+    effects.push(Effect::LoadPreset(PresetRef {
         setlist: setlist_key(state, Some(setlist.clone())),
         index: *index as u32,
-    })]
+    }));
+    effects
 }
 
 /// Review r35 G3: the loaded preset's file moved to `slot` and does not reload (a swap UNDO

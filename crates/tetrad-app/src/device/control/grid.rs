@@ -799,8 +799,10 @@ pub(super) fn write_defaults(
                 model.act(GRID, Action::PresetEdit(edit))?;
             }
             _ => {
-                set_value(model, site, index, value)?;
-                if let Some(value) = stored_value(model, site, index) {
+                set_value(model, site, index, value.clone())?;
+                if stored_value(model, site, index).is_some() {
+                    // (O) The value of an edit that loads the blocks again is not stored yet.
+                    let value = as_number(&value).map_or(value, ParamValue::Float);
                     echo.delayed.push(block_value_echo(slot, index, value));
                 }
             }

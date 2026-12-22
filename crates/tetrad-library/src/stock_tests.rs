@@ -947,6 +947,8 @@ fn swap_between_moves_each_preset_into_the_other_setlist_as_a_new_file() {
     ));
 }
 
+/// Each write of setlist `b` fails, as on a full disk: also a write-back of its unchanged file,
+/// so the rollback must not need one.
 #[test]
 fn swap_between_keeps_both_presets_when_the_second_setlist_write_fails() {
     let media = Media::new();

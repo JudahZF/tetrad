@@ -1371,8 +1371,9 @@ impl StockLibrary {
     }
 
     /// The rollback of a [`Self::swap_between`] write `failed` that failed after the writes
-    /// `done`. The failed write goes back first: its file can be in place, when the rename
-    /// succeeded and only the folder sync failed. When that write-back fails too, its new
+    /// `done`. The failed write goes back first when its file is in place (the rename
+    /// succeeded and only the folder sync failed); a file that did not change needs no write,
+    /// which would fail again on a full disk. When that write-back fails too, its new
     /// files stay, because its slot file may name them. Then a new file that no write of `done`
     /// names goes (review r30 C3: it frees space for the next write); then the done writes go
     /// back in reverse order, up to the first failure; then, when each file is back, the other
@@ -1387,7 +1388,11 @@ impl StockLibrary {
         new: [(&String, &Path); 2],
         old: [&String; 2],
     ) -> Error {
-        let failed_back = self.write_slot_file(failed.setlist, failed.kind, failed.before);
+        let failed_back = match self.read_slot_file(failed.setlist, failed.kind) {
+            Ok(now) if now == failed.before => Ok(()),
+            _ => (self.crash_point("swap_between: b back"))
+                .and_then(|()| self.write_slot_file(failed.setlist, failed.kind, failed.before)),
+        };
         let names = |write: &SlotWrite<'_>, path: &str| {
             write.after.iter().flatten().any(|named| named == path)
         };

@@ -707,9 +707,14 @@ pub(super) fn repair_all(state: &mut State) -> Vec<Effect> {
         .map(|library| library.presets.setlists())
         .transpose();
     match setlists {
-        Ok(setlists) => (setlists.into_iter().flatten())
-            .flat_map(|setlist| repair(state, &setlist.name))
-            .collect(),
+        Ok(setlists) => {
+            let effects = (setlists.into_iter().flatten())
+                .flat_map(|setlist| repair(state, &setlist.name))
+                .collect();
+            // The start-up shows no notice on the screen: the first view of the setlist does.
+            state.free_grid.reported.clear();
+            effects
+        }
         Err(error) => vec![Effect::Notice(
             Subsystem::Library,
             format!("Free Grid slots: {error}"),

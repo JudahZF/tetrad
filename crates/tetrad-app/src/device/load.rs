@@ -695,10 +695,11 @@ impl<P: Platform> Device<P> {
             Some(slot) => self.slot_path(slot)?,
             None => None,
         };
-        // (O) `LastPreset` can select the slot of a Free Grid preset: its own record names it.
-        let grid = path.as_deref().and_then(PresetKind::of) == Some(PresetKind::FreeGrid);
+        // (O) The file can have another kind than the preset that selected the slot, and each
+        // kind has its own record.
+        let filed = path.is_some();
         let history = self.state.history.clone();
-        let loaded = self.load_preset_path(path, slot.as_ref().filter(|_| grid), false);
+        let loaded = self.load_preset_path(path, slot.as_ref().filter(|_| filed), false);
         // The load's new identity goes: the frame's preset plays.
         self.state.history = history;
         loaded?;
