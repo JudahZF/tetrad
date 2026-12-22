@@ -414,7 +414,11 @@ impl<P: Platform> Device<P> {
         if new_file || instrument != tetrad_ui::PreferredInstrument::NotSet {
             state.preset_instrument = instrument;
         }
-        if let Some(slot) = &copy {
+        // (O) A new file in the slot of a deleted Free Grid preset, or a new Free Grid file.
+        let filed = (new_file
+            && (state.free_grid.selected.is_some() || super::free_grid::is_loaded(state)))
+        .then_some(&slot);
+        if let Some(slot) = copy.as_ref().or(filed) {
             let record = state.select_slot(slot);
             self.schedule_settings_flush();
             if let Some(effect) = record {
@@ -1144,7 +1148,9 @@ impl<P: Platform> Device<P> {
             .platform
             .wall_clock()
             .ok_or(DeviceError::Unavailable("a wall clock for the save date"))?;
-        let setlist = setlist.or_else(|| self.state.selected_slot().setlist);
+        // The factory setlist is read-only: the first setlist takes the preset.
+        let selected = self.state.selected_slot().setlist;
+        let setlist = setlist.or(selected.filter(|key| key != FACTORY_SETLIST));
         let state = &mut self.state;
         let (Some(specs), Some(library)) = (&state.specs, &mut state.library) else {
             return Err(DeviceError::Unavailable("the catalog and the library"));

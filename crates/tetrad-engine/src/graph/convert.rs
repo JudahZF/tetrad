@@ -5,9 +5,10 @@
 //! row. Splitter (Balance, A/B) and Mixer levels become wire levels per scene, and a bypassed
 //! Mixer mutes path B (`0x514378`; in a pair with no mix, the B output, `0x5147cc`). A wire that
 //! passes a split and a mix with no block between them takes both levels (the dB values add);
-//! a sum above the top wire level is refused. A Crossover splitter is refused, and so are a
-//! Balance side at or below −40 dB that is not silent (no wire level holds it) and a
-//! sidechain selector whose source the canvas columns would put after its sink.
+//! a sum above the top wire level, or at or below −40 dB, is refused. A Crossover splitter is
+//! refused, and so are a Balance side at or below −40 dB that is not silent (no wire level holds
+//! it), a sidechain selector whose source the canvas columns would put after its sink, and a
+//! next-row feed with a lane control that a wire loses ([`check_feeds`]).
 //!
 //! Each wired lane gets its Input block in canvas column 0 and its Output block in the last
 //! column, both in the lane's canvas row. A block's canvas column is its depth on the longest
@@ -18,9 +19,12 @@
 use tetrad_catalog::{ModelSpec, Specs};
 
 use super::{CANVAS_COLUMNS, Cell, Graph, Node, WIRE_UNITY, Wire};
+use crate::gate::INPUT_GAIN;
 use crate::junction::{SplitterType, check_models, splitter_type};
 use crate::plan::CompileError;
-use crate::routing::{LaneSink, LaneSource, RouteError, all_slots, remap_sidechain_sources};
+use crate::routing::{
+    LaneSink, LaneSource, RouteError, RoutingGraph, all_slots, remap_sidechain_sources,
+};
 use crate::{
     COLUMNS, Column, Instance, Layout, ModelId, OutputPort, Pair, PairLayout, ROWS, Row, SCENES,
     SceneIndex, Site, Slot, route,
@@ -47,7 +51,7 @@ pub enum ConvertError {
     TooWide,
     #[error("two paths go from {from:?} to {to:?}")]
     Parallel { from: Node, to: Node },
-    #[error("the Splitter and Mixer levels of the {0:?} pair add up to more than a wire can hold")]
+    #[error("the Splitter and Mixer levels of the {0:?} pair add up to a level no wire can hold")]
     LevelRange(Pair),
     #[error("the sidechain source {from:?} of {sink:?} would no longer be selectable")]
     SidechainSource { sink: Slot, from: Slot },
@@ -99,8 +103,8 @@ fn level_of(gain: f32) -> Option<f32> {
     Some(best)
 }
 
-/// Two levels in series: their dB values add. `None` when the sum is above the top of a wire
-/// level; a sum below its bottom (−40 dB) is silence.
+/// Two levels in series: their dB values add. `None` when no wire level holds the sum: above
+/// the top, or at or below −40 dB (a wire level of 0 is silence).
 fn combine(a: f32, b: f32) -> Option<f32> {
     if a == WIRE_UNITY {
         Some(b)
@@ -110,7 +114,7 @@ fn combine(a: f32, b: f32) -> Option<f32> {
         Some(0.0)
     } else {
         let sum = a + b - WIRE_UNITY;
-        (sum <= 1.0).then_some(sum.max(0.0))
+        (sum > 0.0 && sum <= 1.0).then_some(sum)
     }
 }
 
@@ -246,6 +250,31 @@ fn mixer_sides(specs: &Specs, pair: Pair, mixer: &Instance) -> Result<Sides, Con
     Ok(sides)
 }
 
+/// The lane controls that stock applies on a next-row feed and a wire does not hold must be
+/// neutral in each scene: VOLUME (0 dB) and PAN (center) of the feeding lane (`0x581de0`), its
+/// SOLO (off: it silences the other lanes, `0x2e1ab0`) and INPUT GAIN (0 dB) of the fed lane
+/// (`0x581a78`). Stock ignores MUTE of a feeding lane and the gate of a fed lane.
+fn check_feeds(layout: &Layout, routing: &RoutingGraph) -> Result<(), ConvertError> {
+    for row in (0..ROWS as u8).filter_map(|row| Row::new(row).ok()) {
+        let feeds = matches!(routing.sinks[row.index()], LaneSink::NextRow { .. });
+        let fed = matches!(routing.sources[row.index()], LaneSource::NextRow { .. });
+        for (applied, site, index, neutral) in [
+            (feeds, Site::OutputControl(row), 0, WIRE_UNITY),
+            (feeds, Site::OutputControl(row), 1, 0.5),
+            (feeds, Site::OutputControl(row), 3, 0.0),
+            (fed, Site::InputControl(row), INPUT_GAIN, 0.5),
+        ] {
+            let value = (layout.instance(site)).and_then(|i| i.params.get(index as usize));
+            // 0.0001 is 0.005 dB: the rounding of a stored value.
+            let changed = |at: f32| (at - neutral).abs() > 1e-4;
+            if applied && value.is_some_and(|value| scenes().any(|s| changed(value.at(s)))) {
+                return Err(ConvertError::Unsupported { site, index });
+            }
+        }
+    }
+    Ok(())
+}
+
 struct Builder<'a> {
     layout: &'a Layout,
     graph: Graph,
@@ -316,6 +345,7 @@ impl Builder<'_> {
 /// [`super::GraphFit::from_plan`] of the stock plan keeps the stock cores.
 pub fn convert_layout(layout: &Layout, specs: &Specs) -> Result<Converted, ConvertError> {
     let routing = route(layout, specs)?;
+    check_feeds(layout, &routing)?;
     check_models(layout).map_err(|error| match error {
         CompileError::Junction { site, model } => ConvertError::Junction { site, model },
         _ => ConvertError::Unsupported {

@@ -356,6 +356,7 @@ pub fn decode_setlist(bytes: &[u8]) -> Result<Vec<Option<String>>> {
             EMPTY_SLOT | "" => None,
             path => Some(path.to_owned()),
         })
+        .take(SETLIST_SLOTS + 1)
         .collect();
     if slots.len() != SETLIST_SLOTS {
         return Err(Error::Format("setlist must have exactly 256 lines"));

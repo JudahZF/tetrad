@@ -28,6 +28,7 @@ const MODELS: &str = "<Models>\
 <Category id='13' name='FX Loop'><Model id='13004' name='FX Loop 1'><Parameter name='SEND' type='float' min='0' max='10' defaultValue='5'/></Model></Category>\
 <Category id='10' name='Splitter' hidden='true'><Model id='10004' name='Splitter'><Parameter name='TYPE' type='switch' min='0' max='2' steps='3' defaultValue='0'/><Parameter name='STEREO' type='switch' min='0' max='1' defaultValue='0'/><Parameter name='BALANCE' type='float' min='0' max='10' defaultValue='5'/><Parameter name='LEVEL TO A' type='float' min='MIN_MIXER_DB' max='MAX_MIXER_DB' defaultValue='0'/><Parameter name='LEVEL TO B' type='float' min='MIN_MIXER_DB' max='MAX_MIXER_DB' defaultValue='0'/><Parameter name='FREQUENCY' type='float' min='20' max='20000' defaultValue='400'/><Parameter name='MODE' type='switch' min='0' max='1' defaultValue='0'/></Model><Model id='10003' name='LR Crossover' blob='lr' hidden='true'><Parameter name='FREQ' type='float' min='20' max='20000' defaultValue='20'/><Parameter name='MODE' type='switch' min='0' max='1' defaultValue='0'/></Model></Category>\
 <Category id='11' name='Mixer' hidden='true'><Model id='11000' name='Mixer'><Parameter name='LEVEL A' type='float' min='MIN_MIXER_DB' max='MAX_MIXER_DB' defaultValue='0'/><Parameter name='PAN A' type='float' min='0' max='10' defaultValue='5'/><Parameter name='LEVEL B' type='float' min='MIN_MIXER_DB' max='MAX_MIXER_DB' defaultValue='0'/></Model></Category>\
+<Category id='23' name='Lane Output' hidden='true'><Model id='23000' name='Lane Output'><Parameter name='VOLUME' type='float' min='0' max='1' defaultValue='0.76923'/><Parameter name='PAN' type='float' min='0' max='1' defaultValue='0.5'/><Parameter name='MUTE' type='switch' min='0' max='1' defaultValue='0'/><Parameter name='SOLO' type='switch' min='0' max='1' defaultValue='0'/></Model></Category>\
 <Category id='28' name='InputGateControl'><Model id='28000' name='Input Gate Control' internal='true'><Parameter name='NOISE REDUCTION' type='float' min='0' max='100' defaultValue='30'/><Parameter name='BYPASS' type='switch' min='0' max='1' steps='2' defaultValue='1'/><Parameter name='GAIN REDUCTION' type='grMeter' min='-40' max='0' defaultValue='-40'/><Parameter name='INPUT GAIN' type='float' min='-24' max='24' defaultValue='0'/></Model></Category>\
 </Models>";
 
@@ -610,10 +611,10 @@ fn the_graph_check_refuses_what_cannot_deploy() {
     );
 }
 
-/// (O) The cells of the Input and Output blocks are view data: moving them compiles to the
-/// same plan, and the edit is no redeploy.
+/// (O) The cells are view data: a move of the Input and Output blocks and of a block compiles to
+/// the same plan, and the edit is no redeploy.
 #[test]
-fn input_and_output_cells_do_not_change_the_plan() {
+fn a_move_to_other_cells_does_not_change_the_plan() {
     let specs = specs();
     let a = slot(0, 0);
     let layout = lane_layout(&specs, &[a]);
@@ -627,6 +628,8 @@ fn input_and_output_cells_do_not_change_the_plan() {
     let mut moved = graph.clone();
     moved.move_node(input, Cell::new(4, 5).unwrap()).unwrap();
     moved.move_node(output, Cell::new(6, 0).unwrap()).unwrap();
+    let cell = Cell::new(5, 4).unwrap();
+    moved.move_node(GraphNode::Block(a), cell).unwrap();
     assert_eq!(moved.wires, graph.wires);
     let moved_plan = compile_graph(&layout, &moved, &specs, options(true, true)).unwrap();
     assert_eq!(moved_plan, plan);
@@ -699,6 +702,19 @@ fn the_owned_fit_is_deterministic_and_no_worse_than_stock() {
             assert!(core.usage.fits(&core.budget), "{name}: {core:?}");
         }
     }
+}
+
+/// Four light sidechain sinks in series fit on one core, but a SOC has two sidechain channels:
+/// the fit puts two sinks on each SOC.
+#[test]
+fn four_sidechain_sinks_use_both_socs() {
+    let specs = specs();
+    let sinks = [(0, COMP), (1, COMP), (2, COMP), (3, COMP)];
+    let converted = convert_layout(&layout(&specs, &[(0, &sinks)]), &specs).unwrap();
+    let options = options(true, true);
+    let plan = compile_graph(&converted.layout, &converted.graph, &specs, options).unwrap();
+    let upper = (plan.blocks.values()).filter(|at| at.core.soc() == Pair::Upper);
+    assert_eq!((plan.blocks.len(), upper.count()), (4, 2));
 }
 
 /// A converted preset keeps its cores through field 7004: a save stores them and a load
@@ -894,10 +910,39 @@ fn a_next_row_feed_converts_to_a_direct_wire() {
         options(true, true),
     );
     assert!(plan.is_ok(), "{plan:?}");
+    // A lane control that stock applies on the feed, and the wire does not, is refused.
+    let (output, input) = (Site::OutputControl(row(0)), Site::InputControl(row(2)));
+    let controls = [(output, 0), (output, 1), (output, 3), (input, 3)];
+    for (site, index) in controls {
+        let model = if site == output { 23_000 } else { 28_000 };
+        let mut layout = layout.clone();
+        let mut control = tetrad_engine::new_instance(specs.model(model).unwrap());
+        layout.set_instance(site, Some(control.clone()));
+        assert!(convert_layout(&layout, &specs).is_ok(), "neutral {site:?}");
+        control.params[index as usize].set(SceneIndex::new(3).unwrap(), 0.6);
+        layout.set_instance(site, Some(control));
+        assert_eq!(
+            convert_layout(&layout, &specs),
+            Err(ConvertError::Unsupported { site, index })
+        );
+    }
 }
 
 /// The signal of a buffer in the checker: the graph nodes whose output it holds.
 type Signal = std::collections::BTreeSet<GraphNode>;
+
+/// The nodes whose signal the live wires bring to `node`, through the dormant blocks.
+fn sources(graph: &Graph, live: &[bool], node: GraphNode) -> Signal {
+    (graph.wires.iter().zip(live))
+        .filter(|&(wire, &live)| live && wire.to == node)
+        .flat_map(|(wire, _)| match wire.from {
+            GraphNode::Block(slot) if graph.dormant.contains(&slot) => {
+                sources(graph, live, wire.from)
+            }
+            from => Signal::from([from]),
+        })
+        .collect()
+}
 
 /// The plan checker: simulates the run lists of a compiled Free Grid plan (router setup
 /// writes, local copies, links) with symbolic buffers and proves, for each deployed wire, that
@@ -911,15 +956,11 @@ type Signal = std::collections::BTreeSet<GraphNode>;
 fn signal_errors(plan: &DeploymentPlan, graph: &Graph) -> Vec<String> {
     use std::collections::{BTreeMap as Map, BTreeSet as Set};
     let live = graph.live_wires();
-    let expected = |node: GraphNode| -> Signal {
-        (graph.wires.iter().zip(&live))
-            .filter(|&(wire, &live)| live && wire.to == node)
-            .map(|(wire, _)| wire.from)
-            .collect()
-    };
+    let expected = |node: GraphNode| sources(graph, &live, node);
     let consumers: Set<GraphNode> = (graph.wires.iter().zip(&live))
         .filter(|&(_, &live)| live)
         .map(|(wire, _)| wire.to)
+        .filter(|node| !matches!(node, GraphNode::Block(s) if graph.dormant.contains(s)))
         .collect();
     let link_from: Map<Placement, Placement> =
         plan.links.iter().map(|link| (link.to, link.from)).collect();
@@ -1454,6 +1495,72 @@ fn a_sidechain_source_runs_before_its_sink() {
     let sink_at = plan.block(sink).unwrap();
     assert!(plan.block(source).unwrap().slot < sink_at.slot);
     assert!(plan.block(other).unwrap().slot < sink_at.slot);
+    // A sink on SOC1 cannot hear a source on SOC2: those cores are good while the selector is
+    // Off, and the edit that selects the source moves a block, so it redeploys.
+    layout.instance_mut(Site::Slot(sink)).unwrap().params[1] = Scened::Fixed(0.0);
+    graph.store_cores(&cores_fit(&specs, &[(sink, 1), (source, 2), (other, 1)]).cores);
+    let (scene, options) = (SceneIndex::new(0).unwrap(), options(false, false));
+    let (mut deployment, _) =
+        tetrad_engine::Deployment::new_free(layout, graph, &specs, options, scene, [].into())
+            .unwrap();
+    let socs = |plan: &DeploymentPlan| [sink, source].map(|at| plan.blocks[&at].core.soc());
+    assert_eq!(socs(deployment.plan()), [Pair::Upper, Pair::Lower]);
+    let update = (deployment.set_parameter(&specs, Site::Slot(sink), 1, 1.0)).unwrap();
+    assert!(matches!(update, tetrad_engine::Update::Redeploy { .. }));
+    assert_ne!(socs(deployment.plan()), [Pair::Upper, Pair::Lower]);
+}
+
+/// (O) The signal passes through the dormant blocks: two in series, the first a mix and the
+/// second a split. They load nothing, and each wire keeps its level and its index, so a level
+/// edit next to a dormant block is a gain write.
+#[test]
+fn a_dormant_block_passes_its_signal() {
+    let specs = specs();
+    let [a, first, second, b, c] = [0, 1, 2, 3, 4].map(|column| slot(0, column));
+    let mut layout = lane_layout(&specs, &[a, b, c]);
+    let mut graph = Graph::default();
+    io(&mut graph, 0);
+    for (at, column, canvas_row) in [
+        (a, 1, 1),
+        (first, 2, 0),
+        (second, 3, 0),
+        (b, 4, 0),
+        (c, 4, 1),
+    ] {
+        block(&mut graph, at, column, canvas_row);
+    }
+    for at in [first, second] {
+        layout.add_block(at, BIG, &specs).unwrap();
+    }
+    let (input, output) = (GraphNode::Input(row(0)), GraphNode::Output(row(0)));
+    let [a_node, first_node, second_node, b_node, c_node] =
+        [a, first, second, b, c].map(GraphNode::Block);
+    wire(&mut graph, input, a_node, WIRE_UNITY);
+    let edited = wire(&mut graph, input, first_node, 0.5);
+    wire(&mut graph, a_node, first_node, 0.6);
+    wire(&mut graph, first_node, second_node, 0.4);
+    wire(&mut graph, second_node, b_node, WIRE_UNITY);
+    wire(&mut graph, second_node, c_node, 0.3);
+    wire(&mut graph, b_node, output, WIRE_UNITY);
+    wire(&mut graph, c_node, output, WIRE_UNITY);
+    let dsp_graph = graph.without(&[first, second].into());
+    let (scene, options) = (SceneIndex::new(0).unwrap(), options(true, true));
+    let (mut deployment, _) =
+        tetrad_engine::Deployment::new_free(layout, graph, &specs, options, scene, [BIG].into())
+            .unwrap();
+    let plan = deployment.plan();
+    assert_eq!(signal_errors(plan, &dsp_graph), Vec::<String>::new());
+    assert_eq!(plan.blocks.keys().copied().collect::<Vec<_>>(), [a, b, c]);
+    assert!(plan.deployed().all(|deployed| deployed.model != BIG));
+    let update = deployment.set_wire_level(&specs, edited, 0.7).unwrap();
+    let gain = (deployment.plan().wire_gains.iter()).find(|gain| gain.wire == edited);
+    let &tetrad_engine::WireGain { at, index, .. } = gain.unwrap();
+    let write = tetrad_engine::PlanOp::WireGain {
+        at,
+        index,
+        level: 0.7,
+    };
+    assert_eq!(update, tetrad_engine::Update::Ops(vec![write]));
 }
 
 /// A unity wire from Input 3 to Output 1 makes one forward router both the lane 3 input and

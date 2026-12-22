@@ -1860,7 +1860,12 @@ impl Ui {
                 if held.is_some_and(|held| (held.clamp(0.0, 1.0) * scale).round() as u16 == raw) {
                     return Vec::new();
                 }
-                let level = (f32::from(raw) / scale).clamp(0.0, 1.0);
+                // No step is 0 dB exactly: the nearest one is.
+                let unity = tetrad_engine::graph::WIRE_UNITY;
+                let level = match raw == (unity * scale).round() as u16 {
+                    true => unity,
+                    false => (f32::from(raw) / scale).clamp(0.0, 1.0),
+                };
                 edit(GridEdit::SetWireLevel { wire, level })
             }
             F::SetWireSceneMode { wire: id, enabled } => match wire(id) {

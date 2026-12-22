@@ -1398,22 +1398,13 @@ impl<P: Platform> Device<P> {
                 (None, Some(slot)) => device.load_preset(&slot, true).or_else(|error| {
                     let detail = format!("last Free Grid preset not loaded: {error}");
                     device.notice(Subsystem::Preset, detail);
-                    // The stock fallback plays, and the record stays for the next boot. A
-                    // Free Grid preset can hold the `LastPreset` slot now (a swap): that slot
-                    // loads as empty, as in stock CorOS.
+                    // The stock fallback plays, and the record stays for the next boot.
                     device.state.free_grid.keep_record = true;
-                    let path = device.slot_path(&last).ok().flatten();
-                    let kind = path.and_then(|path| tetrad_library::stock::PresetKind::of(&path));
-                    let loaded = match kind {
-                        Some(tetrad_library::stock::PresetKind::FreeGrid) => {
-                            device.load_preset_path(None, Some(&last), true)
-                        }
-                        _ => device.load_preset(&last, true),
-                    };
+                    let loaded = device.load_last_stock(&last);
                     device.state.free_grid.keep_record = false;
                     loaded
                 }),
-                (None, None) => device.load_preset(&last, true),
+                (None, None) => device.load_last_stock(&last),
             };
             device.report(loaded);
             // `0x5b3924`: the engine, then the stored port and the lane mutes (off at boot).
@@ -3549,6 +3540,17 @@ impl<P: Platform> Device<P> {
                 Subsystem::Preset,
                 format!("last Free Grid preset not saved: {error}"),
             ),
+        }
+    }
+
+    /// The stock `LastPreset` of the boot. (O) A Free Grid preset can hold its slot now (a
+    /// swap): that slot loads as empty, as in stock CorOS.
+    fn load_last_stock(&mut self, last: &PresetRef) -> Result<(), DeviceError> {
+        use tetrad_library::stock::PresetKind;
+        let path = self.slot_path(last).ok().flatten();
+        match path.and_then(|path| PresetKind::of(&path)) {
+            Some(PresetKind::FreeGrid) => self.load_preset_path(None, Some(last), true),
+            _ => self.load_preset(last, true),
         }
     }
 

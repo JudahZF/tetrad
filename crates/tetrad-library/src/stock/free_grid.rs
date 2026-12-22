@@ -1,15 +1,12 @@
-//! (O) The slot conflict rule of Free Grid presets, and the Free Grid presets that no slot
-//! names.
+//! (O) The slot conflict rule of Free Grid presets.
 //!
 //! Stock sees the slot of a Free Grid preset as empty, so it can save a stock preset there.
 //! Then both slot files name a preset for one slot. The stock preset keeps the slot (stock
 //! cannot know of the other one); the Free Grid preset moves to the first slot that is empty
-//! in both files. In a full setlist its line leaves `tetrad-setlist` and its file stays: it
-//! is unplaced until the user puts it in a free slot. No file is removed by this rule.
+//! in both files. In a full setlist its line leaves `tetrad-setlist` and its file stays: no
+//! file is removed by this rule.
 
-use std::fs;
-
-use tetrad_storage::media::{SETLIST_SLOTS, check_name};
+use tetrad_storage::media::SETLIST_SLOTS;
 
 use super::{Displaced, PresetKind, SlotFiles, StockLibrary};
 use crate::{Error, Result};
@@ -50,64 +47,5 @@ impl StockLibrary {
             self.write_slot_file(setlist, PresetKind::FreeGrid, &grid)?;
         }
         Ok(displaced)
-    }
-
-    /// The `.tfg` files of a setlist directory that no `tetrad-setlist` line names, by name:
-    /// presets that [`Self::repair_free_grid`] could not place, or that an interrupted change
-    /// left. The scan reads at most `max_list_entries` directory entries.
-    pub fn unplaced_free_grid(&self, setlist: &str) -> Result<Vec<String>> {
-        let directory = self.setlist_path(setlist)?;
-        let mut unplaced = Vec::new();
-        for (count, entry) in fs::read_dir(self.media.resolve(&directory)?)?.enumerate() {
-            if count >= self.limits.max_list_entries {
-                return Err(tetrad_storage::Error::Limit.into());
-            }
-            let entry = entry?;
-            let Some(file) = entry.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
-            if !entry.file_type()?.is_file()
-                || check_name(&file).is_err()
-                || PresetKind::of(&file) != Some(PresetKind::FreeGrid)
-            {
-                continue;
-            }
-            let path = format!("{directory}/{file}");
-            if !self.referenced(&path) {
-                unplaced.push(path);
-            }
-        }
-        unplaced.sort();
-        Ok(unplaced)
-    }
-
-    /// Puts an unplaced Free Grid preset of this setlist directory ([`Self::unplaced_free_grid`])
-    /// into `slot`, which must be empty in both slot files.
-    pub fn place_free_grid(&mut self, setlist: &str, slot: usize, path: &str) -> Result<()> {
-        let directory = self.setlist_path(setlist)?;
-        let local = path
-            .rsplit_once('/')
-            .is_some_and(|(parent, _)| parent == directory);
-        if !local || PresetKind::of(path) != Some(PresetKind::FreeGrid) {
-            return Err(tetrad_storage::Error::DevicePath(path.to_owned()).into());
-        }
-        if !fs::symlink_metadata(self.preset_file(path)?).is_ok_and(|meta| meta.is_file()) {
-            return Err(Error::PresetMissing(path.to_owned()));
-        }
-        let mut files = self.slot_files(setlist)?;
-        if files.grid_invalid {
-            return Err(Error::FreeGridSlotsInvalid(setlist.to_owned()));
-        }
-        if self.referenced(path) {
-            return Err(Error::Unsupported("a Free Grid preset that a slot names"));
-        }
-        if slot >= SETLIST_SLOTS {
-            return Err(Error::SlotRange(slot));
-        }
-        if !files.is_free(slot) {
-            return Err(Error::SlotOccupied(slot));
-        }
-        files.grid[slot] = Some(path.to_owned());
-        self.write_slot_file(setlist, PresetKind::FreeGrid, &files.grid)
     }
 }

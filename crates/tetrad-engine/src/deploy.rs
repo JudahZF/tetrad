@@ -154,7 +154,8 @@ pub struct Deployment {
     free: Option<FreeGrid>,
 }
 
-/// (O) The graph of a Free Grid deployment, whole and without the dormant blocks.
+/// (O) The graph of a Free Grid deployment, whole and without the models of the dormant blocks
+/// ([`Graph::without`]).
 #[derive(Debug, Clone, PartialEq)]
 struct FreeGrid {
     graph: Graph,
@@ -704,7 +705,8 @@ impl Deployment {
     /// (O) A structural Free Grid edit (blocks, Input and Output blocks, cells, wires): the edit
     /// gets the layout and the graph ([`Graph::add_node`], [`Graph::move_node`],
     /// [`Graph::remove_node`], wires). Each block keeps its core while the result fits; a new block goes to the core of
-    /// its source. When the result does not compile, the deployed preset stays.
+    /// its source. When the result does not compile, the deployed preset stays. When the DSP
+    /// already runs the result (a move to another cell), the update has no op: no audio gap.
     pub fn edit_graph(
         &mut self,
         specs: &Specs,
@@ -721,7 +723,10 @@ impl Deployment {
         }
         let keep = Keep::Cores(plan_cores(&self.plan));
         let dormant = self.dormant.clone();
-        self.redeploy(specs, layout, Some(graph), dormant, keep)
+        match self.redeploy(specs, layout, Some(graph), dormant, keep)? {
+            Update::Reuse(_) => Ok(Update::Ops(Vec::new())),
+            update => Ok(update),
+        }
     }
 
     /// (O) Sets a wire level with the scene-mode rule of the wire. When the plan keeps its
@@ -790,11 +795,8 @@ impl Deployment {
             let keep = Keep::Cores(plan_cores(&self.plan));
             return self.redeploy(specs, layout, Some(graph), dormant, keep);
         }
-        let edited: Vec<WireId> = (changed.into_iter())
-            .filter_map(|wire| dsp_wire(&graph, compiled.dsp_graph.as_ref(), wire))
-            .collect();
         let ops = (compiled.plan.wire_gains.iter())
-            .filter(|gain| edited.contains(&gain.wire))
+            .filter(|gain| changed.contains(&gain.wire))
             .map(|gain| PlanOp::WireGain {
                 at: gain.at,
                 index: gain.index,
@@ -840,8 +842,8 @@ impl Deployment {
     }
 
     /// Reuses the loaded models when the DSP layout (and the DSP graph of a Free Grid) is the
-    /// one it runs (a layout that only differs in dormant blocks included), else compiles it
-    /// and clears the cores.
+    /// one it runs (a layout that only differs in dormant blocks included), else compiles it.
+    /// Clears the cores unless the DSP layout and the compiled plan are the running ones.
     fn redeploy(
         &mut self,
         specs: &Specs,
@@ -882,6 +884,7 @@ impl Deployment {
             .map(|core| core.core)
             .collect();
         let ops = push_ops(&plan, &dsp_layout, self.scene);
+        let running = dsp_layout == self.dsp_layout && plan == self.plan;
         self.layout = layout;
         self.dormant = dormant;
         self.dsp_layout = dsp_layout;
@@ -889,6 +892,9 @@ impl Deployment {
         self.free = graph
             .zip(compiled.dsp_graph)
             .map(|(graph, dsp_graph)| FreeGrid { graph, dsp_graph });
+        if running {
+            return Ok(Update::Reuse(ops));
+        }
         Ok(Update::Redeploy {
             clear,
             plan: Box::new(plan),
@@ -1006,20 +1012,6 @@ fn same_shape(a: &Graph, b: &Graph) -> bool {
     a.blocks == b.blocks
         && (a.wires.iter().map(|wire| (wire.from, wire.to)))
             .eq(b.wires.iter().map(|wire| (wire.from, wire.to)))
-}
-
-/// The index of `wire` of `graph` in its DSP graph (the graph without the dormant blocks);
-/// `None` when the wire touches a dormant block.
-fn dsp_wire(graph: &Graph, dsp_graph: Option<&Graph>, wire: WireId) -> Option<WireId> {
-    let edited = graph.wire(wire)?;
-    let Some(dsp_graph) = dsp_graph else {
-        return Some(wire);
-    };
-    (dsp_graph
-        .wires
-        .iter()
-        .position(|w| (w.from, w.to) == (edited.from, edited.to)))
-    .and_then(WireId::new)
 }
 
 /// `layout` without the grid blocks of `dormant` models; sidechain selectors keep their

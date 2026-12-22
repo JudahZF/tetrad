@@ -164,6 +164,12 @@ pub fn convert_message(error: &ConvertError) -> String {
         ConvertError::Crossover(_) => "This preset has a Crossover split. Free Grid cannot \
                                        convert it."
             .into(),
+        ConvertError::Unsupported {
+            site: tetrad_engine::Site::OutputControl(_) | tetrad_engine::Site::InputControl(_),
+            ..
+        } => "A row of this preset feeds the next row, and its volume, pan, solo or input gain is \
+              not neutral. Free Grid cannot convert it."
+            .into(),
         ConvertError::Junction { .. } | ConvertError::Unsupported { .. } => {
             "This preset has a split or a mix that Free Grid cannot convert.".into()
         }
@@ -177,8 +183,9 @@ pub fn convert_message(error: &ConvertError) -> String {
         ConvertError::Route(_) => {
             "The routing of this preset is not valid. Free Grid cannot convert it.".into()
         }
-        ConvertError::LevelRange(_) => "A split and a mix of this preset add up to more than \
-                                        +12 dB. Free Grid cannot convert it."
+        ConvertError::LevelRange(_) => "A split and a mix of this preset add up to a level \
+                                        that a connection cannot have. Free Grid cannot \
+                                        convert it."
             .into(),
         ConvertError::SidechainSource { .. } => "A sidechain source of this preset would come \
                                                  after its block. Free Grid cannot convert it."

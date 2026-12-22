@@ -21,8 +21,10 @@ use super::build::{Lowered, lower, sidechain_routes};
 use super::{Graph, Node};
 use crate::fit::costs;
 use crate::plan::{CompileError, DeploymentPlan, Endpoint};
-use crate::routing::SidechainRoute;
-use crate::{DspCore, FitError, Globals, Inhibited, Layout, Site, Slot, budgets, utilisation};
+use crate::routing::{SidechainRoute, SidechainSource};
+use crate::{
+    DspCore, FitError, Globals, Inhibited, Layout, Pair, Site, Slot, budgets, utilisation,
+};
 
 /// Improvement rounds; a round without a better result ends the search.
 pub const ROUNDS: usize = 3;
@@ -227,7 +229,7 @@ fn worst_path(lowered: &Lowered) -> u32 {
 
 /// The deployed blocks joined by series wires (one deployed wire out of the source, one into
 /// the target), in canvas column order of their first block. A block that is not deployed
-/// takes no core.
+/// takes no core; a dormant block joins its segment but is not in it.
 fn segments(graph: &Graph) -> Vec<Vec<Slot>> {
     let slots: Vec<Slot> = graph.deployed_blocks().into_iter().collect();
     let live = graph.live_wires();
@@ -262,8 +264,10 @@ fn segments(graph: &Graph) -> Vec<Vec<Slot>> {
     let cell = |slot: &Slot| graph.blocks.get(slot).map(|block| block.cell);
     let mut segments: Vec<Vec<Slot>> = groups.into_values().collect();
     for segment in &mut segments {
+        segment.retain(|slot| !graph.dormant.contains(slot));
         segment.sort_by_key(cell);
     }
+    segments.retain(|segment| !segment.is_empty());
     segments.sort_by_key(|segment| segment.first().and_then(cell));
     segments
 }
@@ -284,6 +288,52 @@ fn source_core(graph: &Graph, cores: &BTreeMap<Slot, DspCore>, slot: Slot) -> Op
             Node::Block(from) => cores.get(&from).copied(),
             _ => None,
         })
+}
+
+/// `cores` with a core for each dormant block: the core of a block that feeds it, else of a
+/// block that it feeds, else core 1. The other cores decide it, so a plan does not store it.
+pub(super) fn with_dormant(
+    graph: &Graph,
+    cores: &BTreeMap<Slot, DspCore>,
+) -> BTreeMap<Slot, DspCore> {
+    let mut cores = cores.clone();
+    let mut dormant: Vec<Slot> = graph.dormant.iter().copied().collect();
+    dormant.sort_by_key(|&slot| graph.column(Node::Block(slot)));
+    for &slot in &dormant {
+        if let Some(core) = source_core(graph, &cores, slot) {
+            cores.insert(slot, core);
+        }
+    }
+    for &slot in dormant.iter().rev() {
+        let target = (graph.wires_from(Node::Block(slot))).find_map(|(_, wire)| match wire.to {
+            Node::Block(to) => cores.get(&to).copied(),
+            _ => None,
+        });
+        (cores.entry(slot)).or_insert(target.unwrap_or(DspCore::IO));
+    }
+    cores
+}
+
+/// With `slot` on `core`, each SOC has at most two sidechain sinks and no SOC1 sink has a
+/// block source on SOC2 (the limits of the lowering), over the blocks placed so far.
+fn sidechains_fit(
+    routes: &[SidechainRoute],
+    cores: &BTreeMap<Slot, DspCore>,
+    slot: Slot,
+    core: DspCore,
+) -> bool {
+    let soc = |at: Slot| match at == slot {
+        true => Some(core.soc()),
+        false => cores.get(&at).map(|core| core.soc()),
+    };
+    let sinks = (routes.iter()).filter(|route| soc(route.sink) == Some(core.soc()));
+    let unheard = |route: &SidechainRoute| {
+        soc(route.sink) == Some(Pair::Upper)
+            && (route.scenes.iter()).any(|source| {
+                matches!(source, SidechainSource::Block(from) if soc(*from) == Some(Pair::Lower))
+            })
+    };
+    sinks.count() <= 2 && !routes.iter().any(unheard)
 }
 
 fn search<'a>(
@@ -333,7 +383,7 @@ pub fn fit_graph(
         let mut previous = None;
         for &slot in segment {
             let stats = stats(layout, specs, slot);
-            let first = previous.or_else(|| source_core(graph, &cores, slot));
+            let first = previous.or_else(|| source_core(graph, &with_dormant(graph, &cores), slot));
             let mut preference: Vec<DspCore> = first.into_iter().collect();
             for core in [1, 0, 3, 2].map(|core| DspCore::ALL[core]) {
                 if !preference.contains(&core) {
@@ -345,7 +395,7 @@ pub fn fit_graph(
                 budget.cpu *= FIRST_FILL;
                 let mut after = load[core.index()];
                 after.add(&stats, false);
-                after.fits(&budget)
+                after.fits(&budget) && sidechains_fit(&search.routes, &cores, slot, *core)
             };
             let core = (preference.iter().find(|core| room(core)).copied()).unwrap_or_else(|| {
                 *preference
@@ -440,7 +490,8 @@ pub fn fit_graph(
 
 /// Keeps the cores of `kept` while the result fits; a block without a kept core goes to the
 /// core of the block that feeds it, else core 1. Falls back to [`fit_graph`] when that does
-/// not fit, or when `kept` is empty (no stored assignment).
+/// not fit, or when `kept` is empty (no stored assignment). When a new block costs a global
+/// feature, [`fit_graph`] runs too and the better result is used.
 pub fn fit_graph_keeping(
     layout: &Layout,
     graph: &Graph,
@@ -454,18 +505,25 @@ pub fn fit_graph_keeping(
     let search = search(layout, graph, specs, globals)?;
     let deployed = graph.deployed_blocks();
     let mut blocks: Vec<(super::Cell, Slot)> = (graph.blocks.iter())
-        .filter(|(slot, _)| deployed.contains(slot))
+        .filter(|(slot, _)| deployed.contains(slot) && !graph.dormant.contains(slot))
         .map(|(&slot, block)| (block.cell, slot))
         .collect();
     blocks.sort();
     let mut cores = BTreeMap::new();
     for (_, slot) in blocks {
         let core = (kept.get(&slot).copied())
-            .or_else(|| source_core(graph, &cores, slot))
+            .or_else(|| source_core(graph, &with_dormant(graph, &cores), slot))
             .unwrap_or(DspCore::IO);
         cores.insert(slot, core);
     }
     match search.evaluate(&cores) {
+        Some((key, fit)) if key.drops > 0 && cores.keys().any(|slot| !kept.contains_key(slot)) => {
+            let full = fit_graph(layout, graph, specs, globals).ok();
+            let better = full.and_then(|full| search.evaluate(&full.cores));
+            Ok(better
+                .filter(|(other, _)| *other < key)
+                .map_or(fit, |(_, full)| full))
+        }
         Some((_, fit)) => Ok(fit),
         None => fit_graph(layout, graph, specs, globals),
     }

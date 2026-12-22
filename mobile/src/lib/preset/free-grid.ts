@@ -14,6 +14,8 @@ export const CANVAS_COLUMNS = 12;
 export const CANVAS_ROWS = 6;
 /** Input 1–4 and Output 1–4: at most one Input block and one Output block for each lane. */
 const LANES = 4;
+/** DSP cores (tetrad-engine `DspCore::COUNT`). */
+const CORES = 4;
 const MAX_BLOCKS = ROWS * COLUMNS;
 const MAX_WIRES = 96;
 
@@ -22,21 +24,20 @@ export const STRUCTURAL_EDITS: ReadonlySet<Edit["kind"]> = new Set(["move", "cop
 export const STRUCTURAL_REFUSAL = "Add, move and remove the blocks of a Free Grid preset on the unit.";
 
 const index = (count: number) => z.number().int().min(0).max(count - 1);
-// Strict ends: an end with keys of two kinds is malformed, not a guess.
 const BlockEnd = z.strictObject({ row: index(ROWS), column: index(COLUMNS) });
 const Cell = z.tuple([index(CANVAS_COLUMNS), index(CANVAS_ROWS)]);
 // An Input or Output block. It is not in the 32-block limit. The unit always writes both lists.
-const Lanes = z.array(z.object({ lane: index(LANES), cell: Cell })).max(LANES);
+const Lanes = z.array(z.strictObject({ lane: index(LANES), cell: Cell })).max(LANES);
 
-// Unknown keys are ignored, as in schemas.ts; a change of meaning comes with a new version.
-const Field = z.object({
+// Strict objects, as on the unit: it refuses a field with an unknown key.
+const Field = z.strictObject({
   version: z.literal(1),
-  blocks: z.array(z.object({ row: index(ROWS), column: index(COLUMNS), cell: Cell })).max(MAX_BLOCKS),
+  blocks: z.array(z.strictObject({ row: index(ROWS), column: index(COLUMNS), cell: Cell, core: index(CORES).nullish() })).max(MAX_BLOCKS),
   inputs: Lanes,
   outputs: Lanes,
   wires: z
     .array(
-      z.object({
+      z.strictObject({
         from: z.union([z.strictObject({ in: index(LANES) }), BlockEnd]),
         to: z.union([BlockEnd, z.strictObject({ out: index(LANES) })]),
         // One level for all scenes, or one per scene; 0 is silence.

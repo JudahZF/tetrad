@@ -100,18 +100,18 @@ fn ink_width(font: Font, text: &str) -> f32 {
     (right - left).max(0.0)
 }
 
-pub(super) const ROW_Y: [i32; GRID_ROWS] = [8, 102, 196, 290];
-pub(super) const ROW_HEIGHT: u32 = 86;
+const ROW_Y: [i32; GRID_ROWS] = [8, 102, 196, 290];
+const ROW_HEIGHT: u32 = 86;
 const SLOT_X: [i32; GRID_COLUMNS] = [66, 152, 236, 322, 408, 494, 580, 666];
 pub(super) const SLOT: u32 = 70;
 /// Row I/O tiles: 44 × 76, centred on the row. Stock QC shots `sn-0`, `st0`, `sl-2` and
 /// `gd-s1` put them at x 8–51 and 750–793 (shot 013 of the manual reads 748 for the output).
-pub(super) const PORT_X: [i32; 2] = [8, 750];
-pub(super) const PORT: (u32, u32) = (44, 76);
+const PORT_X: [i32; 2] = [8, 750];
+const PORT: (u32, u32) = (44, 76);
 /// Space between a cable and the I/O tile it meets (`sn-0`, `gd-s1`: the cable runs x 54 to
 /// 747 between tiles that end at 51 and start at 750). At a block the cable stops at the
 /// 70 px slot, 3 px from the 64 px tile (x 65 | tile 69–132 | 136).
-pub(super) const PORT_GAP: i32 = 2;
+const PORT_GAP: i32 = 2;
 /// Block editor top while a block is selected: the stock editor covers the
 /// bottom half (y ≈ 197–480, spec `w4-ui-spec-grid` §4).
 pub(super) const PANEL_TOP: i32 = 196;
@@ -1175,7 +1175,7 @@ fn sidechain_mark(l: &mut Layout, x: i32, center: i32, icon: Icon, dim: bool) {
 
 /// The clip light over a port tile; the port label is drawn again on top, as `Look::Port`
 /// lays it out (stock paints the text after the fill).
-pub(super) fn clip_light(l: &mut Layout, bounds: Rect, text: &str) {
+fn clip_light(l: &mut Layout, bounds: Rect, text: &str) {
     let p = l.palette;
     // `0x5a177c` strokes the tile path itself (item rect inset 3, radius 14) with a 2 px pen
     // on its centre line: the border runs 1 px out of the tile and 1 px into it.

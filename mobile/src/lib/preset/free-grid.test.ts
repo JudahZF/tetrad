@@ -107,6 +107,8 @@ describe("Free Grid presets", () => {
       ["a wire to an Output block not on the canvas", plus({ from: D, to: { out: 1 }, level: [1] })],
       ["an Input block right of its block", { ...f, inputs: [{ lane: 0, cell: [6, 0] }] }],
       ["cell with 3 values", block(0, { ...A, cell: [0, 2, 1] })],
+      ["core 4", block(0, { ...f.blocks[0], core: 4 })],
+      ["an unknown key", block(0, { ...f.blocks[0], x: 1 })],
       ["slot outside the Grid", block(0, { row: 4, column: 0, cell: [0, 2] })],
       ["fractional slot", block(0, { row: 0.5, column: 0, cell: [0, 2] })],
       ["two blocks in a cell", block(1, { ...B, cell: [0, 2] })],

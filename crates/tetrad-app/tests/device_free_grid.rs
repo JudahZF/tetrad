@@ -98,23 +98,20 @@ struct Rig {
 
 impl Rig {
     fn deploy() -> Self {
+        Self::with(grid_preset(&STOCK.specs()))
+    }
+
+    fn with(preset: Preset) -> Self {
         let specs = STOCK.specs();
-        let media = Media::new([("Grid", grid_preset(&specs))]);
+        let media = Media::new([("Grid", preset.clone())]);
         let log = Rc::new(RefCell::new(Log::default()));
         let mut sim = Sim::new(STOCK, &media, &log);
         let booted = dsp::boot(&mut sim, Variant::QuadCortex).unwrap();
         let repo = sim.dsp_file(DspFile::ModelRepo).unwrap();
         let report = sim.dsp_file(DspFile::ModuleReport).unwrap();
         preset::load_catalog(&repo, &report, booted.repo_key.as_ref().unwrap()).unwrap();
-        let prepared = preset::prepare(
-            grid_preset(&specs),
-            FREE_GRID,
-            &specs,
-            false,
-            None,
-            Default::default(),
-        )
-        .unwrap();
+        let prepared =
+            preset::prepare(preset, FREE_GRID, &specs, false, None, Default::default()).unwrap();
         assert!(prepared.deployment.graph().is_some());
         assert!(matches!(prepared.update, Update::Redeploy { .. }));
         let mut dsp = booted.dsp;
@@ -236,6 +233,39 @@ fn a_free_grid_push_puts_the_wire_gains_before_the_blocks() {
         }
     }
     assert!(compared > 0, "a core with wire gains and blocks");
+}
+
+/// Block A, in a slot of row 1, is an Adaptive Gate that Input 2 feeds: its Follow Input is the
+/// port of lane 2. Lane 2 is soloed but has no Output block: Output 1 keeps its volume.
+#[test]
+fn follow_input_uses_the_wires_and_a_solo_without_an_output_is_ignored() {
+    let specs = STOCK.specs();
+    let catalog = SpecsCatalog(&specs);
+    let mut preset = grid_preset(&specs);
+    let slot = PresetSlot { row: 0, column: 0 };
+    preset.remove_block(slot, &catalog).unwrap();
+    // SOURCE step 1 of 14: no block is to the left.
+    let gate = Model::block(16007, [0.5, 1.0 / 13.0, 0.0].map(ParamValue::Float));
+    preset.insert_block(slot, gate, &catalog).unwrap();
+    let mut record = tetrad_preset::graph::read(&preset).unwrap().unwrap();
+    record.inputs[0].lane = 1;
+    record.wires[0].from = EndRecord::Input { input: 1 };
+    tetrad_preset::graph::write(&mut preset, &record).unwrap();
+    preset.chains[1].in_portid = Some(tetrad_engine::InputPort::Return1 as u32);
+    let solo = preset.chains[1].output_control[0].param_mut(3).unwrap();
+    solo.set_value(0, ParamValue::Float(1.0)).unwrap();
+    let rig = Rig::with(preset);
+    let frames = rig.since(0);
+    let plan = rig.current.deployment.plan();
+    let sink = plan.sidechains[0].router.unwrap();
+    let at = [0x03, sink.core.index() as u8, sink.slot.index() as u8];
+    let routed = (frames.iter()).any(|f| f[..3] == at && (word(f, 4), word(f, 16)) == (1, 4));
+    assert!(routed, "router channel 4: Return 1");
+    let output = plan.routers.lane_output[0].unwrap();
+    let volume = (bulk_records(&frames, output.core.index()).into_iter())
+        .rfind(|&(slot, index, _)| slot == output.slot.index() as u32 && matches!(index, 3 | 5))
+        .unwrap();
+    assert!(f32::from_bits(volume.2) > 0.0);
 }
 
 /// Spec section 02: a scene change writes the wire levels of the new scene to the router
@@ -659,7 +689,7 @@ fn a_boot_loads_the_last_free_grid_preset_and_last_preset_stays_stock() {
     );
     drop(device);
 
-    // The same preset in the `LastPreset` slot (a swap): that slot loads as empty.
+    // The same preset in the `LastPreset` slot (a swap), and no record: that slot loads as empty.
     slots[0] = None;
     fs::write(
         media.0.join("Presets/My Presets/setlist"),
@@ -667,7 +697,7 @@ fn a_boot_loads_the_last_free_grid_preset_and_last_preset_stays_stock() {
     )
     .unwrap();
     put_free_grid(&media, 0, "Grid", &light_preset(&specs, 2));
-    let (device, _, _media) = common::boot_with_files(media, files);
+    let (device, _, _media) = common::boot_with_files(media, MemFiles::default());
     assert_eq!(loaded(&device), None);
 }
 
@@ -710,9 +740,10 @@ fn a_dsp_error_answer_clears_the_free_grid_record() {
     assert!(free_grid::view(device.state()).is_none());
 }
 
-/// The record follows its file through both renames, so the next boot finds the preset.
+/// The record follows its file through both renames and a move, so the next boot finds the
+/// preset.
 #[test]
-fn the_free_grid_record_follows_a_rename() {
+fn the_free_grid_record_follows_a_rename_and_a_move() {
     use tetrad_ui::{MenuAction, PresetMetadataControl};
     let specs = STOCK.specs();
     let media = Media::new([("Light", light_preset(&specs, 2))]);
@@ -753,6 +784,72 @@ fn the_free_grid_record_follows_a_rename() {
     };
     drive(&mut device, Event::Action(rename));
     assert!(names("Listed"));
+
+    let moved = Action::CopyPresetTo {
+        from: "My Presets".into(),
+        slot: 1,
+        to: "Gig".into(),
+        to_slot: Some(3),
+        remove: true,
+    };
+    let step = |redo| Action::StepLibraryFrame { redo };
+    let gig = Action::CreateSetlist("Gig".into());
+    drive(&mut device, Event::Action(gig));
+    for (action, setlist, slot) in [
+        (moved, "Gig", 3),
+        (step(false), "My Presets", 1),
+        (step(true), "Gig", 3),
+    ] {
+        drive(&mut device, Event::Action(action));
+        let record = String::from_utf8(files.get(LAST_FREE_GRID).unwrap()).unwrap();
+        assert!(record.contains(&format!("/{setlist}/Listed")), "{record}");
+        assert_eq!(device.state().selected_slot().index, Some(slot));
+    }
+}
+
+/// A paste with one pair that the slot rules of Free Grid presets refuse writes nothing. A move
+/// may use a slot that an earlier pair empties.
+#[test]
+fn a_paste_checks_the_free_grid_slots_before_it_writes() {
+    let (mut device, _, _media, _) = grid_device();
+    let setlist = || "My Presets".to_owned();
+    let name = |slot, name: &str| Action::RenamePreset {
+        setlist: setlist(),
+        slot,
+        name: name.into(),
+    };
+    // An empty slot is loaded: no pair touches the loaded preset.
+    let load = Action::LoadPreset {
+        target: PresetRef {
+            setlist: None,
+            index: 9,
+        },
+        reload: false,
+    };
+    for action in [name(0, "One"), name(1, "Two"), load] {
+        drive(&mut device, Event::Action(action));
+    }
+    let mut paste = |pairs: [(usize, usize); 2], remove| {
+        let (from, to, pairs) = (setlist(), setlist(), pairs.into());
+        let paste = Action::PastePresets {
+            from,
+            to,
+            pairs,
+            remove,
+        };
+        drive(&mut device, Event::Action(paste));
+        let library = &device.state().library.as_ref().unwrap().presets;
+        let slots = library.merged_slots("My Presets").unwrap();
+        (slots.iter().enumerate())
+            .filter_map(|(slot, held)| Some((slot, held.as_ref()?.kind())))
+            .collect::<Vec<_>>()
+    };
+    let stock = PresetKind::Stock;
+    // The Free Grid preset onto the stock preset.
+    assert_eq!(paste([(0, 5), (1, 0)], false), [(0, stock), (1, FREE_GRID)]);
+    assert_eq!(paste([(0, 5), (1, 0)], true), [(0, FREE_GRID), (5, stock)]);
+    // The stock preset onto the Free Grid preset.
+    assert_eq!(paste([(0, 7), (5, 0)], false), [(0, FREE_GRID), (5, stock)]);
 }
 
 /// A deleted setlist that holds the loaded Free Grid preset, while `LastPreset` names another
@@ -1209,6 +1306,9 @@ fn a_level_drag_writes_wire_gains_and_is_one_undo_frame() {
     for step in 1..=4 {
         touch(&mut device, (knob.0, knob.1 + 10 * step), true);
     }
+    touch(&mut device, knob, true);
+    assert_eq!(level(&device), WIRE_UNITY, "back to 0 dB exactly");
+    touch(&mut device, (knob.0, knob.1 + 40), true);
     touch(&mut device, (knob.0, knob.1 + 40), false);
     let dragged = level(&device);
     assert!(dragged < WIRE_UNITY, "{dragged}");
@@ -1376,27 +1476,4 @@ fn a_negative_last_preset_index_selects_no_slot() {
         settings.last_preset.preset_index = 4;
     });
     assert_eq!(state.selected_slot().index, Some(4));
-}
-
-/// Review C: a DSP limit keeps the text it had for a stock preset; a Free Grid edit and a Free
-/// Grid load get their own texts.
-#[test]
-fn dsp_limits_keep_their_stock_text_and_free_grid_gets_its_own() {
-    use tetrad_engine::{CompileError, DspCore as Core};
-    let limit = || {
-        DeployError::Compile(CompileError::Slots {
-            core: Core::ALL[1],
-            count: 31,
-        })
-    };
-    let stock = limit().to_string();
-    assert_eq!(ActionError::Deploy(limit()).to_string(), stock);
-    assert_eq!(preset::PresetError::Deploy(limit()).to_string(), stock);
-    let edit = free_grid::FreeGridError::Edit(limit()).to_string();
-    let load = free_grid::FreeGridError::Load(limit()).to_string();
-    assert!(
-        edit.starts_with("A DSP core has no free slot for this change."),
-        "{edit}"
-    );
-    assert_eq!(load, "This preset does not fit on the DSP.");
 }

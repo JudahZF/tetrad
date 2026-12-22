@@ -14,6 +14,7 @@
 //! - A wire across cores is a send and a receive with link channels (`0x87dc8c`, 32 samples).
 //! - Lane inputs and outputs, FX loops, the looper and sidechains keep the stock lowering.
 //! - A block runs only on a path from an input to an output ([`Graph::live_wires`]).
+//! - A dormant block ([`Graph::without`]) has its mix and its copies, but no model.
 //! - A sidechain source that a scene selects runs before its sink.
 //!
 //! Buffers count as the stock fit does (`0x5fb108`): a copy takes a new buffer on its source's
@@ -34,7 +35,7 @@ use crate::routers::{Builder, Built, module};
 use crate::routing::{SidechainRoute, SidechainSource, check_instance, sidechains};
 use crate::{Assignment, DspCore, GatePlan, Group, Layout, Pair, ROWS, Row, Scened, Site, Slot};
 
-use super::fit::{GraphFit, fit_graph, fit_graph_keeping};
+use super::fit::{GraphFit, fit_graph, fit_graph_keeping, with_dormant};
 
 /// SlaveLink channels per sending SOC that a Free Grid plan may use (owned limit, from the
 /// stock fit's limit of 8, `0x5fb108`).
@@ -230,20 +231,6 @@ fn shape<'a>(
         // A level in series on one core is a copy to a new buffer (U7).
         if site == GainSite::Series && co_located[0] {
             shape.carrier[id.index()] = Carrier::Copy;
-        }
-    }
-    // A wire that the split side does not drive takes its level at the mix.
-    for node in live_nodes
-        .iter()
-        .filter(|node| !matches!(node, Node::Input(_)))
-    {
-        let into = shape.incoming(*node);
-        if into.len() >= 2 {
-            for id in into {
-                if shape.gain[id.index()] != GainSite::Split {
-                    shape.gain[id.index()] = GainSite::Mix;
-                }
-            }
         }
     }
     Ok(shape)
@@ -589,7 +576,8 @@ impl Lowering<'_, '_> {
         self.timing.mixes.push(Mix { target, sources });
     }
 
-    fn block(&mut self, slot: Slot, item: &Item) -> Result<(), CompileError> {
+    /// `item` is `None` for a dormant block.
+    fn block(&mut self, slot: Slot, item: Option<&Item>) -> Result<(), CompileError> {
         let node = Node::Block(slot);
         let into = self.shape.incoming(node);
         let (core, own) = self.main(node);
@@ -598,11 +586,13 @@ impl Lowering<'_, '_> {
             &[id] => self.single(id),
             _ => self.mix(node, &into, (core, own)),
         }
-        let instance = self.layout.instance(Site::Slot(slot));
-        let (model, latency) = module(item, instance.map(|instance| instance.model));
-        let hop = self.builder.block(slot, item, model, latency, core, own)?;
-        self.timing.module.insert(slot, latency);
-        self.timing.node_hop.insert(slot, hop);
+        if let Some(item) = item {
+            let instance = self.layout.instance(Site::Slot(slot));
+            let (model, latency) = module(item, instance.map(|instance| instance.model));
+            let hop = self.builder.block(slot, item, model, latency, core, own)?;
+            self.timing.module.insert(slot, latency);
+            self.timing.node_hop.insert(slot, hop);
+        }
         self.copies(node, core, own);
         Ok(())
     }
@@ -636,7 +626,7 @@ fn items(
 ) -> Result<BTreeMap<Slot, Item>, CompileError> {
     let mut blocks: Vec<(usize, u8, u8, Slot)> = Vec::new();
     for (&slot, block) in &shape.graph.blocks {
-        if !shape.outgoing(Node::Block(slot)).is_empty() {
+        if !shape.outgoing(Node::Block(slot)).is_empty() && !shape.graph.dormant.contains(&slot) {
             let soc = shape.core(slot)?.soc() as usize;
             blocks.push((soc, block.cell.row(), block.cell.column(), slot));
         }
@@ -669,6 +659,7 @@ pub fn sidechain_routes(
     specs: &Specs,
 ) -> Result<Vec<SidechainRoute>, CompileError> {
     let mut order: Vec<(super::Cell, Slot)> = (graph.blocks.iter())
+        .filter(|(slot, _)| !graph.dormant.contains(slot))
         .map(|(&slot, block)| (block.cell, slot))
         .collect();
     order.sort();
@@ -690,7 +681,8 @@ pub(crate) fn lower<'a>(
     cores: &BTreeMap<Slot, DspCore>,
     routes: &[SidechainRoute],
 ) -> Result<Lowered, CompileError> {
-    let shape = shape(graph, cores)?;
+    let cores = with_dormant(graph, cores);
+    let shape = shape(graph, &cores)?;
     let order = order(&shape, routes)?;
     let items = items(&shape, layout, specs)?;
     let buffers = Buffers::count(&shape, &order)?;
@@ -709,10 +701,7 @@ pub(crate) fn lower<'a>(
     };
     for &node in &order {
         match node {
-            Node::Block(slot) => {
-                let item = items.get(&slot).ok_or(CompileError::Unassigned(slot))?;
-                lowering.block(slot, item)?;
-            }
+            Node::Block(slot) => lowering.block(slot, items.get(&slot))?,
             Node::Output(row) => lowering.output(row),
             Node::Input(_) => {}
         }
@@ -738,6 +727,15 @@ pub(crate) fn lower<'a>(
                 limit: SLAVE_LINK_CHANNELS as usize,
             });
         }
+    }
+    // (O) A sink on SOC1 cannot hear a block on SOC2: stock never needs that route, and only a
+    // SOC2 sink has a forward from the other SOC (`0x87e90c`). The fit then tries other cores.
+    let unheard = (built.sidechains.iter())
+        .filter(|sidechain| sidechain.sink.core.soc() == Pair::Upper)
+        .flat_map(|sidechain| sidechain.scenes.iter().filter_map(|scene| scene.route))
+        .any(|(source, _)| source.core.soc() == Pair::Lower);
+    if unheard {
+        return Err(CompileError::NoFit);
     }
     let mut timing = lowering.timing;
     timing.order = order;

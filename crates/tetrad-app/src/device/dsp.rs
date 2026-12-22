@@ -352,8 +352,8 @@ struct Push<'a> {
     graph: Option<&'a tetrad_engine::graph::Graph>,
 }
 
-/// (O) The graph the DSP runs: the Free Grid without the blocks that [`Push::layout`] does not
-/// hold (dormant models). Its sidechain source lists are the ones the selectors encode.
+/// (O) The graph the DSP runs: the Free Grid without the models that [`Push::layout`] does not
+/// hold (dormant blocks). Its sidechain source lists are the ones the selectors encode.
 fn dsp_graph(push: Push) -> Option<tetrad_engine::graph::Graph> {
     let graph = push.graph?;
     let dormant = (graph.blocks.keys())
@@ -2597,10 +2597,11 @@ fn sidechain_sinks(push: Push) -> Result<Vec<SidechainSink>, DspError> {
         }
     }
     // (O) A Free Grid decodes the live selector over the graph's source lists.
-    let live_routes = match (live_layout.as_ref(), dsp_graph(push)) {
+    let graph = dsp_graph(push);
+    let live_routes = match (live_layout.as_ref(), &graph) {
         (None, _) => None,
         (Some(layout), Some(graph)) => Some(
-            tetrad_engine::graph::sidechain_routes(layout, &graph, push.specs)
+            tetrad_engine::graph::sidechain_routes(layout, graph, push.specs)
                 .map_err(|error| DspError::Feature(error.to_string()))?,
         ),
         (Some(layout), None) => Some(tetrad_engine::route(layout, push.specs)?.sidechains),
@@ -2641,7 +2642,14 @@ fn sidechain_sinks(push: Push) -> Result<Vec<SidechainSink>, DspError> {
             });
         let source = match source {
             SidechainSource::Off => sidechain::SidechainSource::Off,
-            SidechainSource::FollowInput => sidechain::SidechainSource::FollowInput,
+            // (O) A Free Grid slot is only a storage ID: the wires name the lane input.
+            SidechainSource::FollowInput => match &graph {
+                Some(graph) => (graph.followed_input(site))
+                    .map_or(sidechain::SidechainSource::Off, |row| {
+                        sidechain::SidechainSource::Input(push.layout.lane(row).input as u32)
+                    }),
+                None => sidechain::SidechainSource::FollowInput,
+            },
             SidechainSource::External(port) => sidechain::SidechainSource::Input(port as u32),
             SidechainSource::Block(slot) => sidechain::SidechainSource::Block {
                 cell: grid_cell(slot),
@@ -2742,7 +2750,11 @@ fn lanes(push: Push) -> Result<[Lane; 4], DspError> {
             scene_volume: value(output, ids::LANE_OUTPUT_CONTROL, 0),
             pan: control(1),
             mute: control(2),
-            solo: control(3),
+            // (O) The solo of a lane with no output on the DSP silences no other lane.
+            solo: match plan.routers.lane_output[index] {
+                None if push.graph.is_some() => 0.0,
+                _ => control(3),
+            },
             gate: std::array::from_fn(|index| {
                 push.expression
                     .and_then(|expression| {

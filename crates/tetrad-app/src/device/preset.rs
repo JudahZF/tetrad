@@ -2479,7 +2479,7 @@ pub(crate) struct CopySource {
     preset: Preset,
     name: String,
     /// (O) The kind of the source file: a copy keeps it.
-    kind: PresetKind,
+    pub(super) kind: PresetKind,
 }
 
 /// Reads the [`CopySource`] of `slot`. Refused: an empty slot, an unreadable file, a preset

@@ -157,8 +157,6 @@ pub enum Displaced {
         to: usize,
     },
     /// The setlist is full: the line left `tetrad-setlist` and the file stays.
-    /// [`StockLibrary::unplaced_free_grid`] lists it and [`StockLibrary::place_free_grid`]
-    /// puts it back in a slot.
     Unplaced { path: String, from: usize },
 }
 
@@ -496,7 +494,7 @@ impl StockLibrary {
     /// Both slot files. (O) A `tetrad-setlist` that does not read or decode reads as no Free
     /// Grid slots, so an owned file can never take the stock presets of its setlist down; it is
     /// rejected as a whole, because its lines are positions and one wrong line can mean that
-    /// the others are in the wrong slots. [`Self::free_grid_slots_error`] reports it.
+    /// the others are in the wrong slots.
     fn slot_files(&self, setlist: &str) -> Result<SlotFiles> {
         let stock = self.read_slot_file(setlist, PresetKind::Stock)?;
         let (grid, grid_invalid) = match self.read_slot_file(setlist, PresetKind::FreeGrid) {
@@ -510,18 +508,9 @@ impl StockLibrary {
         })
     }
 
-    /// [`Error::FreeGridSlotsInvalid`] when the `tetrad-setlist` of `setlist` exists but does
-    /// not read or decode (O); then the setlist shows its stock presets only, and each Free Grid
-    /// write into it is refused until the file is fixed.
-    pub fn free_grid_slots_error(&self, setlist: &str) -> Result<()> {
-        match self.slot_files(setlist)?.grid_invalid {
-            true => Err(Error::FreeGridSlotsInvalid(setlist.to_owned())),
-            false => Ok(()),
-        }
-    }
-
     /// One slot file, with the in-memory repair of [`Self::slots`]. A missing
-    /// `tetrad-setlist` reads as empty (O: it is made with the first Free Grid preset).
+    /// `tetrad-setlist` reads as empty (O: it is made with the first Free Grid preset); one
+    /// that still names a path outside the media after the repair is an error (O).
     fn read_slot_file(&self, setlist: &str, kind: PresetKind) -> Result<Vec<Option<String>>> {
         let directory = self.setlist_path(setlist)?;
         let host = self.media.resolve(&directory)?;
@@ -547,6 +536,11 @@ impl StockLibrary {
                 .is_ok_and(|host| fs::symlink_metadata(host).is_ok_and(|meta| meta.is_file()));
             if exists {
                 *path = local;
+            }
+        }
+        if kind == PresetKind::FreeGrid {
+            for path in slots.iter().flatten() {
+                self.media.resolve(path)?;
             }
         }
         Ok(slots)
@@ -1286,6 +1280,13 @@ impl StockLibrary {
         let (files_a, files_b) = (self.slot_files(a)?, self.slot_files(b)?);
         let (held_a, held_b) = (files_a.held(slot_a)?, files_b.held(slot_b)?);
         let (kind_a, kind_b) = (held_a.kind(), held_b.kind());
+        // (O) A Free Grid preset on one side changes the `tetrad-setlist` of both: a damaged one
+        // refuses the swap before any write.
+        for (setlist, files) in [(a, &files_a), (b, &files_b)] {
+            if files.grid_invalid && [kind_a, kind_b].contains(&PresetKind::FreeGrid) {
+                return Err(Error::FreeGridSlotsInvalid(setlist.to_owned()));
+            }
+        }
         // The slot takes the other kind, and its line of that kind names another preset.
         let conflict = |files: &SlotFiles, slot: usize, old: PresetKind, new: PresetKind| {
             old != new && files.file(new)[slot].is_some()
@@ -1365,7 +1366,8 @@ impl StockLibrary {
     /// succeeded and only the folder sync failed. When that write-back fails too, its new
     /// files stay, because its slot file may name them. Then a new file that no write of `done`
     /// names goes (review r30 C3: it frees space for the next write); then the done writes go
-    /// back in reverse order, then the other new files. When a write-back fails,
+    /// back in reverse order, also when the first write-back failed; then, when each file is
+    /// back, the other new files go. When a write-back fails,
     /// [`Error::SwapIncomplete`] names each old or new preset file that is on disk and that no
     /// slot names now.
     fn undo_swap(
@@ -1389,13 +1391,11 @@ impl StockLibrary {
                 let _ = remove_preset_files(file);
             }
         }
-        let back = failed_back.and_then(|()| {
-            done.iter().rev().try_for_each(|write| {
-                self.crash_point("swap_between: a back")?;
-                self.write_slot_file(write.setlist, write.kind, write.before)
-            })
+        let done_back = done.iter().rev().try_for_each(|write| {
+            self.crash_point("swap_between: a back")?;
+            self.write_slot_file(write.setlist, write.kind, write.before)
         });
-        if back.is_ok() {
+        if done_back.and(failed_back).is_ok() {
             for (_, file) in new {
                 let _ = remove_preset_files(file);
             }

@@ -28,7 +28,7 @@ use tetrad_settings::general::{
 };
 use tetrad_settings::io::ConnectorId;
 use tetrad_settings::midi::{MidiChannel, MidiClockOut};
-use tetrad_storage::media::Collection;
+use tetrad_storage::media::{Collection, PresetKind};
 use tetrad_ui::{Screen, SettingId, SettingValue};
 
 use super::features::refresh_expression;
@@ -1844,6 +1844,7 @@ fn copy_preset(
     let copied = preset::copy_source_into(library, source, to, to_slot)?;
     let (index, path) = (copied.slot, copied.path.clone());
     let mut effects = copied_effects(copied);
+    let free_grid = PresetKind::of(&path) == Some(PresetKind::FreeGrid);
     let mut frame = target.map(|target| {
         vec![preset::SlotState {
             slot: index,
@@ -1857,6 +1858,10 @@ fn copy_preset(
             effects.extend(stale_index(saved.search_index));
             if let Some(current) = state.current.get_mut().as_mut().filter(|c| c.path == old) {
                 current.path = Some(path);
+                // (O) The selection and the last-preset record of a Free Grid preset follow.
+                if free_grid {
+                    effects.extend(follow_loaded(state, &(to.to_owned(), index)));
+                }
             }
             frame = frame.and_then(|mut frame| {
                 if let Some(held) = moved {
@@ -1896,9 +1901,10 @@ fn no_frame(setlist: &str, slot: usize, error: &PresetError) -> Effect {
 
 /// [`Action::PastePresets`]. Refused before any write (O, user data first): a pair onto its
 /// own slot or out of range, two pairs with one source or one target, a pair that overwrites
-/// the source of a later pair, a target that holds the loaded preset ([`copy_preset`]), and a
-/// source that is empty, unreadable or has no stored name. Stock pastes the presets it
-/// collected (`0x786d38` → `0x786ac4`), so no refused pair can lose another one.
+/// the source of a later pair, a target that holds the loaded preset ([`copy_preset`]), a
+/// source that is empty, unreadable or has no stored name, and an occupied target that the
+/// copy refuses for a Free Grid preset ([`preset::copy_source_into`]). Stock pastes the presets
+/// it collected (`0x786d38` → `0x786ac4`), so no refused pair can lose another one.
 fn paste_presets(
     state: &mut State,
     from: &str,
@@ -1933,7 +1939,18 @@ fn paste_presets(
                 "a paste onto the loaded preset's slot",
             ));
         }
-        sources.push(preset::copy_source(library, from, slot)?);
+        let source = preset::copy_source(library, from, slot)?;
+        // An earlier pair of a move in one setlist empties its source slot.
+        let emptied = remove && from == to && pairs[..index].iter().any(|pair| pair.0 == to_slot);
+        if let Some(held) = target.as_deref().filter(|_| !emptied) {
+            if source.kind == PresetKind::FreeGrid {
+                return Err(super::free_grid::FreeGridError::CopyTarget.into());
+            }
+            if PresetKind::of(held) == Some(PresetKind::FreeGrid) {
+                return Err(super::free_grid::FreeGridError::SlotHeld.into());
+            }
+        }
+        sources.push(source);
     }
     let mut effects = Vec::new();
     for (done, (&(slot, to_slot), source)) in pairs.iter().zip(sources).enumerate() {
@@ -2380,10 +2397,18 @@ fn step_slots(state: &mut State, redo: bool) -> Result<Vec<Effect>, ActionError>
         }
     };
     let followed = matches!(follow, Some(Some(_)));
-    if let Some(path) = follow
+    if let Some(path) = follow.clone()
         && let Some(current) = state.current.get_mut().as_mut()
     {
         current.path = path;
+    }
+    // (O) The selection and the last-preset record of a Free Grid preset follow its file.
+    if let Some(Some(path)) = &follow
+        && PresetKind::of(path) == Some(PresetKind::FreeGrid)
+        && let Some(index) = (0..slots.len()).find(|&index| after(index).as_ref() == Some(path))
+    {
+        let slot = (slots[index].setlist.clone(), slots[index].slot);
+        effects.extend(follow_loaded(state, &slot));
     }
     if !followed && (0..slots.len()).any(|index| done[index] && selected[index]) {
         effects.push(Effect::RestoreSelected {

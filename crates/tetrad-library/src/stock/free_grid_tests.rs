@@ -102,10 +102,14 @@ impl Media {
             for path in files.stock.iter().chain(&files.grid).flatten() {
                 assert!(self.exists(path), "{setlist}: {path}");
             }
-            assert_eq!(
-                library.unplaced_free_grid(setlist).unwrap(),
-                Vec::<String>::new()
-            );
+            for entry in fs::read_dir(self.0.join("Presets").join(setlist)).unwrap() {
+                let file = entry.unwrap().file_name().into_string().unwrap();
+                let path = Some(format!("/media/p4/Presets/{setlist}/{file}"));
+                assert!(
+                    !file.ends_with(".tfg") || files.grid.contains(&path),
+                    "{path:?}"
+                );
+            }
         }
     }
 }
@@ -325,8 +329,7 @@ fn free_grid_changes_never_reach_the_stock_files() {
 }
 
 /// The stock preset keeps a slot that both files name; the Free Grid preset moves to the
-/// first slot that is empty in both files. In a full setlist it is unplaced and stays on disk
-/// until a slot is free.
+/// first slot that is empty in both files. In a full setlist it is unplaced and stays on disk.
 #[test]
 fn a_slot_conflict_moves_the_free_grid_preset_and_loses_no_file() {
     let media = Media::new();
@@ -381,22 +384,6 @@ fn a_slot_conflict_moves_the_free_grid_preset_and_loses_no_file() {
         }
     );
     assert!(media.exists(&grid), "the file stays");
-    assert_eq!(
-        library.unplaced_free_grid(DEFAULT_SETLIST).unwrap(),
-        [format!("{MINE}/Arp.tfg"), grid.clone()]
-    );
-    assert!(matches!(
-        library.place_free_grid(DEFAULT_SETLIST, 7, &grid),
-        Err(Error::SlotOccupied(7))
-    ));
-    let mut freed = full;
-    freed[7] = None;
-    fs::write(&file, encode_setlist(&freed).unwrap()).unwrap();
-    library.place_free_grid(DEFAULT_SETLIST, 7, &grid).unwrap();
-    assert_eq!(
-        library.merged_slots(DEFAULT_SETLIST).unwrap()[7],
-        Some(SlotPreset::FreeGrid(grid))
-    );
 }
 
 /// A mixed swap that stops after its first slot file write leaves every preset named; the
@@ -511,27 +498,42 @@ fn a_setlist_rename_keeps_free_grid_slots_resolvable() {
     }
 }
 
-/// (O) A damaged `tetrad-setlist` (here a line that is not a `.tfg` file, and a file of the
-/// wrong length) never takes the stock presets of its setlist down: they list, load, save,
-/// swap and delete; the damaged file keeps its bytes; Free Grid writes into the setlist are
-/// refused with the typed error until the file is fixed.
+/// (O) A damaged `tetrad-setlist` (here a line that is not a `.tfg` file, a name without a
+/// folder, a path outside the media, and a file of the wrong length) never takes the stock
+/// presets of its setlist down: they list, load, save, swap and delete; the damaged file keeps
+/// its bytes; Free Grid writes into the setlist are refused with the typed error until the file
+/// is fixed.
 #[test]
 fn a_damaged_free_grid_slot_file_leaves_the_stock_presets_working() {
     let media = Media::new();
     let first = stock_save(&media, "Live", 0, "First");
     let second = stock_save(&media, "Live", 1, "Second");
     let owned = "Presets/Live/tetrad-setlist";
+    let pad = media
+        .library()
+        .store_free_grid(DEFAULT_SETLIST, 0, "Pad", &document("Pad"), &sidecar("Pad"))
+        .unwrap();
     for damaged in [
         b"/media/p4/Presets/Live/x.pb\n".repeat(SETLIST_SLOTS),
+        b"Lead.tfg\n".repeat(SETLIST_SLOTS),
+        b"/opt/Lead.tfg\n".repeat(SETLIST_SLOTS),
         b"only one line\n".to_vec(),
     ] {
         fs::write(media.0.join(owned), &damaged).unwrap();
         let mut library = media.library();
         let invalid = |error| matches!(error, Error::FreeGridSlotsInvalid(name) if name == "Live");
-        assert!(invalid(library.free_grid_slots_error("Live").unwrap_err()));
-        let merged = library.merged_slots("Live").unwrap();
-        assert_eq!(merged[0], Some(SlotPreset::Stock(first.clone())));
-        assert_eq!(merged[1], Some(SlotPreset::Stock(second.clone())));
+        let rows = library
+            .merged_directory_slots("Live", &mut SidecarMemo::default())
+            .unwrap();
+        assert_eq!(rows[0].path.as_ref(), Some(&first));
+        assert_eq!(rows[1].path.as_ref(), Some(&second));
+        // A swap with a Free Grid preset is refused before any write.
+        assert!(invalid(
+            library
+                .swap_between(DEFAULT_SETLIST, 0, "Live", 0)
+                .unwrap_err()
+        ));
+        assert!(!media.exists(&format!("{MINE}/First.pb")));
         assert!(library.load(&first).is_ok());
         let _ = library
             .replace("Live", 0, "First", &document("First"), &sidecar("First"))
@@ -549,12 +551,6 @@ fn a_damaged_free_grid_slot_file_leaves_the_stock_presets_working() {
                 .unwrap_err()
         ));
         assert!(invalid(library.repair_free_grid("Live").unwrap_err()));
-        let old = format!("{LIVE}/Old.tfg");
-        fs::write(media.0.join("Presets/Live/Old.tfg"), "").unwrap();
-        assert!(invalid(
-            library.place_free_grid("Live", 3, &old).unwrap_err()
-        ));
-        fs::remove_file(media.0.join("Presets/Live/Old.tfg")).unwrap();
         assert!(invalid(
             library.delete_setlist_with_presets("Live").unwrap_err()
         ));
@@ -575,6 +571,31 @@ fn a_damaged_free_grid_slot_file_leaves_the_stock_presets_working() {
                 })
         );
     }
+    // The rollback of a swap writes the done files back, also when the write-back of the
+    // failed file (here the damaged one) fails.
+    let library = media.library();
+    let (before, empty) = (
+        library.slot_files(DEFAULT_SETLIST).unwrap(),
+        vec![None; SETLIST_SLOTS],
+    );
+    let write = |setlist, before, after| SlotWrite {
+        setlist,
+        kind: PresetKind::FreeGrid,
+        before,
+        after,
+    };
+    let done = [write(DEFAULT_SETLIST, &before.grid, &empty)];
+    library
+        .write_slot_file(DEFAULT_SETLIST, PresetKind::FreeGrid, &empty)
+        .unwrap();
+    let new = [(&first, Path::new("")), (&second, Path::new(""))];
+    let failed = write("Live", &empty, &before.grid);
+    let error = library.undo_swap(&done, &failed, Error::SlotEmpty(0), new, [&pad, &pad]);
+    assert!(matches!(error, Error::SwapIncomplete { .. }));
+    assert_eq!(
+        library.slot_files(DEFAULT_SETLIST).unwrap().grid,
+        before.grid
+    );
 }
 
 /// (O) A damaged Free Grid sidecar costs its own row the roles only: the row shows its file

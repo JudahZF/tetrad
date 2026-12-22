@@ -65,7 +65,7 @@ pub struct IoRecord {
 
 /// A wire end: `{"in":0}`, `{"out":0}` or a block's slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum EndRecord {
     Input {
         #[serde(rename = "in")]
@@ -246,6 +246,10 @@ mod tests {
                 r#"{{"version":1,"blocks":[],{io},"wires":[{{"from":{{"in":0}},"to":{{"out":0}},"level":[1.5]}}]}}"#
             ),
             format!(r#"{{"version":1,"blocks":[{{"row":0,"column":0,"cell":[0,0],"x":1}}],{io},"wires":[]}}"#),
+            // A wire end of two kinds.
+            format!(
+                r#"{{"version":1,"blocks":[],{io},"wires":[{{"from":{{"in":0,"row":0,"column":0}},"to":{{"out":0}},"level":[1]}}]}}"#
+            ),
             // The Input and Output blocks: required, a known lane, each lane once.
             r#"{"version":1,"blocks":[],"wires":[]}"#.to_owned(),
             r#"{"version":1,"blocks":[],"inputs":[{"lane":4,"cell":[0,0]}],"outputs":[],"wires":[]}"#.to_owned(),

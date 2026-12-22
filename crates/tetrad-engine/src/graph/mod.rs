@@ -147,6 +147,8 @@ pub struct Graph {
     /// The cell of the Output block of each lane, as [`Self::inputs`].
     pub outputs: [Option<Cell>; ROWS],
     pub wires: Vec<Wire>,
+    /// Blocks with no model on the DSP ([`Self::without`]); empty in a preset.
+    pub dormant: BTreeSet<Slot>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -264,9 +266,9 @@ impl Graph {
         if self.wires.len() > MAX_WIRES {
             return Err(GraphError::Wires(self.wires.len()));
         }
-        if let Some(&slot) =
-            (self.blocks.keys()).find(|&&slot| layout.instance(Site::Slot(slot)).is_none())
-        {
+        if let Some(&slot) = (self.blocks.keys()).find(|&slot| {
+            !self.dormant.contains(slot) && layout.instance(Site::Slot(*slot)).is_none()
+        }) {
             return Err(GraphError::EmptySlot(slot));
         }
         let mut cells = BTreeSet::new();
@@ -495,16 +497,33 @@ impl Graph {
             return Vec::new();
         };
         let mut sources: Vec<(Cell, Slot)> = (self.blocks.iter())
-            .filter(|(_, block)| block.cell.column < column)
+            .filter(|(slot, block)| block.cell.column < column && !self.dormant.contains(slot))
             .map(|(&slot, block)| (block.cell, slot))
             .collect();
         sources.sort();
         sources.into_iter().map(|(_, slot)| slot).collect()
     }
 
+    /// (O) The lane of a Follow Input selector at `slot`: the first lane input, in lane order,
+    /// that has a path to the block over wires.
+    pub fn followed_input(&self, slot: Slot) -> Option<Row> {
+        let mut seen = BTreeSet::from([Node::Block(slot)]);
+        let mut open = vec![Node::Block(slot)];
+        while let Some(node) = open.pop() {
+            open.extend(
+                (self.wires_into(node)).filter_map(|(_, w)| seen.insert(w.from).then_some(w.from)),
+            );
+        }
+        seen.into_iter().find_map(|node| match node {
+            Node::Input(row) => Some(row),
+            _ => None,
+        })
+    }
+
     /// Re-encodes each sidechain selector of `layout` after an edit changed the graph from
     /// `before` to `self`, so that it names the same source over its new source list
-    /// ([`Self::sidechain_sources`]). A selector whose source left the list becomes Off.
+    /// ([`Self::sidechain_sources`]). A selector whose source left the list becomes Off. A block
+    /// that is not in `before` (a paste) keeps its selector: it has no old list to decode it.
     pub fn remap_sidechains(
         &self,
         before: &Graph,
@@ -512,6 +531,7 @@ impl Graph {
         specs: &tetrad_catalog::Specs,
     ) {
         let lists: Vec<(Slot, Vec<Slot>, Vec<Slot>)> = (self.blocks.keys())
+            .filter(|slot| before.blocks.contains_key(slot))
             .map(|&slot| {
                 let old = before.sidechain_sources(slot);
                 (slot, old, self.sidechain_sources(slot))
@@ -520,13 +540,14 @@ impl Graph {
         crate::routing::remap_sidechain_sources(layout, specs, &lists);
     }
 
-    /// The graph without `slots` and their wires (the dormant blocks of a deployment).
+    /// The graph without the models of `slots` (the dormant blocks of a deployment). The blocks
+    /// and all wires stay, with their levels and indices: the signal passes through each block,
+    /// but the block loads nothing and no sidechain selector lists it.
     pub fn without(&self, slots: &BTreeSet<Slot>) -> Self {
-        let mut graph = self.clone();
-        for &slot in slots {
-            graph.remove_node(Node::Block(slot));
+        Self {
+            dormant: slots.clone(),
+            ..self.clone()
         }
-        graph
     }
 
     /// The stored core of each block that has one. Empty: no stored assignment.
