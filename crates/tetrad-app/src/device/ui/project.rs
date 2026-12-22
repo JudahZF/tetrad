@@ -583,8 +583,8 @@ pub(in crate::device) fn project_grid(
 }
 
 /// (O) The canvas of a Free Grid preset as tetrad-ui shows it: a block is `connected` when it
-/// is deployed (it is on a path from an input to an output and loads DSP code), the wire id is the graph
-/// index, the level is the one of the shown scene.
+/// is on a path from an input to an output (also a locked plugin block, which passes the
+/// signal), the wire id is the graph index, the level is the one of the shown scene.
 fn canvas(view: &super::super::free_grid::GridView) -> tetrad_ui::FreeGridView {
     use tetrad_engine::graph::Node;
     let end = |node: Node| {

@@ -295,16 +295,17 @@ fn a_scene_change_writes_the_wire_levels_of_the_new_scene() {
 
 /// A [`State`] with the grid preset loaded and no DSP.
 fn grid_state() -> State {
+    state_with(grid_preset(&STOCK.specs()), &[])
+}
+
+/// A [`State`] with `preset` loaded, the blocks of the `locked` models dormant, and no DSP.
+fn state_with(preset: Preset, locked: &[u32]) -> State {
     let specs = STOCK.specs();
-    let prepared = preset::prepare(
-        grid_preset(&specs),
-        FREE_GRID,
-        &specs,
-        false,
-        None,
-        Default::default(),
-    )
-    .unwrap();
+    let dormant = locked
+        .iter()
+        .map(|&id| tetrad_engine::ModelId(id))
+        .collect();
+    let prepared = preset::prepare(preset, FREE_GRID, &specs, false, None, dormant).unwrap();
     let settings = tetrad_settings::device::DeviceSettings::load(
         &NoFiles,
         tetrad_settings::device::Hardware::QuadCortex,
@@ -403,6 +404,57 @@ fn undo_of_a_wire_edit_restores_the_graph_and_the_deployment() {
     assert_eq!(current.deployment.plan(), &plan_before);
     assert_eq!(current.preset, preset_before);
     assert!(state.history.can_redo());
+}
+
+/// A sidechain SOURCE that must run before its block loads the blocks again: the edit changes
+/// the preset and adds its undo frame only when the deploy is good. A pedal cannot select it.
+#[test]
+fn a_source_that_needs_a_redeploy_changes_nothing_before_the_deploy() {
+    let specs = STOCK.specs();
+    let catalog = SpecsCatalog(&specs);
+    let mut preset = grid_preset(&specs);
+    // B is a gate in column 3, over A (column 1) and C (column 2); C runs after B.
+    let slot = PresetSlot { row: 0, column: 1 };
+    preset.remove_block(slot, &catalog).unwrap();
+    let mut gate = Model::block(16007, [0.5, 0.0, 0.0].map(ParamValue::Float));
+    gate.params[1].set_expression(1, 0.0, 1.0).unwrap();
+    preset.insert_block(slot, gate, &catalog).unwrap();
+    let mut record = tetrad_preset::graph::read(&preset).unwrap().unwrap();
+    record.blocks[1].cell = [3, 0];
+    tetrad_preset::graph::write(&mut preset, &record).unwrap();
+    let mut state = state_with(preset, &[]);
+    let site = tetrad_engine::Site::Slot(engine_slot(0, 1));
+    let source = |state: &State| {
+        let current = state.current.as_ref().unwrap();
+        let stored = preset::stored_parameter(&current.preset, site, 1, 0);
+        let plan = current.deployment.plan().sidechains[0].scenes[0].source;
+        (stored, plan)
+    };
+    let before = source(&state);
+    state.pedals[0].plugged = true;
+    let sweep = tetrad_app::device::features::expression_event(
+        &mut state,
+        tetrad_hal::node::Pedal::One,
+        1.0,
+        false,
+        Duration::ZERO,
+    );
+    assert!(!sweep.iter().any(|e| matches!(e, Effect::Deploy(_))));
+    assert!(sweep.iter().any(|e| matches!(e, Effect::Notice(..))));
+    assert!(state.expression.values.is_empty());
+
+    let edit = Action::SetParameter {
+        site,
+        index: 1,
+        value: 1.0,
+    };
+    let edit = Action::Undoable(UndoPath::View, Box::new(edit));
+    let effects = reduce(edit, &mut state).unwrap();
+    assert_eq!((source(&state), state.history.depths()), (before, (0, 0)));
+    commit(&mut state, effects);
+    let block = tetrad_engine::SidechainSource::Block(engine_slot(0, 2));
+    assert_eq!(source(&state), (Some(1.0), block));
+    assert_eq!(state.history.depths(), (1, 0));
 }
 
 /// Spec section 07: an edit that a rule refuses (a wire right to left) is a typed error and
@@ -811,7 +863,7 @@ fn the_free_grid_record_follows_a_rename_and_a_move() {
 /// may use a slot that an earlier pair empties.
 #[test]
 fn a_paste_checks_the_free_grid_slots_before_it_writes() {
-    let (mut device, _, _media, _) = grid_device();
+    let (mut device, _, media, _) = grid_device();
     let setlist = || "My Presets".to_owned();
     let name = |slot, name: &str| Action::RenamePreset {
         setlist: setlist(),
@@ -850,6 +902,23 @@ fn a_paste_checks_the_free_grid_slots_before_it_writes() {
     assert_eq!(paste([(0, 5), (1, 0)], true), [(0, FREE_GRID), (5, stock)]);
     // The stock preset onto the Free Grid preset.
     assert_eq!(paste([(0, 7), (5, 0)], false), [(0, FREE_GRID), (5, stock)]);
+
+    // A setlist with a damaged `tetrad-setlist` takes no pair, also not the stock one.
+    drive(
+        &mut device,
+        Event::Action(Action::CreateSetlist("Gig".into())),
+    );
+    fs::write(media.0.join("Presets/Gig/tetrad-setlist"), "damaged").unwrap();
+    let paste = Action::PastePresets {
+        from: setlist(),
+        to: "Gig".into(),
+        pairs: vec![(5, 0), (0, 1)],
+        remove: false,
+    };
+    drive(&mut device, Event::Action(paste));
+    let library = &device.state().library.as_ref().unwrap().presets;
+    let slots = library.merged_slots("Gig").unwrap();
+    assert!(slots.iter().all(Option::is_none));
 }
 
 /// A deleted setlist that holds the loaded Free Grid preset, while `LastPreset` names another
@@ -890,6 +959,29 @@ fn a_deleted_setlist_drops_its_free_grid_selection() {
     assert_eq!(state.settings.settings().last_preset, last);
     assert_eq!(state.selected_slot().setlist, last.setlist);
     assert_eq!(state.selected_slot().index, Some(0));
+
+    // The deleted preset plays on. After a load, UNDO gives it back as a Free Grid preset, and
+    // REDO the stock preset.
+    let playing = graph(device.state());
+    let light = Action::LoadPreset {
+        target: PresetRef {
+            setlist: None,
+            index: 0,
+        },
+        reload: true,
+    };
+    for (action, grid) in [
+        (light, false),
+        (Action::Undo, true),
+        (Action::Redo, false),
+        (Action::Undo, true),
+    ] {
+        drive(&mut device, Event::Action(action));
+        let current = device.state().current.as_ref().unwrap();
+        assert_eq!(current.path.is_none(), grid);
+        assert_eq!(current.deployment.graph().is_some(), grid);
+    }
+    assert_eq!(graph(device.state()).wires, playing.wires);
 }
 
 /// OVERWRITE never replaces a Free Grid preset: the save is refused with the user text.

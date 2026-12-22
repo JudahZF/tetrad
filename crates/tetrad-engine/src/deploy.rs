@@ -707,6 +707,8 @@ impl Deployment {
     /// [`Graph::remove_node`], wires). Each block keeps its core while the result fits; a new block goes to the core of
     /// its source. When the result does not compile, the deployed preset stays. When the DSP
     /// already runs the result (a move to another cell), the update has no op: no audio gap.
+    /// When the source list of a deployed sidechain sink then has another length, the update is
+    /// [`Update::Reuse`]: the driver of the block keeps the step count of its SOURCE.
     pub fn edit_graph(
         &mut self,
         specs: &Specs,
@@ -723,10 +725,23 @@ impl Deployment {
         }
         let keep = Keep::Cores(plan_cores(&self.plan));
         let dormant = self.dormant.clone();
+        let lengths = self.source_list_lengths();
         match self.redeploy(specs, layout, Some(graph), dormant, keep)? {
-            Update::Reuse(_) => Ok(Update::Ops(Vec::new())),
+            Update::Reuse(_) if self.source_list_lengths() == lengths => {
+                Ok(Update::Ops(Vec::new()))
+            }
             update => Ok(update),
         }
+    }
+
+    /// The length of the source list of each deployed sidechain sink of a Free Grid.
+    fn source_list_lengths(&self) -> Vec<usize> {
+        let Some(free) = &self.free else {
+            return Vec::new();
+        };
+        (self.plan.sidechains.iter())
+            .map(|sink| free.dsp_graph.sidechain_sources(sink.site).len())
+            .collect()
     }
 
     /// (O) Sets a wire level with the scene-mode rule of the wire. When the plan keeps its

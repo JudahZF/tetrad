@@ -229,8 +229,13 @@ impl<P: Platform> Device<P> {
             &self.state,
         );
         self.probe.leave(super::probe::Label::new("resolve_media"));
-        let (expression, links) =
-            features::expression_for(change.preset(), &self.state.pedals, &self.state.expression);
+        let (expression, links) = features::expression_for(
+            change.preset(),
+            change.deployment(),
+            specs,
+            &self.state.pedals,
+            &self.state.expression,
+        );
         let mut context = context(&self.state, specs, change.deployment(), media);
         context.expression = Some(&expression);
         context.nopoll = self
@@ -613,12 +618,21 @@ impl<P: Platform> Device<P> {
 
     /// `working` replaces the loaded preset after the capture-name pass; a layout difference
     /// deploys it. One that cannot be put back waits as the next undo (or redo) step (review
-    /// r39 K7, O).
+    /// r39 K7, O). (O) One of another kind than the loaded preset (its file is gone, so the
+    /// stock template loaded) is a recall as its kind.
     fn put_working(
         &mut self,
         redo: bool,
         mut working: preset::Snapshot,
     ) -> Result<(), DeviceError> {
+        let kind = working.kind;
+        if (self.state.current.as_ref()).is_some_and(|current| current.kind() != kind) {
+            let recalled = self.recall_preset(working.preset.clone(), Some(kind));
+            if recalled.is_err() {
+                self.state.history.keep_working(redo, working);
+            }
+            return recalled;
+        }
         control::refresh_capture_names(&mut working.preset, &self.state.capture_names);
         let restore = match (&self.state.specs, &*self.state.current) {
             (Some(specs), Some(current)) => {
@@ -688,8 +702,13 @@ impl<P: Platform> Device<P> {
     }
 
     /// The forced reload `0x527d80` of `preset` in place ([`Self::recall_prepared`]), after the
-    /// capture-name pass `0x7c2da4`.
-    pub(super) fn recall_preset(&mut self, mut preset: Preset) -> Result<(), DeviceError> {
+    /// capture-name pass `0x7c2da4`. (O) Without a `kind` it keeps the kind of the working
+    /// preset.
+    pub(super) fn recall_preset(
+        &mut self,
+        mut preset: Preset,
+        kind: Option<PresetKind>,
+    ) -> Result<(), DeviceError> {
         control::refresh_capture_names(&mut preset, &self.state.capture_names);
         let specs = self
             .state
@@ -708,11 +727,7 @@ impl<P: Platform> Device<P> {
             .general
             .dynamic_delay_compensation;
         let dormant = preset::dormant_models(specs, &self.state.licences);
-        // (O) The working preset in place keeps its kind.
-        let kind = match current.deployment.graph() {
-            Some(_) => PresetKind::FreeGrid,
-            None => PresetKind::Stock,
-        };
+        let kind = kind.unwrap_or(current.kind());
         let prepared =
             preset::prepare(preset, kind, specs, ddc, Some(&current.deployment), dormant)?;
         self.recall_prepared(prepared, None)
@@ -979,6 +994,8 @@ impl<P: Platform> Device<P> {
         );
         let (expression, links) = features::expression_for(
             &prepared.preset,
+            &prepared.deployment,
+            specs,
             &self.state.pedals,
             &features::Expression::default(),
         );

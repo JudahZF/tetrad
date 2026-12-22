@@ -680,7 +680,8 @@ fn a_layout_too_wide_for_the_canvas_is_refused() {
 }
 
 /// Phase 3: the owned fit is deterministic and, on each stock-expressible layout, needs no
-/// more core crossings (links) than the stock fit.
+/// more core crossings (links) than the stock fit, unless it keeps a global feature that stock
+/// turns off. A chain that fits on core 1 only without the Global EQ keeps the EQ on two cores.
 #[test]
 fn the_owned_fit_is_deterministic_and_no_worse_than_stock() {
     let specs = specs();
@@ -693,7 +694,7 @@ fn the_owned_fit_is_deterministic_and_no_worse_than_stock() {
         assert_eq!(first, second, "{name}");
         let plan = compile_graph(&converted.layout, &converted.graph, &specs, options).unwrap();
         assert!(
-            plan.links.len() <= stock.links.len(),
+            plan.links.len() <= stock.links.len() || plan.inhibited != stock.inhibited,
             "{name}: {} links, stock {}",
             plan.links.len(),
             stock.links.len()
@@ -702,6 +703,41 @@ fn the_owned_fit_is_deterministic_and_no_worse_than_stock() {
             assert!(core.usage.fits(&core.budget), "{name}: {core:?}");
         }
     }
+    let (layout, graph) = parallel(&specs, 1, 9);
+    let fit = fit_graph(&layout, &graph, &specs, options(true, true).globals).unwrap();
+    assert_eq!(fit.inhibited, Default::default());
+}
+
+/// `paths` parallel chains of `length` LIGHT blocks between Input 1 and Output 1.
+fn parallel(specs: &Specs, paths: u8, length: u8) -> (Layout, Graph) {
+    let slots: Vec<Slot> = (0..paths * length).map(|i| slot(i / 8, i % 8)).collect();
+    let mut graph = Graph::default();
+    io(&mut graph, 0);
+    for (path, chain) in (0u8..).zip(slots.chunks(length.into())) {
+        let mut from = GraphNode::Input(row(0));
+        for (step, &at) in (0u8..).zip(chain) {
+            block(&mut graph, at, 1 + path / 6 * length + step, path % 6);
+            wire(&mut graph, from, GraphNode::Block(at), WIRE_UNITY);
+            from = GraphNode::Block(at);
+        }
+        wire(&mut graph, from, GraphNode::Output(row(0)), WIRE_UNITY);
+    }
+    (lane_layout(specs, &slots), graph)
+}
+
+/// The routers of a wide split and mix fill the 30 slots of a core before its CPU is full: the
+/// fit then moves blocks to other cores. 16 paths fit on no cores.
+#[test]
+fn parallel_paths_spread_over_the_cores() {
+    let specs = specs();
+    for (paths, length) in [(8, 1), (10, 1), (4, 4)] {
+        let (layout, graph) = parallel(&specs, paths, length);
+        let plan = compile_graph(&layout, &graph, &specs, options(true, true)).unwrap();
+        assert_eq!(signal_errors(&plan, &graph), Vec::<String>::new());
+    }
+    let (layout, graph) = parallel(&specs, 16, 1);
+    let refused = compile_graph(&layout, &graph, &specs, options(true, true));
+    assert!(matches!(refused, Err(CompileError::Slots { .. })));
 }
 
 /// Four light sidechain sinks in series fit on one core, but a SOC has two sidechain channels:
@@ -800,11 +836,11 @@ fn bench_fit_of_a_32_block_graph() {
         );
     }
     let started = std::time::Instant::now();
-    let fit = fit_graph(&layout, &graph, &specs, options(true, true).globals);
+    let fit = fit_graph(&layout, &graph, &specs, options(true, true).globals).unwrap();
     eprintln!(
-        "fit of 32 blocks: {:?} ({:?})",
+        "fit of 32 blocks: {:?} ({} placed)",
         started.elapsed(),
-        fit.map(|f| f.cores.len())
+        fit.cores.len()
     );
 }
 
@@ -1505,6 +1541,19 @@ fn a_sidechain_source_runs_before_its_sink() {
             .unwrap();
     let socs = |plan: &DeploymentPlan| [sink, source].map(|at| plan.blocks[&at].core.soc());
     assert_eq!(socs(deployment.plan()), [Pair::Upper, Pair::Lower]);
+    // A move that changes the length of the source list of the sink keeps the plan, but the
+    // drivers are built again: they keep the step count of the selector.
+    let mut shift = |column, canvas_row| {
+        let cell = Cell::new(column, canvas_row).unwrap();
+        let edit = |_: &mut Layout, graph: &mut Graph| {
+            graph.move_node(GraphNode::Block(source), cell)?;
+            Ok(())
+        };
+        deployment.edit_graph(&specs, edit).unwrap()
+    };
+    assert!(matches!(shift(4, 4), tetrad_engine::Update::Reuse(_)));
+    assert!(matches!(shift(2, 4), tetrad_engine::Update::Reuse(_)));
+    assert_eq!(shift(2, 3), tetrad_engine::Update::Ops(Vec::new()));
     let update = (deployment.set_parameter(&specs, Site::Slot(sink), 1, 1.0)).unwrap();
     assert!(matches!(update, tetrad_engine::Update::Redeploy { .. }));
     assert_ne!(socs(deployment.plan()), [Pair::Upper, Pair::Lower]);

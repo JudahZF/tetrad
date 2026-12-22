@@ -918,6 +918,15 @@ impl StockLibrary {
         self.store_kind(setlist, slot, name, document, sidecar, PresetKind::FreeGrid)
     }
 
+    /// (O) Refuses a setlist whose `tetrad-setlist` is damaged, as [`Self::store_free_grid`]
+    /// does: a check before the first write of several copies.
+    pub fn check_free_grid_slots(&self, setlist: &str) -> Result<()> {
+        match self.slot_files(setlist)?.grid_invalid {
+            true => Err(Error::FreeGridSlotsInvalid(setlist.to_owned())),
+            false => Ok(()),
+        }
+    }
+
     fn store_kind(
         &mut self,
         setlist: &str,
@@ -1366,7 +1375,7 @@ impl StockLibrary {
     /// succeeded and only the folder sync failed. When that write-back fails too, its new
     /// files stay, because its slot file may name them. Then a new file that no write of `done`
     /// names goes (review r30 C3: it frees space for the next write); then the done writes go
-    /// back in reverse order, also when the first write-back failed; then, when each file is
+    /// back in reverse order, each one also when another write-back failed; then, when each file is
     /// back, the other new files go. When a write-back fails,
     /// [`Error::SwapIncomplete`] names each old or new preset file that is on disk and that no
     /// slot names now.
@@ -1391,11 +1400,13 @@ impl StockLibrary {
                 let _ = remove_preset_files(file);
             }
         }
-        let done_back = done.iter().rev().try_for_each(|write| {
-            self.crash_point("swap_between: a back")?;
-            self.write_slot_file(write.setlist, write.kind, write.before)
-        });
-        if done_back.and(failed_back).is_ok() {
+        let mut all_back = failed_back.is_ok();
+        for write in done.iter().rev() {
+            let back = (self.crash_point("swap_between: a back"))
+                .and_then(|()| self.write_slot_file(write.setlist, write.kind, write.before));
+            all_back &= back.is_ok();
+        }
+        if all_back {
             for (_, file) in new {
                 let _ = remove_preset_files(file);
             }

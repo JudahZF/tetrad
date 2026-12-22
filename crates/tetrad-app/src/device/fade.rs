@@ -141,7 +141,8 @@ pub(super) fn step(state: &mut State) -> Vec<Effect> {
     if !fades.is_empty() {
         effects.push(Effect::Present);
     }
-    for mut fade in fades {
+    let mut fades = fades.into_iter();
+    for mut fade in fades.by_ref() {
         let moved = mappings::param_at(state, fade.slot, fade.model, fade.index)
             .is_none_or(|param| !param.near(param.current, fade.last));
         if moved {
@@ -150,18 +151,25 @@ pub(super) fn step(state: &mut State) -> Vec<Effect> {
         let elapsed = now.saturating_sub(fade.start);
         let t = (elapsed.as_secs_f32() / fade.length.as_secs_f32()).min(1.0);
         let value = fade.from + (fade.to - fade.from) * t;
-        match actions::set_parameter(state, fade.site(), fade.index, value) {
-            Ok(effect) => effects.push(effect),
+        let effect = match actions::set_parameter(state, fade.site(), fade.index, value) {
+            Ok(effect) => effect,
             Err(error) => {
                 effects.push(Effect::Notice(Subsystem::Preset, format!("fade: {error}")));
                 continue;
             }
-        }
+        };
+        let redeploys = matches!(effect, Effect::DeployLayout(_));
+        effects.push(effect);
         fade.last = value;
         if t < 1.0 {
             state.fades.list.push(fade);
         }
+        // (O) Its commit replaces the whole preset: the other fades go on at the next step.
+        if redeploys {
+            break;
+        }
     }
+    state.fades.list.extend(fades);
     state.fades.next = (!state.fades.list.is_empty()).then(|| now + STEP);
     effects
 }

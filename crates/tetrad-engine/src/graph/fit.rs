@@ -1,8 +1,8 @@
 //! (O) Free Grid core assignment over all four cores.
 //!
 //! Goals, in order (spec section 03): every core within its CPU, memory and 30-slot budget and
-//! the link channels within their limits; the fewest crossings on the longest path (the
-//! latency the user hears); the fewest links in total; (O) the Input Gate and Global EQ kept;
+//! the link channels within their limits; (O) the Input Gate and Global EQ kept; the fewest
+//! crossings on the longest path (the latency the user hears); the fewest links in total;
 //! equal load. As in stock, a global feature that does not fit is switched off. The cost model is the stock fit's: the per-core budgets ([`budgets`] of
 //! [`crate::CORE_TEMPLATE`]), the module
 //! stats with code reuse, and the fixed routing costs ([`costs`]) charged per placed router.
@@ -10,7 +10,8 @@
 //! Method: blocks in series form segments; the blocks go on cores in canvas column order, a
 //! segment on one core while it has room; then a fixed number of rounds tries each move of a
 //! segment, and of each block of a longer segment, to another core, and a bounded number of
-//! swaps of two of these. Each try lowers the graph once. The result is the same for the same preset
+//! swaps of two of these. When the first round finds no fit, the next rounds follow the tries
+//! with less excess of slots or link channels. Each try lowers the graph once. The result is the same for the same preset
 //! and the time is bounded: at most [`ROUNDS`] × (3 × 64 + [`SWAPS`]) lowerings for 32 blocks.
 
 use std::collections::BTreeMap;
@@ -23,7 +24,8 @@ use crate::fit::costs;
 use crate::plan::{CompileError, DeploymentPlan, Endpoint};
 use crate::routing::{SidechainRoute, SidechainSource};
 use crate::{
-    DspCore, FitError, Globals, Inhibited, Layout, Pair, Site, Slot, budgets, utilisation,
+    DspCore, FitError, Globals, Inhibited, Layout, Pair, SLOTS_PER_CORE, Site, Slot, budgets,
+    utilisation,
 };
 
 /// Improvement rounds; a round without a better result ends the search.
@@ -63,11 +65,11 @@ impl GraphFit {
 /// The score of a feasible assignment; lower is better.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Key {
+    /// Global features switched off.
+    drops: u8,
     /// Hop latency of the longest path, in samples.
     worst: u32,
     links: usize,
-    /// Global features switched off.
-    drops: u8,
     /// The largest core utilisation, in thousandths.
     load: u32,
 }
@@ -84,7 +86,9 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
-    fn evaluate(&self, cores: &BTreeMap<Slot, DspCore>) -> Option<(Key, GraphFit)> {
+    /// An assignment that does not fit gives its excess of slots or link channels on the first
+    /// core or link over its limit, and `usize::MAX` for each other reason.
+    fn evaluate(&self, cores: &BTreeMap<Slot, DspCore>) -> Result<(Key, GraphFit), usize> {
         // Quick pass, as stock scores items before routing (`0x5fe5c4`): the blocks' CPU alone
         // must fit each core.
         let mut cpu = [0.0f32; 4];
@@ -92,11 +96,18 @@ impl Search<'_> {
             cpu[core.index()] += self.cpu.get(&slot).copied().unwrap_or(0.0);
         }
         if (0..4).any(|core| cpu[core] > self.budgets[core].cpu) {
-            return None;
+            return Err(usize::MAX);
         }
-        let lowered = lower(self.layout, self.graph, self.specs, cores, &self.routes).ok()?;
+        let lowered =
+            lower(self.layout, self.graph, self.specs, cores, &self.routes).map_err(|error| {
+                match error {
+                    CompileError::Slots { count, .. } => count - SLOTS_PER_CORE,
+                    CompileError::Links { count, limit, .. } => count - limit,
+                    _ => usize::MAX,
+                }
+            })?;
         let usage = usage(&lowered);
-        let (gate_core, eq, usage) = self.globals(usage)?;
+        let (gate_core, eq, usage) = self.globals(usage).ok_or(usize::MAX)?;
         let inhibited = Inhibited {
             input_gate: self.globals.input_gate && gate_core.is_none(),
             global_eq: self.globals.global_eq && !eq,
@@ -115,7 +126,7 @@ impl Search<'_> {
             usage,
             budgets: self.budgets,
         };
-        Some((key, fit))
+        Ok((key, fit))
     }
 
     /// The stock global placement order (`0x601ac8`): gate on core 1 then 0 with the EQ, then
@@ -417,14 +428,17 @@ pub fn fit_graph(
         )
         .collect();
     let mut best = search.evaluate(&cores);
-    let better = |candidate: &Option<(Key, GraphFit)>, best: &Option<(Key, GraphFit)>| match (
-        candidate, best,
-    ) {
-        (Some((a, _)), Some((b, _))) => a < b,
-        (Some(_), None) => true,
-        _ => false,
-    };
-    for _ in 0..ROUNDS {
+    for round in 0..ROUNDS {
+        // The first round looks for a fit one try away from the first placement. Without one,
+        // the later rounds follow a smaller excess.
+        let better = |candidate: &Result<(Key, GraphFit), usize>, best: &Result<_, usize>| match (
+            candidate, best,
+        ) {
+            (Ok((a, _)), Ok((b, _))) => a < b,
+            (Ok(_), Err(_)) => true,
+            (Err(a), Err(b)) => round > 0 && a < b,
+            (Err(_), Ok(_)) => false,
+        };
         let mut improved = false;
         for segment in &units {
             for core in DspCore::ALL {
@@ -474,14 +488,14 @@ pub fn fit_graph(
                 }
             }
         }
-        if !improved {
+        if !improved && (round > 0 || best.is_ok()) {
             break;
         }
     }
     match best {
-        Some((_, fit)) => Ok(fit),
-        // Report why the first placement does not lower, when it does not.
-        None => match lower(layout, graph, specs, &cores, &search.routes) {
+        Ok((_, fit)) => Ok(fit),
+        // Report why the last placement does not lower, when it does not.
+        Err(_) => match lower(layout, graph, specs, &cores, &search.routes) {
             Err(error) => Err(error),
             Ok(_) => Err(CompileError::NoFit),
         },
@@ -491,7 +505,8 @@ pub fn fit_graph(
 /// Keeps the cores of `kept` while the result fits; a block without a kept core goes to the
 /// core of the block that feeds it, else core 1. Falls back to [`fit_graph`] when that does
 /// not fit, or when `kept` is empty (no stored assignment). When a new block costs a global
-/// feature, [`fit_graph`] runs too and the better result is used.
+/// feature, [`fit_graph`] runs too, and its result is used only when it keeps more global
+/// features: an edit never moves all blocks for latency alone.
 pub fn fit_graph_keeping(
     layout: &Layout,
     graph: &Graph,
@@ -517,14 +532,14 @@ pub fn fit_graph_keeping(
         cores.insert(slot, core);
     }
     match search.evaluate(&cores) {
-        Some((key, fit)) if key.drops > 0 && cores.keys().any(|slot| !kept.contains_key(slot)) => {
+        Ok((key, fit)) if key.drops > 0 && cores.keys().any(|slot| !kept.contains_key(slot)) => {
             let full = fit_graph(layout, graph, specs, globals).ok();
-            let better = full.and_then(|full| search.evaluate(&full.cores));
+            let better = full.and_then(|full| search.evaluate(&full.cores).ok());
             Ok(better
-                .filter(|(other, _)| *other < key)
+                .filter(|(other, _)| other.drops < key.drops)
                 .map_or(fit, |(_, full)| full))
         }
-        Some((_, fit)) => Ok(fit),
-        None => fit_graph(layout, graph, specs, globals),
+        Ok((_, fit)) => Ok(fit),
+        Err(_) => fit_graph(layout, graph, specs, globals),
     }
 }

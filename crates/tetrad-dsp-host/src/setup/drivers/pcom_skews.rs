@@ -35,8 +35,8 @@ pub(super) struct PcomSkews {
     /// parameter `+0x690`, copy at `0x568450`). It is dynamic (ModelRepo
     /// `dynamic="true"`): its steps are Off, Follow Input, 12 inputs and the
     /// preceding blocks (tetrad-engine `sidechain_steps`), so the caller passes
-    /// the per-block info. Only a grid change alters it, and a grid change
-    /// rebuilds the block, so the info read at construction is current.
+    /// the per-block info. Only a grid change alters it, and a grid change that
+    /// alters it rebuilds the block, so the info read at construction is current.
     source: Option<CatalogParameter>,
 }
 

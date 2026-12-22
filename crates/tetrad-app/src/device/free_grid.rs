@@ -23,7 +23,7 @@ use std::collections::VecDeque;
 use tetrad_catalog::Specs;
 use tetrad_engine::SceneIndex;
 use tetrad_engine::graph::{Cell, ConvertError, Graph, GraphError, Node as GridNode, Wire, WireId};
-use tetrad_engine::{DeployError, Deployment, Instance, Layout, ModelId, ROWS, Row, SCENES};
+use tetrad_engine::{DeployError, Deployment, Instance, Layout, ModelId, ROWS, SCENES};
 use tetrad_engine::{Site, Slot};
 use tetrad_library::stock::{Displaced, PresetKind, StockLibrary};
 use tetrad_preset::{ParamValue, Preset};
@@ -105,6 +105,10 @@ pub enum FreeGridError {
     /// A save or a copy of a stock preset would overwrite a Free Grid preset.
     #[error("That slot has a Free Grid preset. Select another slot.")]
     SlotHeld,
+    /// A live value (a pedal) or a driver write that would load the blocks again: only an edit
+    /// of the preset does that.
+    #[error("This value needs a new order of the blocks. Set it in the block editor.")]
+    NeedsRedeploy,
     /// A DSP limit refused a Free Grid edit.
     #[error("{}", edit_message(.0))]
     Edit(DeployError),
@@ -558,7 +562,7 @@ pub struct GridView {
     /// In wire order: the index is the [`WireId`].
     pub wires: Vec<WireView>,
     /// The latency of each lane output in the current scene, in samples (48 kHz); `None` for
-    /// an output that no wire reaches.
+    /// an output that no path from an input reaches.
     pub latency: [Option<u32>; ROWS],
 }
 
@@ -569,8 +573,8 @@ pub struct BlockView {
     pub cell: Cell,
     pub model: ModelId,
     /// False for a block that is not on a path from an input to an output (the engine does
-    /// not deploy it; the UI dims it) and for a block of an unlicensed plugin (it loads no DSP
-    /// code).
+    /// not deploy it; the UI dims it). True for a block of an unlicensed plugin on a path: it
+    /// loads no DSP code, but the signal passes through it.
     pub deployed: bool,
 }
 
@@ -592,13 +596,14 @@ pub fn view(state: &State) -> Option<GridView> {
     let plan = deployment.plan();
     let scene = deployment.scene();
     let layout = deployment.layout();
+    let deployed = graph.deployed_blocks();
     let blocks = (graph.blocks.iter())
         .filter_map(|(&slot, block)| {
             Some(BlockView {
                 slot,
                 cell: block.cell,
                 model: layout.instance(Site::Slot(slot))?.model,
-                deployed: plan.block(slot).is_some(),
+                deployed: deployed.contains(&slot),
             })
         })
         .collect();
@@ -617,9 +622,7 @@ pub fn view(state: &State) -> Option<GridView> {
         })
         .collect();
     let latency = std::array::from_fn(|lane| {
-        let row = Row::new(lane as u8).ok()?;
-        (graph.wires_into(GridNode::Output(row)).next())
-            .map(|_| plan.lane_latency[lane][scene.index()])
+        plan.routers.lane_output[lane].map(|_| plan.lane_latency[lane][scene.index()])
     });
     Some(GridView {
         blocks,
@@ -783,8 +786,8 @@ pub(super) fn new_preset(specs: &Specs) -> Result<Preset, ActionError> {
 /// a next-row output becomes empty. The result is a new preset; the stock preset stays.
 #[cfg(feature = "dev")]
 pub(super) fn converted_preset(current: &Current, specs: &Specs) -> Result<Preset, ActionError> {
-    use tetrad_engine::OutputPort;
     use tetrad_engine::graph::{GraphFit, convert_layout};
+    use tetrad_engine::{OutputPort, Row};
     if current.deployment.graph().is_some() {
         return Err(FreeGridError::ConvertFreeGrid.into());
     }

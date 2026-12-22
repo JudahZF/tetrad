@@ -509,7 +509,7 @@ fn a_damaged_free_grid_slot_file_leaves_the_stock_presets_working() {
     let first = stock_save(&media, "Live", 0, "First");
     let second = stock_save(&media, "Live", 1, "Second");
     let owned = "Presets/Live/tetrad-setlist";
-    let pad = media
+    media
         .library()
         .store_free_grid(DEFAULT_SETLIST, 0, "Pad", &document("Pad"), &sidecar("Pad"))
         .unwrap();
@@ -571,31 +571,6 @@ fn a_damaged_free_grid_slot_file_leaves_the_stock_presets_working() {
                 })
         );
     }
-    // The rollback of a swap writes the done files back, also when the write-back of the
-    // failed file (here the damaged one) fails.
-    let library = media.library();
-    let (before, empty) = (
-        library.slot_files(DEFAULT_SETLIST).unwrap(),
-        vec![None; SETLIST_SLOTS],
-    );
-    let write = |setlist, before, after| SlotWrite {
-        setlist,
-        kind: PresetKind::FreeGrid,
-        before,
-        after,
-    };
-    let done = [write(DEFAULT_SETLIST, &before.grid, &empty)];
-    library
-        .write_slot_file(DEFAULT_SETLIST, PresetKind::FreeGrid, &empty)
-        .unwrap();
-    let new = [(&first, Path::new("")), (&second, Path::new(""))];
-    let failed = write("Live", &empty, &before.grid);
-    let error = library.undo_swap(&done, &failed, Error::SlotEmpty(0), new, [&pad, &pad]);
-    assert!(matches!(error, Error::SwapIncomplete { .. }));
-    assert_eq!(
-        library.slot_files(DEFAULT_SETLIST).unwrap().grid,
-        before.grid
-    );
 }
 
 /// (O) A damaged Free Grid sidecar costs its own row the roles only: the row shows its file

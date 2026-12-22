@@ -632,9 +632,9 @@ fn block_param(
                 .unwrap_or_default();
             for index in std::iter::once(index).chain(run) {
                 set_value(model, site, index, value.clone())?;
-                if let Some(value) = stored_value(model, site, index) {
-                    echo.delayed.push(block_value_echo(slot, index, value));
-                }
+                // (O) The value of an edit that loads the blocks again is not stored yet.
+                let value = as_number(value).map_or_else(|| value.clone(), ParamValue::Float);
+                echo.delayed.push(block_value_echo(slot, index, value));
             }
             Ok(())
         });

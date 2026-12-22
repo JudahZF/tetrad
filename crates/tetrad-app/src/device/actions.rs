@@ -1903,7 +1903,8 @@ fn no_frame(setlist: &str, slot: usize, error: &PresetError) -> Effect {
 /// own slot or out of range, two pairs with one source or one target, a pair that overwrites
 /// the source of a later pair, a target that holds the loaded preset ([`copy_preset`]), a
 /// source that is empty, unreadable or has no stored name, and an occupied target that the
-/// copy refuses for a Free Grid preset ([`preset::copy_source_into`]). Stock pastes the presets
+/// copy refuses for a Free Grid preset ([`preset::copy_source_into`]), and a Free Grid source
+/// when the `tetrad-setlist` of `to` is damaged. Stock pastes the presets
 /// it collected (`0x786d38` → `0x786ac4`), so no refused pair can lose another one.
 fn paste_presets(
     state: &mut State,
@@ -1951,6 +1952,9 @@ fn paste_presets(
             }
         }
         sources.push(source);
+    }
+    if (sources.iter()).any(|source| source.kind == PresetKind::FreeGrid) {
+        library.check_free_grid_slots(to)?;
     }
     let mut effects = Vec::new();
     for (done, (&(slot, to_slot), source)) in pairs.iter().zip(sources).enumerate() {
@@ -2549,7 +2553,8 @@ fn current(state: &mut State) -> Result<&mut Current, ActionError> {
 }
 
 /// A normalized value with the stock scene rule, in the deployment and the stored preset: the
-/// write of [`Action::SetParameter`] and of each fade step.
+/// write of [`Action::SetParameter`] and of each fade step. (O) A Free Grid edit that loads the
+/// blocks again is an [`Effect::DeployLayout`]: `state` changes when its deploy succeeds.
 pub(super) fn set_parameter(
     state: &mut State,
     site: Site,
@@ -2561,7 +2566,7 @@ pub(super) fn set_parameter(
         Site::InputControl(row) => {
             Effect::DeployGate(preset::set_input_gate(current, specs, row, index, value)?)
         }
-        site => Effect::Deploy(preset::set_parameter(current, specs, site, index, value)?),
+        site => preset::edit_parameter(current, specs, site, index, value)?,
     })
 }
 

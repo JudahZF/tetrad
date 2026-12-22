@@ -54,7 +54,8 @@ that feeds the next row when the volume, pan or solo of that row, or the input g
 row, is not neutral in a scene, because a connection does not have these controls. An
 expression pedal on one of these controls is not checked, and it has no effect after Convert.
 It refuses a sidechain source that the new columns put after its block, because the block could
-no longer select it. It refuses a Balance split with a side at or below −40 dB that is not silent, because a connection level cannot hold it.
+no longer select it. It refuses a Balance split with a side at or below −40 dB that is not
+silent, because a connection level cannot hold it.
 
 A Mixer bypass in a pair with a split and no mix mutes the B output in those scenes, as in
 the stock preset. Convert keeps this as a level of Off on the connection to that output.
@@ -84,8 +85,8 @@ controls of stock row 1), and so on.
   and uses no DSP power. Its outgoing cables are dimmed too: they carry no signal.
 - A plugin block without an active licence shows its lock, also in Fit. It plays bypassed:
   the signal passes through it, and the levels of its connections still apply.
-- With the CPU Monitor on (**⋮ → CPU Monitor**), each Output block shows its latency in
-  milliseconds.
+- With the CPU Monitor on (**⋮ → CPU Monitor**), each Output block on a path from an input
+  shows its latency in milliseconds.
 
 ## Blocks
 
@@ -150,7 +151,8 @@ Tap a cable to select it. A panel shows:
 - **REMOVE**: removes the connection,
 - **✓**: closes the panel.
 
-Each change is one step of **UNDO**. One knob drag is one step.
+Each change is one step of **UNDO**. Knob changes less than 0.5 seconds apart are one step, as
+for the knobs of a block.
 
 ## Levels and scenes
 
@@ -183,9 +185,11 @@ Tetrad does not change the preset and tells you what to remove.
 - Each connection from one core to another adds 32 samples (0.67 ms at 48 kHz).
 - Tetrad aligns the paths of a mix, so that they arrive at the same time.
 
-Tetrad puts the blocks on the cores so that the longest path has the fewest core changes. An
-edit keeps each block on its core while the result fits. If a new block would turn off the Input
-Gate or the Global EQ, Tetrad can move the other blocks to different cores.
+Tetrad puts the blocks on the cores so that the Input Gate and the Global EQ stay on when
+possible. Then it selects the fewest core changes on the longest path. Thus a long chain can use
+two cores, and have more latency, to keep the Global EQ on. An edit keeps each block on its core
+while the result fits. If a new block would turn off the Input Gate or the Global EQ, Tetrad can
+move the other blocks to different cores, but only when this keeps more of the two on.
 
 ## Edits that stop the sound
 
@@ -201,6 +205,10 @@ These edits load all blocks on the DSP again, and the sound stops for a moment:
   cores.
 - You change the level of a connection with no split or mix at its ends from 0 dB to a different
   level, or back to 0 dB in all scenes.
+
+A move that changes the number of blocks in the list of a sidechain **SOURCE** that is Off also
+stops the sound for a moment, but it does not load the blocks again. This applies only when the
+block with that **SOURCE** is on a path from an input to an output.
 
 A Looper block loads again too, and its playback stops. It is not known yet if its recording
 stays. Other moves and level changes do not stop the sound.
@@ -248,15 +256,15 @@ valid, Tetrad does not load or change the preset and shows a message.
 
 If `tetrad-setlist` is damaged, the setlist shows its stock presets only, and they work as
 before. Tetrad shows a message once, never changes or deletes the damaged file, and refuses
-to save a Free Grid preset into that setlist, or to swap one with a preset of that setlist,
-until you restore a good copy of the file or remove it. A file that names a preset outside the
+to save or copy a Free Grid preset into that setlist, or to swap one with a preset of that
+setlist, until you restore a good copy of the file or remove it. A file that names a preset outside the
 user storage is damaged too. If you remove the file, the Free Grid presets lose their slots, but their `.tfg`
 files stay. If the sidecar of a Free Grid preset is damaged, the preset lists show its file
 name.
 
-The stock `setlist`, favorites, recents and search files never name a `.tfg` file. The
-Tetrad backup (Remote, Bluetooth) holds the whole `Presets` folder, so it has the Free Grid
-presets. If a stock backup keeps them is not known yet.
+The stock `setlist`, favorites, recents and search files never name a `.tfg` file. The search
+in the Directory on the unit finds Free Grid presets. The Tetrad backup (Remote, Bluetooth)
+holds the whole `Presets` folder, so it has the Free Grid presets. If a stock backup keeps them is not known yet.
 
 ## Not in this version
 
@@ -264,9 +272,9 @@ presets. If a stock backup keeps them is not known yet.
 - A Crossover split.
 - Pan on a connection.
 - An expression pedal or a stomp switch on a connection level.
-- An expression pedal on a sidechain **SOURCE** does not move blocks to other cores, so a source
-  that the pedal selects can be silent.
+- An expression pedal on a sidechain **SOURCE** cannot select a source that needs the blocks to
+  run in a different order or on different cores. The source in the preset plays then.
 - A conversion of a Free Grid preset back to a stock preset.
 - Connection edits from Cortex Control and the phone app.
-- Free Grid presets in favorites, recents and search.
+- Free Grid presets in favorites and recents.
 - A way to give a slot back to a Free Grid preset that lost its slot in a full setlist.

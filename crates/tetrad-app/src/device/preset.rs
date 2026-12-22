@@ -41,9 +41,9 @@ use tetrad_storage::stock::{ExpSwitch, ParamEntry, StockDb};
 use tetrad_ui::PreferredInstrument;
 
 use super::actions::LayoutEdit;
-use super::free_grid::SlotPaths as _;
+use super::free_grid::{FreeGridError, SlotPaths as _};
 use super::services::{Licences, PluginStatus, PresetFile};
-use super::{Current, PresetRef};
+use super::{Current, Effect, PresetRef};
 
 /// Looper category: momentary save inversion (`0x51898c`) and MUTE skip it.
 const LOOPER_CATEGORY: u32 = 27;
@@ -467,10 +467,8 @@ fn stored_model(preset: &mut Preset, site: Site) -> Result<&mut Model, PresetErr
     model.ok_or(missing)
 }
 
-/// A live parameter edit (`0x51e4d8`): the deployment gives the DSP ops; the preset keeps
-/// the value for the save. Both follow the stored scene-mode rule. A grid block's MUTE (the
-/// index after its XML parameters) is on or off (above 0.5). Nothing changes when either
-/// side refuses.
+/// `edit_parameter` for a write that cannot wait for a deploy: (O) a Free Grid edit that
+/// loads the blocks again is refused.
 pub fn set_parameter(
     current: &mut Current,
     specs: &Specs,
@@ -478,6 +476,24 @@ pub fn set_parameter(
     index: u32,
     value: f32,
 ) -> Result<Update, PresetError> {
+    match edit_parameter(current, specs, site, index, value)? {
+        Effect::Deploy(update) => Ok(update),
+        _ => Err(FreeGridError::NeedsRedeploy.into()),
+    }
+}
+
+/// A live parameter edit (`0x51e4d8`): the deployment gives the DSP ops; the preset keeps
+/// the value for the save. Both follow the stored scene-mode rule. A grid block's MUTE (the
+/// index after its XML parameters) is on or off (above 0.5). Nothing changes when either
+/// side refuses. (O) A Free Grid edit that loads the blocks again changes nothing yet: it is an
+/// [`Effect::DeployLayout`], else the edit is done and the effect is [`Effect::Deploy`].
+pub(super) fn edit_parameter(
+    current: &mut Current,
+    specs: &Specs,
+    site: Site,
+    index: u32,
+    value: f32,
+) -> Result<Effect, PresetError> {
     let scene = current.deployment.scene().index();
     let mute = match (site, current.deployment.layout().instance(site)) {
         (Site::Slot(slot), Some(block)) if block.params.len() == index as usize => Some(slot),
@@ -486,6 +502,7 @@ pub fn set_parameter(
     // Only the edited parameter is copied: it is stored after both sides took the edit.
     let stored = stored_model(&mut current.preset, site)?.param_mut(index as usize)?;
     let mut param = stored.clone();
+    let running = (current.deployment.graph().is_some()).then(|| current.deployment.clone());
     let update = match mute {
         Some(slot) => {
             let muted = value > 0.5;
@@ -502,8 +519,15 @@ pub fn set_parameter(
                 .set_parameter(specs, site, index, value)?
         }
     };
+    if let (Update::Redeploy { .. }, Some(running)) = (&update, running) {
+        let deployment = std::mem::replace(&mut current.deployment, running);
+        let mut preset = current.preset.clone();
+        *stored_model(&mut preset, site)?.param_mut(index as usize)? = param;
+        let change = LayoutChange::new(update, preset, deployment);
+        return Ok(Effect::DeployLayout(change));
+    }
     *stored = param;
-    Ok(update)
+    Ok(Effect::Deploy(update))
 }
 
 /// A driver scene-hook store (`0x526bd4` → `0x2e0830(…, 0)` → `0x2e8160`): only the
@@ -539,15 +563,19 @@ pub fn store_scene_slot(
 }
 
 /// Expression uses the normal live ops without writing either scene store (`0x520074`).
+/// (O) A Free Grid value that would load the blocks again is refused: nothing keeps the
+/// placements of that plan.
 pub fn set_live_parameter(
-    current: &Current,
+    deployment: &Deployment,
     specs: &Specs,
     site: Site,
     index: u32,
     value: f32,
 ) -> Result<Update, PresetError> {
-    let mut deployment = current.deployment.clone();
-    Ok(deployment.set_parameter(specs, site, index, value)?)
+    match (deployment.clone()).set_parameter(specs, site, index, value)? {
+        Update::Redeploy { .. } => Err(FreeGridError::NeedsRedeploy.into()),
+        update => Ok(update),
+    }
 }
 
 pub fn set_live_bypass(
@@ -2559,10 +2587,7 @@ fn write(
     // (O) A Free Grid preset saves its graph in field 7004 with the cores it runs on; an
     // unchanged graph keeps its bytes.
     super::free_grid::sync_record(&mut current.preset, &current.deployment)?;
-    let kind = match current.deployment.graph() {
-        Some(_) => PresetKind::FreeGrid,
-        None => PresetKind::Stock,
-    };
+    let kind = current.kind();
     // The sidecar writer formats the stock UTC date (`yyyy-MM-ddThh:mm:ssZ`, the same text
     // as the converter's `%FT%TZ`, `0x006695c4`).
     let date = utc_date(request.now);
@@ -2721,6 +2746,8 @@ pub const HISTORY_MERGE: Duration = Duration::from_millis(500);
 pub struct Snapshot {
     pub(super) preset: Preset,
     layout: Layout,
+    /// (O) The kind it plays as: a preset whose file is gone has no path that tells it.
+    pub(super) kind: PresetKind,
 }
 
 impl Snapshot {
@@ -2728,6 +2755,7 @@ impl Snapshot {
         Self {
             preset: current.preset.clone(),
             layout: current.deployment.layout().clone(),
+            kind: current.kind(),
         }
     }
 
@@ -3364,7 +3392,16 @@ impl Restore {
     /// otherwise the whole preset is taken and pushed. Inferred: tetrad-engine has no
     /// value-only replace, so any layout difference is one recompile with core reuse.
     pub fn prepare(current: &Current, specs: &Specs, frame: Snapshot) -> Result<Self, PresetError> {
-        let Snapshot { preset, layout } = frame;
+        let Snapshot {
+            preset,
+            layout,
+            kind,
+        } = frame;
+        // (O) A load step whose recall failed left a frame of the other kind
+        // ([`History::keep_working`]): it never plays as this kind.
+        if kind != current.kind() {
+            return Err(PresetError::Unsupported("a preset frame of another kind"));
+        }
         // (O) A Free Grid frame restores its graph from field 7004 of the frame's preset.
         if let Some(running) = current.deployment.graph() {
             let mut graph = tetrad_engine::import_graph(&preset, &layout)?.ok_or(
@@ -3449,7 +3486,12 @@ pub fn copy_scene(
             }
         }
     }
-    Restore::prepare(current, specs, Snapshot { preset, layout })
+    let frame = Snapshot {
+        preset,
+        layout,
+        kind: current.kind(),
+    };
+    Restore::prepare(current, specs, frame)
 }
 
 fn scene_values<T: Copy>(value: &mut tetrad_engine::Scened<T>, a: usize, b: usize, swap: bool) {

@@ -518,7 +518,7 @@ impl<P: super::platform::Platform> super::Device<P> {
         if let Some(preset) = records {
             // A clean preset stays clean: the blocks arrived, the user changed nothing.
             let was_clean = !self.state.preset_dirty();
-            let recalled = self.recall_preset(preset);
+            let recalled = self.recall_preset(preset, None);
             if self.report(recalled).is_some() && was_clean {
                 *self.state.clean.get_mut() =
                     self.state.current.as_ref().map(super::preset::Snapshot::of);

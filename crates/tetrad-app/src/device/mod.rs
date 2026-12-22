@@ -89,7 +89,7 @@ use tetrad_engine::{Deployment, Update};
 use tetrad_hal::hal::{Command as HalCommand, Event as HalEvent, Hal, Query, Reading};
 use tetrad_hal::platform::{DisplayPanel, Platform as HalPlatform, Product};
 use tetrad_hal::requests::DisplayCommand;
-use tetrad_library::stock::StockLibrary;
+use tetrad_library::stock::{PresetKind, StockLibrary};
 use tetrad_media::factory::{DeviceSerial, SERIAL_PATH};
 use tetrad_preset::{MigrationReport, Preset};
 use tetrad_services::exec::Files;
@@ -709,6 +709,16 @@ pub struct Current {
     pub deployment: Deployment,
 }
 
+impl Current {
+    /// (O) The kind it plays as, also without a file.
+    fn kind(&self) -> PresetKind {
+        match self.deployment.graph() {
+            Some(_) => PresetKind::FreeGrid,
+            None => PresetKind::Stock,
+        }
+    }
+}
+
 /// A value with a change count: reads go through `Deref`, and each [`Self::get_mut`] adds
 /// one to the count, so a write cannot skip it. [`State::preset_dirty`] keeps its answer
 /// until the count of `current` or `clean` moves. Only [`State::new`] makes one, so no value
@@ -1051,10 +1061,7 @@ impl State {
     #[must_use]
     pub(crate) fn select_slot(&mut self, slot: &PresetRef) -> Option<Effect> {
         let path = (self.current.as_ref()).and_then(|current| current.path.clone());
-        let free = path
-            .as_deref()
-            .and_then(tetrad_library::stock::PresetKind::of)
-            == Some(tetrad_library::stock::PresetKind::FreeGrid);
+        let free = path.as_deref().and_then(PresetKind::of) == Some(PresetKind::FreeGrid);
         if !free {
             self.settings.update(|settings| {
                 settings.last_preset.setlist = slot.setlist.clone();
@@ -2953,7 +2960,7 @@ impl<P: Platform> Device<P> {
                 self.apply(effects);
                 Ok(())
             }
-            Effect::RecallPreset(preset) => self.recall_preset(*preset),
+            Effect::RecallPreset(preset) => self.recall_preset(*preset, None),
             Effect::ControlRecall { prepared, undo } => self.recall_prepared(*prepared, Some(undo)),
             Effect::ControlFrame => match self.bridges.ui.render(&self.state) {
                 Ok(rgb) => {
@@ -3546,7 +3553,6 @@ impl<P: Platform> Device<P> {
     /// The stock `LastPreset` of the boot. (O) A Free Grid preset can hold its slot now (a
     /// swap): that slot loads as empty, as in stock CorOS.
     fn load_last_stock(&mut self, last: &PresetRef) -> Result<(), DeviceError> {
-        use tetrad_library::stock::PresetKind;
         let path = self.slot_path(last).ok().flatten();
         match path.and_then(|path| PresetKind::of(&path)) {
             Some(PresetKind::FreeGrid) => self.load_preset_path(None, Some(last), true),
