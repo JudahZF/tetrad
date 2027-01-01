@@ -276,7 +276,7 @@ impl StockLibrary {
         &self.media
     }
 
-    /// Invalidates a listing of setlists, their preset files and all Favorites lists. Local to
+    /// Invalidates a listing of setlists, plugin folders, presets and Favorites. Local to
     /// this open library. Recording a recent on a preset load leaves the listing intact.
     pub fn directory_revision(&self) -> u64 {
         self.directory_revision

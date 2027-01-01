@@ -64,6 +64,8 @@ sure you want to delete 1A Clean from Live?".
 The Directory marks the playing slot only in its own setlist. Switching presets in that
 setlist reuses the listing until it needs a refresh. Tetrad records saved setlist presets in
 Recents at load time. The list refreshes when you open the Directory or view preset Recents.
+The Directory also refreshes when Cortex Control imports a plugin preset or changes a
+plugin folder.
 
 Search counts matches in all three tabs. It sorts each tab when you open it and reuses the
 order while you scroll. It lays out only the rows in view.

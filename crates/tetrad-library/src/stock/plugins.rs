@@ -102,6 +102,7 @@ impl StockLibrary {
         let directory = self.plugin_directory(parent)?;
         let host = self.media.resolve(&format!("{directory}/{name}"))?;
         std::fs::create_dir(&host)?;
+        self.directory_revision += 1;
         Ok(format!("{parent}/{name}"))
     }
 
@@ -132,6 +133,7 @@ impl StockLibrary {
             return Err(Error::Unsupported("a plugin folder of that name exists"));
         }
         std::fs::rename(self.media.resolve(&directory)?, &host)?;
+        self.directory_revision += 1;
         let tail_error = self.rekey_items(&directory, &target, folder, &key).err();
         Ok(PluginFolderChange { key, tail_error })
     }
@@ -145,6 +147,7 @@ impl StockLibrary {
         let directory = self.plugin_sub_folder(folder)?;
         let host = self.media.resolve(&directory)?;
         std::fs::remove_dir_all(&host)?;
+        self.directory_revision += 1;
         let tail_error = self.forget_folder_items(&directory, folder).err();
         Ok(PluginFolderChange {
             key: folder.to_owned(),
@@ -226,6 +229,8 @@ impl StockLibrary {
                 .is_some_and(|(parent, file)| parent == directory && file.ends_with(".pb"))
                 && self.media.resolve(key).is_ok_and(|host| host.is_file())
         });
+        // Both an add and an in-place import can change the Directory without a setlist write.
+        self.directory_revision += 1;
         if let Some(old) = old.filter(|old| *old == format!("{directory}/{name}.pb")) {
             let file = self.media.resolve(old)?;
             let staged = Staged::write(&file, &hashed(document, old)?.to_bytes())?;
@@ -316,6 +321,7 @@ impl StockLibrary {
         if !file.is_file() {
             return Err(Error::PresetMissing(path.to_owned()));
         }
+        self.directory_revision += 1;
         remove_preset_files(&file)?;
         self.forget_items(path)
     }

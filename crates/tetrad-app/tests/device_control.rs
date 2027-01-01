@@ -7490,11 +7490,26 @@ fn file_plugin_presets_import_and_move_through_the_plugin_store() {
             .collect()
     };
     let lead = format!("{owned}/Lead.pb");
+    // No media database or picker refresh. The open Directory must see the import
+    // on its next sync, even if a same-setlist load reuses the listing.
+    let mut ui = tetrad_app::device::ui::Ui::new();
+    ui.build(&state).unwrap();
+    ui.handle(
+        tetrad_app::device::ui::UiInput::Show(tetrad_ui::Screen::Presets),
+        &state,
+        state.now,
+    );
     let added = host(
         &mut control,
         &mut state,
         import("cortex-key", working.clone()),
     );
+    let previous = std::mem::replace(&mut state.performance.footswitch.current_preset, 1);
+    ui.render(&state).unwrap();
+    let plugins = &ui.view().snapshot().directory.plugins;
+    let mut presets = plugins.iter().flat_map(|folder| &folder.presets);
+    assert!(presets.any(|preset| preset.value == lead));
+    state.performance.footswitch.current_preset = previous;
     let [(action, folder, items)] = &pushes(&added)[..] else {
         panic!("one push: {added:?}");
     };

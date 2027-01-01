@@ -280,7 +280,7 @@ pub struct Ui {
     clipboard: Option<Box<tetrad_engine::Instance>>,
     library: Option<LibraryView>,
     library_stale: bool,
-    /// Last observed write to a preset, its setlist or any Favorites list. Includes edits
+    /// Last observed write to a preset, setlist, plugin folder or Favorites list. Includes edits
     /// from Cortex Control and undo, which do not pass through a touch command.
     directory_revision: u64,
     /// A load changed Recents. Keep the listing until the Directory needs it.
