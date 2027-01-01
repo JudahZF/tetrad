@@ -5,6 +5,13 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ## Unreleased
 
+### Fixed
+
+- A momentary bypass now ends on release even if you open **Copy Scene**, **Swap Scene**,
+  the Looper or the bank overlay. Closing the scene dialog or Looper while holding Up or
+  Down no longer causes a step when you release it
+  ([docs/footswitch-modes.md](docs/footswitch-modes.md#bank-up-and-the-other-switches)).
+
 ## [0.1.4](https://github.com/JudahZF/tetrad/releases/tag/v0.1.4) (2027-01-01)
 
 A unit on 0.1.0, 0.1.1, 0.1.2 or 0.1.3 gets this release from its own Tetrad Updates (Settings →

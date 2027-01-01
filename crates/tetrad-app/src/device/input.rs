@@ -77,7 +77,7 @@ struct Hold {
 pub struct Input {
     chord: ChordReleases,
     hold: Option<Hold>,
-    /// Physical mask of footswitches whose long press ran; their release is quiet.
+    /// Physical mask of switches whose tap was consumed by a hold or scene assignment.
     long: u16,
     volume_keys: VolumeKeys,
     power_held: bool,
@@ -93,6 +93,10 @@ pub struct Input {
     /// (O) Physical mask of switches pressed in the Custom mode. Their slot ends with the mode,
     /// so a release after the mode is left is quiet (no stock action from a Custom press).
     custom_down: u16,
+    /// (O) The release for each logical switch follows the press across mode and view changes.
+    owed: [Option<FootswitchAction>; 11],
+    /// (O) Physical mask of presses taken by the Looper, including ignored controls.
+    looper_down: u16,
 }
 
 #[derive(Debug, Default)]
@@ -143,6 +147,10 @@ impl Input {
         if state.performance.held & hold.switch.physical().mask() == 0
             || hold.custom != state.performance.footswitch.custom_owns(hold.switch)
         {
+            return Vec::new();
+        }
+        if state.performance.footswitch.scene_copy || looper_takes(state, hold.switch) {
+            self.long |= hold.switch.physical().mask();
             return Vec::new();
         }
         match hold.switch {
@@ -455,9 +463,15 @@ impl Input {
         // Looper editor hook `0x613510`: with `+0x187` set, letters drive the tiles (with the
         // tile gates and the store path) and DOWN, TEMPO and UP do nothing; with it clear,
         // only DOWN and UP are consumed.
-        if state.screen == Screen::Looper {
+        // (O) The release of a press from before the view is not the view's: it ends that press.
+        let looper_press = self.looper_down & stomp.mask() != 0;
+        self.looper_down &= !stomp.mask();
+        if (pressed && looper_takes(state, switch)) || (!pressed && looper_press) {
+            if pressed {
+                self.looper_down |= stomp.mask();
+            }
             match switch.letter() {
-                Some(letter) if state.looper_view => {
+                Some(letter) => {
                     use tetrad_midi::LooperButton as B;
                     // A stored value is a button number; 8 and above select Duplicate (tile 0).
                     let button = match state.settings.settings().looper.stomp_assignments()
@@ -480,10 +494,7 @@ impl Input {
                         })),
                     ]);
                 }
-                None if state.looper_view || switch != Footswitch::TEMPO => {
-                    return Ok(Vec::new());
-                }
-                _ => {}
+                None => return Ok(Vec::new()),
             }
         }
         let custom = state.performance.footswitch.custom_owns(switch);
@@ -492,8 +503,10 @@ impl Input {
         } else if !pressed && self.custom_down & stomp.mask() != 0 {
             self.custom_down &= !stomp.mask();
             if !custom {
-                // A quiet release (an overlay choice) owed by the dropped release goes too.
+                // A quiet release (an overlay choice) owed by the dropped release goes too, and
+                // so does the release of the press, which ended with the mode.
                 self.chord.settle(switch);
+                self.owed[usize::from(switch.logical())] = None;
                 state.performance.held &= !stomp.mask();
                 self.long &= !stomp.mask();
                 if self.hold.is_some_and(|hold| hold.switch == switch) {
@@ -526,11 +539,21 @@ impl Input {
         // (`0x20eec4`). tetrad-core still sees the edge for its chord state.
         if state.performance.footswitch.scene_copy {
             self.hold = None;
+            self.long |= switch.physical().mask();
             return match action {
                 Some(action @ FootswitchAction::CopyScene(_)) => self.apply(action, state),
                 _ => Vec::new(),
             };
         }
+        self.owed[usize::from(switch.logical())] = match action {
+            Some(FootswitchAction::StompPress(stomp)) => {
+                Some(FootswitchAction::StompRelease(stomp))
+            }
+            Some(FootswitchAction::CustomPress(slot)) => {
+                Some(FootswitchAction::CustomRelease(slot))
+            }
+            _ => None,
+        };
         // (O) Custom mode: DOWN and TEMPO are slots (no tap tempo, no TEMPO hold); an UP tap goes
         // to the next page and an UP hold to the next mode. An UP press that closes the Tuner or
         // Tempo page (tetrad-ui) does neither.
@@ -604,8 +627,17 @@ impl Input {
             long,
             &mut self.chord,
         );
-        // The assign mode of Copy / Swap Scene blocks every release action as well.
-        let action = action.filter(|_| !state.performance.footswitch.scene_copy);
+        // (O) Always finish the original press. Only UP/DOWN taps and chords depend on
+        // the current mode. A view that takes the switches blocks those too.
+        let owed = self.owed[usize::from(switch.logical())].take();
+        let taken = state.performance.footswitch.scene_copy || looper_takes(state, switch);
+        let action = owed.or(action.filter(|a| {
+            !taken
+                && !matches!(
+                    a,
+                    FootswitchAction::StompRelease(_) | FootswitchAction::CustomRelease(_)
+                )
+        }));
         action.map_or_else(Vec::new, |action| self.apply(action, state))
     }
 
@@ -970,6 +1002,13 @@ fn stomp_midi(state: &State, stomp: u8) -> Option<Effect> {
 /// action would only change the user preset; review r18 F5).
 fn footswitch_modal(state: &State) -> bool {
     state.footswitch_dialog || state.views.capture.nc2.is_some()
+}
+
+/// The Looper editor hook `0x613510` takes `switch`: with the Looper view set every switch, with
+/// it clear only DOWN and UP.
+fn looper_takes(state: &State, switch: Footswitch) -> bool {
+    state.screen == Screen::Looper
+        && (state.looper_view || matches!(switch, Footswitch::DOWN | Footswitch::UP))
 }
 
 /// The tetrad-ui switch for a logical footswitch; TEMPO has no tile.

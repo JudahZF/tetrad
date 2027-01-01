@@ -1014,3 +1014,128 @@ fn gig_view_buttons_respect_the_footswitch_gates() {
         }
     }
 }
+
+/// A view that takes the footswitches (Copy / Swap Scene, the Looper view) gets no edge of a
+/// switch pressed before it: the release ends that press once, and clears the held bit and the
+/// hold. UP, whose release would step, does nothing there.
+#[test]
+fn a_release_under_a_view_ends_only_the_press_from_before_it() {
+    use tetrad_app::device::actions::{SceneClipboard, reduce};
+    let stomp_a = tetrad_core::performance::StompIndex::new(0).unwrap();
+    let slot = |slot| Action::CustomSlot {
+        slot,
+        pressed: false,
+        origin: Origin::Footswitch,
+    };
+    let stock = Action::ReleaseStomp(stomp_a);
+    for (mode, ended) in [
+        (FootswitchMode::Stomp, slot(0)),
+        (FootswitchMode::StompScene, stock),
+    ] {
+        for looper in [false, true] {
+            let (mut input, mut state) = (Input::new(), qc(FootswitchMode::Stomp));
+            if mode == FootswitchMode::StompScene {
+                reduce(Action::SetAllowedModes(vec![mode]), &mut state).unwrap();
+                assert!(!state.performance.footswitch.custom);
+            }
+            let take = |state: &mut State, on: bool| {
+                let action = match (looper, on) {
+                    (true, true) => Action::ScreenShown(Screen::Looper),
+                    (true, false) => Action::ScreenShown(Screen::Grid),
+                    (false, on) => Action::SceneCopyMode(on.then_some(SceneClipboard {
+                        source: None,
+                        swap: false,
+                    })),
+                };
+                reduce(action, state).unwrap();
+            };
+            stomp(&mut input, &mut state, A, 1);
+            stomp(&mut input, &mut state, UP, 1);
+            assert!(input.hold_deadline().is_some());
+            take(&mut state, true);
+            assert!(input.on_hold_expired(&mut state, Duration::MAX).is_empty());
+            assert_eq!(actions(&stomp(&mut input, &mut state, A, 0)), [&ended]);
+            assert!(actions(&stomp(&mut input, &mut state, UP, 0)).is_empty());
+            assert_eq!(input.hold_deadline(), None);
+            assert_eq!(state.performance.held, 0);
+
+            // A press that the view took: its release after the view does not play A.
+            stomp(&mut input, &mut state, A, 1);
+            stomp(&mut input, &mut state, UP, 1);
+            take(&mut state, false);
+            assert!(actions(&stomp(&mut input, &mut state, UP, 0)).is_empty());
+            let effects = stomp(&mut input, &mut state, A, 0);
+            let tile = Action::LooperTile {
+                button: tetrad_midi::LooperButton::Duplicate,
+                pressed: false,
+            };
+            assert_eq!(actions(&effects), looper.then_some(&tile).as_slice());
+            assert_eq!(state.performance.held, 0);
+            assert!(!actions(&stomp(&mut input, &mut state, A, 1)).is_empty());
+            assert_eq!(actions(&stomp(&mut input, &mut state, A, 0)), [&ended]);
+        }
+    }
+}
+
+#[test]
+fn a_hybrid_stomp_still_releases_after_a_bank_overlay_or_mode_change() {
+    use tetrad_app::device::actions::reduce;
+    let (mut input, mut state) = (Input::new(), qc(FootswitchMode::Stomp));
+    let mode = FootswitchMode::StompScene;
+    reduce(
+        Action::SetAllowedModes(vec![mode, FootswitchMode::Scene]),
+        &mut state,
+    )
+    .unwrap();
+    let release = Action::ReleaseStomp(tetrad_core::performance::StompIndex::new(0).unwrap());
+    for overlay in [true, false] {
+        stomp(&mut input, &mut state, A, 1);
+        if overlay {
+            state.performance.footswitch.overlay = Some(BankOverlay {
+                bank: 1,
+                highlighted: None,
+            });
+        } else {
+            reduce(Action::SetMode(FootswitchMode::Scene), &mut state).unwrap();
+        }
+        assert_eq!(actions(&stomp(&mut input, &mut state, A, 0)), [&release]);
+        state.performance.footswitch.overlay = None;
+    }
+}
+
+/// In the Custom mode without the fixed controls DOWN and TEMPO are switches too: the Looper
+/// view, which ignores their own edges, still ends their presses.
+#[test]
+fn custom_down_and_tempo_end_in_the_looper_view() {
+    let (mut input, mut state) = (Input::new(), qc(FootswitchMode::Stomp));
+    state.performance.footswitch.custom_fixed = false;
+    for (switch, slot) in [(DOWN, 8), (TEMPO, 9)] {
+        state.screen = Screen::Grid;
+        stomp(&mut input, &mut state, switch, 1);
+        (state.screen, state.looper_view) = (Screen::Looper, true);
+        let ended = Action::CustomSlot {
+            slot,
+            pressed: false,
+            origin: Origin::Footswitch,
+        };
+        assert_eq!(actions(&stomp(&mut input, &mut state, switch, 0)), [&ended]);
+        assert!(stomp(&mut input, &mut state, switch, 1).is_empty());
+        assert!(stomp(&mut input, &mut state, switch, 0).is_empty());
+    }
+}
+
+/// A press that the Looper view took releases its tile, also when an earlier release of that
+/// switch never came (a running program reads the footswitches itself).
+#[test]
+fn a_looper_press_releases_its_tile_after_a_lost_release() {
+    let (mut input, mut state) = (Input::new(), qc(FootswitchMode::Stomp));
+    stomp(&mut input, &mut state, A, 1);
+    (state.screen, state.looper_view) = (Screen::Looper, true);
+    for value in [1, 0] {
+        let tile = Action::LooperTile {
+            button: tetrad_midi::LooperButton::Duplicate,
+            pressed: value != 0,
+        };
+        assert_eq!(actions(&stomp(&mut input, &mut state, A, value)), [&tile]);
+    }
+}
