@@ -337,7 +337,10 @@ fn install_update_and_uninstall_on_a_stock_unit() {
 #[test]
 fn enable_leaves_stock_alone_when_the_installed_binary_refuses_the_firmware() {
     let unit = Unit::new("enable-firmware", Init::Coros420);
-    unit.write(&format!("{D}/launcher/tetrad-launcher.sh"), "exit 0\n");
+    unit.write(
+        &format!("{D}/launcher/tetrad-launcher.sh"),
+        "echo \"launcher $*\" >>\"$TD_TEST/calls\"\nexit 0\n",
+    );
     unit.write(&format!("{D}/launcher/disabled"), "unsupported");
     unit.script(
         "test/tetrad",
@@ -378,6 +381,34 @@ fn coros_4_2_0_install_and_update_succeed() {
         unit.read(&format!("{D}/launcher/select")).unwrap().trim(),
         binary
     );
+}
+
+/// A unit upgraded to stock CorOS 4.2.0 while `/media/p4/zenui-rs` remained on p4
+/// migrates the retained folder and installs the 4.2.0 hook.
+#[test]
+fn coros_4_2_0_install_migrates_retained_zen_rs_folder() {
+    let unit = Unit::new("coros420-zenrs", Init::Coros420);
+    let old = "root/media/p4/zenui-rs";
+    unit.write(&format!("{old}/bin/zenui-rs"), "old\n");
+    unit.write(&format!("{old}/launcher/boot-choice"), "coros\n");
+    unit.write(&format!("{old}/logs/run-1/summary.log"), "ok\n");
+    let binary = md5(&fs::read(unit.at("release/bin/tetrad")).unwrap());
+
+    let output = unit.install_sh(&["install"]);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("S80drvinit has no zen-rs hook"), "{text}");
+    assert!(!unit.at(old).exists());
+    assert_eq!(unit.init_md5(), unit.hooked_md5);
+    assert_eq!(
+        unit.read(&format!("{D}/launcher/select")).unwrap().trim(),
+        binary
+    );
+    assert_eq!(
+        unit.read(&format!("{D}/launcher/boot-choice")).unwrap(),
+        "coros\n"
+    );
+    assert!(unit.at(D).join("logs/run-1/summary.log").exists());
+    assert!(!unit.at(D).join("bin/zenui-rs").exists());
 }
 
 /// A zen-rs unit: install and update both remove the zen-rs hook with the zen-rs launcher,

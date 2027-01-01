@@ -287,7 +287,7 @@ EOF
 # zen-rs to Tetrad, with the UI stopped: the old launcher on the unit removes its own hook (the
 # result must be the stock file), then $OLD becomes $D. The logs and the launcher state stay
 # (boot-choice, no-chooser, launch.log); the old binary, scripts, `select` and `pending` go.
-# install and update then upload, hook and arm as usual. Needs STOCK_MD5 (hook_pins).
+# install and update then upload, hook and arm as usual. Needs STOCK_MD5 and STOCK_420_MD5 (hook_pins).
 migrate() {
     say "Move zen-rs ($OLD) to $D"
     step "move zen-rs to $D" "$(cat <<EOF
@@ -298,7 +298,7 @@ case \$(md5sum </etc/init.d/S80drvinit | cut -c1-32) in
         [ "\$(md5sum </etc/init.d/S80drvinit | cut -c1-32)" = $STOCK_MD5 ] ||
             { echo 'qc: S80drvinit is not the stock file after remove-hook' >&2; exit 1; }
         ;;
-    $STOCK_MD5) echo 'qc: S80drvinit has no zen-rs hook' ;;
+    $STOCK_MD5 | $STOCK_420_MD5) echo 'qc: S80drvinit has no zen-rs hook' ;;
     *) echo 'qc: /etc/init.d/S80drvinit is not a known file; refused' >&2; exit 1 ;;
 esac
 mv $OLD $D || exit 1
