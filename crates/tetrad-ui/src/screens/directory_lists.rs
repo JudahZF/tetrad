@@ -981,8 +981,8 @@ pub(super) fn plugins(ui: &UiState, l: &mut Layout) {
 }
 
 /// Search (shot 024): recent searches before a query, then the matches of the selected
-/// type under one section bar. A preset result loads the preset; a capture/IR result opens
-/// its folder with the row highlighted.
+/// type under one section bar. Indexed presets and media open their setlist or folder
+/// with the row highlighted. A preset from the open-setlist fallback loads directly.
 pub(super) fn search(ui: &UiState, l: &mut Layout, kind: ItemKind) {
     let p = l.palette;
     l.panel(RESULTS, p.panel, 8.0, None);
@@ -1064,35 +1064,43 @@ pub(super) fn search(ui: &UiState, l: &mut Layout, kind: ItemKind) {
         rows.len() as u32 * ITEM_ROW,
         ui.offset(ListId::PresetResults),
         |l, top| {
-            for (position, (id, name)) in rows.iter().enumerate() {
+            for position in l.shown_rows(top, ITEM_ROW, rows.len()) {
+                let index = rows[position];
                 let y = top + (position as u32 * ITEM_ROW) as i32;
-                let (control, subtitle, menu, selected) = match kind {
-                    ItemKind::Preset => match ui.snapshot.directory.presets.get(*id as usize) {
-                        Some(preset) => (
-                            Control::Library(LibraryControl::RevealPreset(*id as u32)),
-                            format!(
-                                "{} · {}",
-                                setlist_title(ui, preset.setlist),
-                                slot_label(preset.slot, size)
-                            ),
-                            Control::Library(LibraryControl::RevealPreset(*id as u32)),
-                            false,
-                        ),
-                        None => (
-                            Control::SelectPreset(*id),
-                            format!("{setlist} · {}", slot_label(*id, size)),
-                            Control::PresetMenu(*id),
-                            ui.snapshot.preset_id == Some(*id),
-                        ),
-                    },
+                let (name, control, subtitle, menu, selected) = match kind {
+                    ItemKind::Preset => {
+                        let s = &ui.snapshot;
+                        if let Some(preset) = s.directory.presets.get(usize::from(index)) {
+                            let reveal =
+                                Control::Library(LibraryControl::RevealPreset(u32::from(index)));
+                            (
+                                &preset.title,
+                                reveal,
+                                format!(
+                                    "{} · {}",
+                                    setlist_title(ui, preset.setlist),
+                                    slot_label(preset.slot, size)
+                                ),
+                                reveal,
+                                false,
+                            )
+                        } else {
+                            let preset = &s.presets[usize::from(index)];
+                            (
+                                &preset.title,
+                                Control::SelectPreset(preset.id),
+                                format!("{setlist} · {}", slot_label(preset.id, size)),
+                                Control::PresetMenu(preset.id),
+                                s.playing_slot(preset.id),
+                            )
+                        }
+                    }
                     _ => {
-                        let index = *id as u16;
+                        let entry = &ui.snapshot.media[usize::from(index)];
                         (
+                            &entry.name,
                             Control::Library(LibraryControl::Reveal(index)),
-                            ui.snapshot.media[usize::from(index)]
-                                .folder
-                                .label()
-                                .to_owned(),
+                            entry.folder.label().to_owned(),
                             Control::Library(LibraryControl::MediaMenu(index)),
                             false,
                         )

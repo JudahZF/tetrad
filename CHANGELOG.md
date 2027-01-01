@@ -8,6 +8,7 @@ All notable changes to Tetrad are in this file. The version numbers follow
 ### Changed
 
 - Switching presets within a setlist reuses the Directory listing when it is up to date.
+- Directory search reuses sorted results and lays out only the rows in view.
 
 ### Fixed
 

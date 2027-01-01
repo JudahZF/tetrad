@@ -65,6 +65,9 @@ The Directory marks the playing slot only in its own setlist. Switching presets 
 setlist reuses the listing until it needs a refresh. Tetrad records saved setlist presets in
 Recents at load time. The list refreshes when you open the Directory or view preset Recents.
 
+Search counts matches in all three tabs. It sorts each tab when you open it and reuses the
+order while you scroll. It lays out only the rows in view.
+
 ## Favorites
 
 - In the Directory, open a preset row's ⋮ menu. Tap **Add to Favorites** to add that file
