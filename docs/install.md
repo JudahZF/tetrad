@@ -71,7 +71,7 @@ connection for all steps, so you type a password one time at most.
 
 | Problem | Cause | What to do |
 | --- | --- | --- |
-| The connection closes at once, before a password or key prompt | The unit runs OpenSSH 6.7. It can drop a modern client that sends its first line in one packet. | Add `--proxy` to each command. It sends the first line slowly through `scripts/qc-ssh-proxy.py` (needs `python3`). For plain `ssh`, add `ProxyCommand python3 /path/to/tetrad/scripts/qc-ssh-proxy.py %h %p` to the `Host` entry. |
+| The connection hangs or closes at once, before a password or key prompt | CorOS boots with a kernel packet filter (`zenwall`) that drops `SSH-` banners. On CorOS 4.1.x it checks single incoming packets; on CorOS 4.2.0 it reassembles both directions. | On CorOS 4.1.x before Tetrad's SSH switch is on, add `--proxy` (`scripts/qc-ssh-proxy.py`, needs `python3`), or add `ProxyCommand python3 /path/to/tetrad/scripts/qc-ssh-proxy.py %h %p` to the `Host` entry. On CorOS 4.2.0, `--proxy` does not work; turn on **Settings → Tetrad → SSH** on the unit (Tetrad disables `zenwall` while SSH is on, so plain `ssh` works without `--proxy` on 4.1.x and 4.2.0). |
 | The key is refused, but it is correct | OpenSSH 6.7 does not know `rsa-sha2` signatures. New clients do not send `ssh-rsa` by default. | Use an `ed25519` key, or add `PubkeyAcceptedAlgorithms +ssh-rsa` to the `Host` entry. |
 | `not root; log in as root` | You logged in as a different user. | Use `root@<unit-ip>` or `User root`. |
 | A different ssh option is necessary | | Add `--ssh-opt 'Name=value'` (the script gives it to ssh as `-o Name=value`). You can repeat it. |

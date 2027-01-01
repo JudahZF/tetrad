@@ -84,6 +84,23 @@ byte 0 of each outgoing ring message according to the running firmware profile.
   uses no separate receive router. The 18 new models use the generic parameter
   driver. Their sound and any model-specific setup remain unverified on hardware.
 
+## SSH on CorOS 4.2.0
+
+CorOS boots with a kernel Netfilter hook (`zenwall`) that blocks IPv4 TCP
+streams starting with `SSH-` (C). On CorOS 4.1.x it checked each incoming
+segment on its own, so `scripts/qc-ssh-proxy.py` (one byte per segment) worked.
+CorOS 4.2.0 adds `nf_conntrack`, hooks both inbound and outbound traffic, and
+reassembles the first 4 bytes of each direction, so `sshd`'s own banner is
+dropped and `scripts/qc-ssh-proxy.py` no longer works (C).
+
+When **Settings → Tetrad → SSH** is turned on (and at boot when saved on),
+Tetrad disables `zenwall` through `/dev/zendisplay/fd` (`ioctl 0xe302`) and
+re-enables it (`ioctl 0xe301`) when SSH is turned off (C/O). Plain `ssh` then
+works without a proxy on CorOS 4.1.0, 4.1.1 and 4.2.0. If you previously used
+stock port-57284 SSH without enabling Tetrad's SSH switch, turn
+**Settings → Tetrad → SSH** on once after updating to 4.2.0 (it already detects
+keys in `/root/.ssh/authorized_keys`).
+
 ## Other limits
 
 Tetrad keeps the catalog's replacement order and switch index. It does not infer

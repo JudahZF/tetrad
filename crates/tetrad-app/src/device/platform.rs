@@ -202,11 +202,13 @@ pub trait ServiceBackends {
     type Net: tetrad_services::exec::NetIo;
     type Http: tetrad_services::http::HttpClient;
     type Supplicant: tetrad_services::wifi::SupplicantLink;
+    type SshFirewall: tetrad_services::ssh::SshFirewall;
     fn runner(&mut self) -> &mut Self::Runner;
     fn files(&mut self) -> &mut Self::Files;
     fn net(&mut self) -> &mut Self::Net;
     fn http(&mut self) -> &mut Self::Http;
     fn supplicant(&mut self) -> &mut Self::Supplicant;
+    fn ssh_firewall(&mut self) -> &mut Self::SshFirewall;
 
     /// Every backend at once, for calls that need two (a supplicant event can run a command).
     /// The default lends nothing; the services bridge then reports `Unsupported`.
@@ -232,6 +234,7 @@ pub struct ServiceIo<'a, B: ServiceBackends + ?Sized> {
     pub net: &'a mut B::Net,
     pub http: &'a mut B::Http,
     pub supplicant: &'a mut B::Supplicant,
+    pub ssh_firewall: &'a mut B::SshFirewall,
 }
 
 /// Marker files ZenUI tests at boot.

@@ -102,6 +102,10 @@ a Tetrad build that supports the firmware is uploaded and armed.
 
 - The new root has its own SSH host keys. Your SSH client warns about a changed host key. Add the
   new key to your `known_hosts`.
+- On CorOS 4.2.0, the kernel blocks SSH until **Settings → Tetrad → SSH** is on
+  ([coros-4.2.md](coros-4.2.md#ssh-on-coros-420)). If you previously used stock SSH without
+  Tetrad's SSH switch, turn **Settings → Tetrad → SSH** on once after the update (it detects keys
+  kept in `/root/.ssh/authorized_keys`).
 - Stock CorOS can migrate the library database (`zenui.db`) on first start. Tetrad
   writes only schema 410.1. It can upgrade 300.0 through 300.2 and recognised legacy
   databases from before 201. It leaves unknown or malformed versions alone.

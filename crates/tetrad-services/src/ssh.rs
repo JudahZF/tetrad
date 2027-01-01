@@ -89,10 +89,31 @@ pub enum SshError {
     FileTooLarge(&'static str),
     #[error("command `{0}` failed: {1}")]
     CommandFailed(&'static str, String),
+    #[error("kernel SSH filter update failed: {0}")]
+    Firewall(String),
     #[error(transparent)]
     File(#[from] FileError),
     #[error(transparent)]
     Command(#[from] CommandError),
+}
+
+/// Controls the CorOS kernel `zenwall` IPv4 packet filter (C: CorOS 4.1.0 & 4.2.0).
+///
+/// CorOS boots with `zenwall` enabled, dropping TCP streams starting with `SSH-` (and on 4.2.0
+/// reassembling the first 4 bytes of both inbound and outbound directions via `nf_conntrack`).
+/// Passing `allowed = true` disables `zenwall`; passing `allowed = false` re-enables it.
+pub trait SshFirewall {
+    fn set_ssh_allowed(&mut self, allowed: bool) -> Result<(), String>;
+}
+
+/// No-op [`SshFirewall`] for host tests and platforms without `/dev/zendisplay`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoopFirewall;
+
+impl SshFirewall for NoopFirewall {
+    fn set_ssh_allowed(&mut self, _allowed: bool) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Persisted SSH settings in [`SETTINGS_FILE`].
@@ -741,10 +762,29 @@ pub fn sshd_args(password_auth: bool) -> Vec<String> {
     ]
 }
 
-/// Applies `config`, starting or stopping `sshd` as requested, and persists [`SETTINGS_FILE`].
+/// Loads persisted SSH state at boot/reload and aligns both `sshd` and the kernel `zenwall`
+/// packet filter with the saved `enabled` switch.
+pub fn load_and_reconcile(
+    files: &mut impl Files,
+    runner: &mut impl CommandRunner,
+    firewall: &mut impl SshFirewall,
+) -> Result<SshState, SshError> {
+    let state = load_state(files, runner)?;
+    if state.config.enabled && !state.running {
+        return apply(files, runner, firewall, state.config);
+    }
+    firewall
+        .set_ssh_allowed(state.config.enabled)
+        .map_err(SshError::Firewall)?;
+    Ok(state)
+}
+
+/// Applies `config`, starting or stopping `sshd`, updating the kernel `zenwall` filter to match
+/// `config.enabled`, and persisting [`SETTINGS_FILE`].
 pub fn apply(
     files: &mut impl Files,
     runner: &mut impl CommandRunner,
+    firewall: &mut impl SshFirewall,
     mut config: SshConfig,
 ) -> Result<SshState, SshError> {
     let current = load_state(files, runner)?;
@@ -762,21 +802,42 @@ pub fn apply(
     stop_daemon(files, runner)?;
 
     if config.enabled {
-        sync_authorized_keys(files, runner)?;
-        if config.password_auth {
-            apply_shadow_password(files, runner)?;
+        let start_result = (|| -> Result<(), SshError> {
+            sync_authorized_keys(files, runner)?;
+            if config.password_auth {
+                apply_shadow_password(files, runner)?;
+            }
+            // Generate host keys once if missing on a fresh rootfs; `ssh-keygen -A` is a no-op when
+            // host keys already exist.
+            run_checked(runner, "ssh-keygen", &Command::new(SSH_KEYGEN_BIN, ["-A"]))?;
+            // Open the kernel `zenwall` filter right before launching `sshd` so a filter error
+            // never spawns a daemon, and roll back to closed if `sshd` fails to start.
+            firewall.set_ssh_allowed(true).map_err(SshError::Firewall)?;
+            run_checked(
+                runner,
+                "sshd",
+                &Command::new(SSHD_BIN, sshd_args(config.password_auth)),
+            )?;
+            Ok(())
+        })();
+        if let Err(err) = start_result {
+            let _ = firewall.set_ssh_allowed(false);
+            return Err(err);
         }
-        // Generate host keys once if missing on a fresh rootfs; `ssh-keygen -A` is a no-op when
-        // host keys already exist.
-        run_checked(runner, "ssh-keygen", &Command::new(SSH_KEYGEN_BIN, ["-A"]))?;
-        run_checked(
-            runner,
-            "sshd",
-            &Command::new(SSHD_BIN, sshd_args(config.password_auth)),
-        )?;
+        if let Err(err) = write_config(files, config) {
+            let _ = stop_daemon(files, runner);
+            let _ = firewall.set_ssh_allowed(false);
+            return Err(err);
+        }
+    } else {
+        // Persist `enabled: false` before toggling the kernel filter so a filter error cannot
+        // leave `ssh.json` claiming SSH is enabled after `sshd` has already stopped.
+        write_config(files, config)?;
+        firewall
+            .set_ssh_allowed(false)
+            .map_err(SshError::Firewall)?;
     }
 
-    write_config(files, config)?;
     let mut next = load_state(files, runner)?;
     next.config = config;
     // OpenSSH daemonizes and writes `PidFile` in the forked child a few ms after the parent exits,
@@ -790,6 +851,7 @@ pub fn apply(
 pub fn set_password(
     files: &mut impl Files,
     runner: &mut impl CommandRunner,
+    firewall: &mut impl SshFirewall,
     password: &str,
     random_salt: &[u8; 12],
 ) -> Result<SshState, SshError> {
@@ -802,7 +864,7 @@ pub fn set_password(
     )?;
     let mut config = read_config(files)?;
     config.password_auth = true;
-    apply(files, runner, config)
+    apply(files, runner, firewall, config)
 }
 
 /// Removes the stored password hash, restores `/etc/shadow`, turns off `password_auth`, and
@@ -810,6 +872,7 @@ pub fn set_password(
 pub fn clear_password(
     files: &mut impl Files,
     runner: &mut impl CommandRunner,
+    firewall: &mut impl SshFirewall,
 ) -> Result<SshState, SshError> {
     let previous_hash = read_bounded_checked(files, ROOT_HASH_P4, MAX_SMALL_FILE_BYTES)?
         .and_then(|bytes| String::from_utf8(bytes).ok())
@@ -825,7 +888,7 @@ pub fn clear_password(
     // Persist the cleared `password_auth` before restarting `sshd` so `ssh.json` never keeps
     // `password_auth: true` after `root.hash` is gone if `sshd` fails to start.
     write_config(files, config)?;
-    apply(files, runner, config)
+    apply(files, runner, firewall, config)
 }
 
 #[cfg(test)]
@@ -888,6 +951,22 @@ mod tests {
         );
     }
 
+    #[derive(Default)]
+    struct RecordingFirewall {
+        calls: Vec<bool>,
+        fail_next: Option<String>,
+    }
+
+    impl SshFirewall for RecordingFirewall {
+        fn set_ssh_allowed(&mut self, allowed: bool) -> Result<(), String> {
+            self.calls.push(allowed);
+            if let Some(error) = self.fail_next.take() {
+                return Err(error);
+            }
+            Ok(())
+        }
+    }
+
     #[test]
     fn password_lifecycle_and_sshd_start_stop() {
         let mut files = MemFiles::default();
@@ -896,12 +975,14 @@ mod tests {
             "root:!:19000:0:99999:7:::\ndaemon:*:19000:0:99999:7:::\n",
         );
         let mut runner = ScriptedRunner::default();
+        let mut firewall = RecordingFirewall::default();
 
-        // Cannot enable SSH with no credentials.
+        // Cannot enable SSH with no credentials (must not touch firewall).
         assert_eq!(
             apply(
                 &mut files,
                 &mut runner,
+                &mut firewall,
                 SshConfig {
                     enabled: true,
                     password_auth: false,
@@ -909,16 +990,25 @@ mod tests {
             ),
             Err(SshError::NoCredentials)
         );
+        assert!(firewall.calls.is_empty());
 
-        // Set a password (SSH stays off, hash stored on p4, password_auth turns on).
+        // Set a password (SSH stays off, hash stored on p4, password_auth turns on, zenwall stays on).
         runner.expect_ok("chmod 700 /media/p4/tetrad/ssh");
-        let state = set_password(&mut files, &mut runner, "my-strong-pw", &[3; 12]).unwrap();
+        let state = set_password(
+            &mut files,
+            &mut runner,
+            &mut firewall,
+            "my-strong-pw",
+            &[3; 12],
+        )
+        .unwrap();
         assert!(state.password_set);
         assert!(state.config.password_auth);
         assert!(!state.config.enabled);
         assert!(!state.running);
+        assert_eq!(firewall.calls, vec![false]);
 
-        // Enable SSH with password login: backs up shadow.orig, updates /etc/shadow, starts sshd.
+        // Enable SSH with password login: backs up shadow.orig, updates /etc/shadow, opens zenwall, starts sshd.
         runner.expect_ok("chmod 700 /media/p4/tetrad/ssh");
         runner.expect_ok("/usr/bin/ssh-keygen -A");
         runner.expect_ok(
@@ -930,6 +1020,7 @@ mod tests {
         let state = apply(
             &mut files,
             &mut runner,
+            &mut firewall,
             SshConfig {
                 enabled: true,
                 password_auth: true,
@@ -937,22 +1028,24 @@ mod tests {
         )
         .unwrap();
         assert!(state.config.enabled);
+        assert_eq!(firewall.calls, vec![false, true]);
         assert_eq!(files.get(SHADOW_ORIG_P4).unwrap(), b"!");
         let shadow = String::from_utf8(files.get(SHADOW_PATH).unwrap()).unwrap();
         assert!(shadow.starts_with("root:$6$"));
 
         // Clear password with no keys: restores shadow, turns off SSH and password_auth, waits for
-        // sshd exit after verifying /proc/<pid>/comm.
+        // sshd exit after verifying /proc/<pid>/comm, and re-enables zenwall.
         files.put(PID_FILE, "4321\n");
         files.put("/proc/4321/comm", "sshd\n");
         runner.expect("kill -0 4321", Ok(Output::code(0)));
         runner.expect("kill -0 4321", Ok(Output::code(0)));
         runner.expect_ok("kill 4321");
         runner.expect("kill -0 4321", Ok(Output::code(1)));
-        let state = clear_password(&mut files, &mut runner).unwrap();
+        let state = clear_password(&mut files, &mut runner, &mut firewall).unwrap();
         assert!(!state.password_set);
         assert!(!state.config.password_auth);
         assert!(!state.config.enabled);
+        assert_eq!(firewall.calls, vec![false, true, false]);
         assert_eq!(
             String::from_utf8(files.get(SHADOW_PATH).unwrap()).unwrap(),
             "root:!:19000:0:99999:7:::\ndaemon:*:19000:0:99999:7:::\n"
@@ -970,16 +1063,24 @@ mod tests {
         files.put(PID_FILE, "9999\n");
         files.put("/proc/9999/comm", "unrelated\n");
         let mut runner = ScriptedRunner::default();
+        let mut firewall = RecordingFirewall::default();
 
         runner.expect_ok("chmod 700 /media/p4/tetrad/ssh");
-        let state = set_password(&mut files, &mut runner, "staged-only-pw", &[9; 12]).unwrap();
+        let state = set_password(
+            &mut files,
+            &mut runner,
+            &mut firewall,
+            "staged-only-pw",
+            &[9; 12],
+        )
+        .unwrap();
         assert!(state.password_set);
         assert!(!state.config.enabled);
         assert!(!state.running);
         assert!(files.get(PID_FILE).is_none());
 
         // Clearing password before SSH was ever enabled must leave /etc/shadow untouched.
-        let state = clear_password(&mut files, &mut runner).unwrap();
+        let state = clear_password(&mut files, &mut runner, &mut firewall).unwrap();
         assert!(!state.password_set);
         assert!(!state.config.password_auth);
         assert_eq!(
@@ -999,6 +1100,7 @@ mod tests {
         let disabled = apply(
             &mut files,
             &mut runner,
+            &mut firewall,
             SshConfig {
                 enabled: false,
                 password_auth: true,
@@ -1007,6 +1109,90 @@ mod tests {
         .unwrap();
         assert!(!disabled.config.enabled);
         assert!(!disabled.config.password_auth);
+        assert_eq!(firewall.calls, vec![false, false, false]);
+        assert!(runner.is_done());
+    }
+
+    #[test]
+    fn firewall_fails_closed_on_sshd_error_and_reconciles_on_load() {
+        let mut files = MemFiles::default();
+        let mut blob = Vec::new();
+        blob.extend_from_slice(&11u32.to_be_bytes());
+        blob.extend_from_slice(b"ssh-ed25519");
+        blob.extend_from_slice(&32u32.to_be_bytes());
+        blob.extend_from_slice(&[0x11; 32]);
+        let key = format!("ssh-ed25519 {} user@host\n", STANDARD.encode(&blob));
+        files.put(ROOT_AUTHORIZED_KEYS, key);
+
+        let mut runner = ScriptedRunner::default();
+        let mut firewall = RecordingFirewall::default();
+
+        // Boot with SSH disabled keeps zenwall enabled.
+        let state = load_and_reconcile(&mut files, &mut runner, &mut firewall).unwrap();
+        assert!(!state.config.enabled);
+        assert_eq!(firewall.calls, vec![false]);
+
+        // If the firewall ioctl fails while enabling SSH, sshd is never launched.
+        firewall.calls.clear();
+        firewall.fail_next = Some("ioctl denied".into());
+        runner.expect_ok("/usr/bin/ssh-keygen -A");
+        assert!(matches!(
+            apply(
+                &mut files,
+                &mut runner,
+                &mut firewall,
+                SshConfig {
+                    enabled: true,
+                    password_auth: false,
+                },
+            ),
+            Err(SshError::Firewall(_))
+        ));
+        assert_eq!(firewall.calls, vec![true, false]);
+        assert!(runner.is_done());
+
+        // If sshd fails to start after opening zenwall, zenwall is closed again.
+        firewall.calls.clear();
+        runner.expect_ok("/usr/bin/ssh-keygen -A");
+        runner.expect(
+            "/usr/sbin/sshd -f /dev/null -o Port=22 -o PidFile=/var/run/tetrad-sshd.pid \
+             -o HostKey=/etc/ssh/ssh_host_ed25519_key -o HostKey=/etc/ssh/ssh_host_rsa_key \
+             -o PubkeyAuthentication=yes -o AuthorizedKeysFile=/root/.ssh/authorized_keys \
+             -o UseDNS=no -o PasswordAuthentication=no -o PermitRootLogin=without-password",
+            Ok(Output::code(1)),
+        );
+        assert!(matches!(
+            apply(
+                &mut files,
+                &mut runner,
+                &mut firewall,
+                SshConfig {
+                    enabled: true,
+                    password_auth: false,
+                },
+            ),
+            Err(SshError::CommandFailed("sshd", _))
+        ));
+        assert_eq!(firewall.calls, vec![true, false]);
+        assert!(runner.is_done());
+
+        // Reload while sshd is already running with enabled=true still ensures zenwall is open.
+        firewall.calls.clear();
+        write_config(
+            &mut files,
+            SshConfig {
+                enabled: true,
+                password_auth: false,
+            },
+        )
+        .unwrap();
+        files.put(PID_FILE, "5555\n");
+        files.put("/proc/5555/comm", "sshd\n");
+        runner.expect("kill -0 5555", Ok(Output::code(0)));
+        let state = load_and_reconcile(&mut files, &mut runner, &mut firewall).unwrap();
+        assert!(state.config.enabled);
+        assert!(state.running);
+        assert_eq!(firewall.calls, vec![true]);
         assert!(runner.is_done());
     }
 }

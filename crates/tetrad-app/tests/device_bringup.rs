@@ -241,6 +241,7 @@ struct Services {
     net: ScriptedNet,
     http: ScriptedHttp,
     supplicant: Supplicant,
+    ssh_firewall: tetrad_services::ssh::NoopFirewall,
 }
 
 impl ServiceBackends for Services {
@@ -249,6 +250,7 @@ impl ServiceBackends for Services {
     type Net = ScriptedNet;
     type Http = ScriptedHttp;
     type Supplicant = Supplicant;
+    type SshFirewall = tetrad_services::ssh::NoopFirewall;
     fn runner(&mut self) -> &mut ScriptedRunner {
         &mut self.runner
     }
@@ -264,6 +266,9 @@ impl ServiceBackends for Services {
     fn supplicant(&mut self) -> &mut Supplicant {
         &mut self.supplicant
     }
+    fn ssh_firewall(&mut self) -> &mut tetrad_services::ssh::NoopFirewall {
+        &mut self.ssh_firewall
+    }
     fn lend(&mut self) -> Option<ServiceIo<'_, Self>> {
         Some(ServiceIo {
             runner: &mut self.runner,
@@ -271,6 +276,7 @@ impl ServiceBackends for Services {
             net: &mut self.net,
             http: &mut self.http,
             supplicant: &mut self.supplicant,
+            ssh_firewall: &mut self.ssh_firewall,
         })
     }
 }
@@ -507,6 +513,7 @@ impl Bench {
                 net: ScriptedNet::default(),
                 http: ScriptedHttp::default(),
                 supplicant: Supplicant(self.log.clone()),
+                ssh_firewall: tetrad_services::ssh::NoopFirewall,
             },
             media: self.root.join("media"),
             rings: Mem::new(MESSAGE_MEMORY_BYTES),
