@@ -293,7 +293,8 @@ Controls in Custom Mode** is off.
 - An Up or Down press that the Looper or scene dialog takes cannot step to another preset
   or bank when you release it after closing the view.
 - If you hold a Looper footswitch and close the Looper, releasing it still ends the
-  Looper button press.
+  Looper button press. If a running program took the previous release, the next press
+  in the Looper ends the old action first.
 - MIDI CC#35 to 42 press switches A to H of the current page, as in the other modes.
 
 ## Up and Down switches

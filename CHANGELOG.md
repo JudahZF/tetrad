@@ -16,6 +16,8 @@ All notable changes to Tetrad are in this file. The version numbers follow
   the Looper or the bank overlay. Closing the scene dialog or Looper while holding Up or
   Down no longer causes a step when you release it
   ([docs/footswitch-modes.md](docs/footswitch-modes.md#bank-up-and-the-other-switches)).
+- If a program takes a Down release, pressing Down in the Looper now clears the old press.
+  The next Tap no longer changes modes.
 - The Directory now marks the playing preset in its own setlist. The ⋮ menu on a row adds
   or removes that row's preset from [Favorites](docs/presets.md#favorites), even if the same
   slot is playing in another setlist.

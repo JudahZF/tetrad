@@ -467,53 +467,50 @@ impl Input {
         let looper_press = self.looper_down & stomp.mask() != 0;
         self.looper_down &= !stomp.mask();
         if (pressed && looper_takes(state, switch)) || (!pressed && looper_press) {
+            let mut effects = Vec::new();
             if pressed {
+                // A program may have consumed the previous release. End that press before
+                // the Looper takes this one, without firing a tap or a chord.
+                if let Some(release) = self.retire_press(switch, state) {
+                    effects = self.apply(release, state);
+                }
                 self.looper_down |= stomp.mask();
             }
-            match switch.letter() {
-                Some(letter) => {
-                    use tetrad_midi::LooperButton as B;
-                    // A stored value is a button number; 8 and above select Duplicate (tile 0).
-                    let button = match state.settings.settings().looper.stomp_assignments()
-                        [usize::from(letter)]
-                    {
-                        0 => B::RecordOverdub,
-                        1 => B::PlayStop,
-                        2 => B::Undo,
-                        4 => B::OneShot,
-                        5 => B::HalfSpeed,
-                        6 => B::PunchIn,
-                        7 => B::Reverse,
-                        _ => B::Duplicate,
-                    };
-                    return Ok(vec![
-                        Effect::Action(Action::LooperTile { button, pressed }),
-                        Effect::UiInput(UiInput::View(InputEvent::Footswitch {
-                            switch: view_switch(switch).expect("letter switch"),
-                            pressed,
-                        })),
-                    ]);
-                }
-                None => return Ok(Vec::new()),
+            if let Some(letter) = switch.letter() {
+                use tetrad_midi::LooperButton as B;
+                // A stored value is a button number; 8 and above select Duplicate (tile 0).
+                let button = match state.settings.settings().looper.stomp_assignments()
+                    [usize::from(letter)]
+                {
+                    0 => B::RecordOverdub,
+                    1 => B::PlayStop,
+                    2 => B::Undo,
+                    4 => B::OneShot,
+                    5 => B::HalfSpeed,
+                    6 => B::PunchIn,
+                    7 => B::Reverse,
+                    _ => B::Duplicate,
+                };
+                effects.extend([
+                    Effect::Action(Action::LooperTile { button, pressed }),
+                    Effect::UiInput(UiInput::View(InputEvent::Footswitch {
+                        switch: view_switch(switch).expect("letter switch"),
+                        pressed,
+                    })),
+                ]);
             }
+            return Ok(effects);
         }
         let custom = state.performance.footswitch.custom_owns(switch);
         if pressed && custom {
             self.custom_down |= stomp.mask();
         } else if !pressed && self.custom_down & stomp.mask() != 0 {
-            self.custom_down &= !stomp.mask();
             if !custom {
-                // A quiet release (an overlay choice) owed by the dropped release goes too, and
-                // so does the release of the press, which ended with the mode.
-                self.chord.settle(switch);
-                self.owed[usize::from(switch.logical())] = None;
-                state.performance.held &= !stomp.mask();
-                self.long &= !stomp.mask();
-                if self.hold.is_some_and(|hold| hold.switch == switch) {
-                    self.hold = None;
-                }
+                // The Custom action already ended with its mode.
+                self.retire_press(switch, state);
                 return Ok(view(false).into_iter().collect());
             }
+            self.custom_down &= !stomp.mask();
         }
         let mut effects = if pressed {
             state.performance.held |= stomp.mask();
@@ -525,6 +522,20 @@ impl Input {
         // tetrad-ui lights its tiles from the raw edge; tetrad-core above owns the meaning.
         effects.extend(view(pressed));
         Ok(effects)
+    }
+
+    /// Clear a press that missed its normal release. The caller ends any action still running.
+    fn retire_press(&mut self, switch: Footswitch, state: &mut State) -> Option<FootswitchAction> {
+        let bit = switch.physical().mask();
+        state.performance.held &= !bit;
+        self.assigned &= !bit;
+        self.custom_down &= !bit;
+        self.long &= !bit;
+        self.chord.settle(switch);
+        if self.hold.is_some_and(|hold| hold.switch == switch) {
+            self.hold = None;
+        }
+        self.owed[usize::from(switch.logical())].take()
     }
 
     fn press(&mut self, switch: Footswitch, state: &mut State, now: Duration) -> Vec<Effect> {

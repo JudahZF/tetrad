@@ -1131,11 +1131,40 @@ fn a_looper_press_releases_its_tile_after_a_lost_release() {
     let (mut input, mut state) = (Input::new(), qc(FootswitchMode::Stomp));
     stomp(&mut input, &mut state, A, 1);
     (state.screen, state.looper_view) = (Screen::Looper, true);
-    for value in [1, 0] {
-        let tile = Action::LooperTile {
-            button: tetrad_midi::LooperButton::Duplicate,
-            pressed: value != 0,
-        };
-        assert_eq!(actions(&stomp(&mut input, &mut state, A, value)), [&tile]);
-    }
+    let tile = |pressed| Action::LooperTile {
+        button: tetrad_midi::LooperButton::Duplicate,
+        pressed,
+    };
+    let end = Action::CustomSlot {
+        slot: 0,
+        pressed: false,
+        origin: Origin::Footswitch,
+    };
+    assert_eq!(
+        actions(&stomp(&mut input, &mut state, A, 1)),
+        [&end, &tile(true)]
+    );
+    state.screen = Screen::Grid;
+    assert_eq!(
+        actions(&stomp(&mut input, &mut state, A, 0)),
+        [&tile(false)]
+    );
+    assert_eq!(state.performance.held, 0);
+    assert_eq!(input.custom_down(), 0);
+}
+
+#[test]
+fn a_replacement_down_press_in_the_looper_cannot_chord_with_tempo() {
+    let (mut input, mut state) = (Input::new(), qc(FootswitchMode::Scene));
+    state.performance.footswitch.gig_view_access = false;
+    stomp(&mut input, &mut state, DOWN, 1);
+    // A running program consumed the release. The Looper gets the next press.
+    (state.screen, state.looper_view) = (Screen::Looper, true);
+    stomp(&mut input, &mut state, DOWN, 1);
+    assert_eq!(input.hold_deadline(), None);
+    state.screen = Screen::Grid;
+    stomp(&mut input, &mut state, DOWN, 0);
+    let tempo = stomp(&mut input, &mut state, TEMPO, 1);
+    assert!(!tempo.contains(&Effect::Action(Action::CycleMode)));
+    assert_eq!(state.performance.held, 1 << TEMPO);
 }
