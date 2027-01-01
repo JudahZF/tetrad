@@ -1251,12 +1251,44 @@ impl Workers {
 /// The extensions worker's curl body scratch, apart from the services worker's.
 const EXTENSION_HTTP_SCRATCH: &str = "/tmp/tetrad-extension-http";
 
+/// Controls the CorOS kernel `zenwall` IPv4 packet filter via `/dev/zendisplay/fd` (C).
+#[derive(Default)]
+pub struct LinuxSshFirewall;
+
+impl tetrad_services::ssh::SshFirewall for LinuxSshFirewall {
+    fn set_ssh_allowed(&mut self, allowed: bool) -> Result<(), String> {
+        let control = match tetrad_sys::display::DisplayControl::open(Path::new(
+            tetrad_sys::paths::ZENDISPLAY_CONTROL,
+        )) {
+            Ok(control) => control,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                tetrad_sys::display::DisplayControl::open(Path::new(
+                    tetrad_sys::paths::ZENDISPLAY_DEVICE,
+                ))
+                .map_err(|fallback| {
+                    format!("{}: {fallback}", tetrad_sys::paths::ZENDISPLAY_DEVICE)
+                })?
+            }
+            Err(error) => {
+                return Err(format!(
+                    "{}: {error}",
+                    tetrad_sys::paths::ZENDISPLAY_CONTROL
+                ));
+            }
+        };
+        control
+            .apply(tetrad_sys::display::ControlCommand::SetZenwall(!allowed))
+            .map_err(|error| format!("zendisplay zenwall ioctl: {error}"))
+    }
+}
+
 pub struct LinuxServices {
     runner: SystemRunner,
     files: SystemFiles,
     net: SystemNet,
     http: CurlHttp<SystemRunner, SystemFiles>,
     supplicant: LinuxSupplicant,
+    ssh_firewall: LinuxSshFirewall,
     workers: Workers,
 }
 
@@ -1272,6 +1304,7 @@ impl LinuxServices {
                 scratch: PathBuf::from(HTTP_SCRATCH),
             },
             supplicant: LinuxSupplicant::default(),
+            ssh_firewall: LinuxSshFirewall,
             workers: Workers::default(),
         }
     }
@@ -1283,6 +1316,7 @@ impl ServiceBackends for LinuxServices {
     type Net = SystemNet;
     type Http = CurlHttp<SystemRunner, SystemFiles>;
     type Supplicant = LinuxSupplicant;
+    type SshFirewall = LinuxSshFirewall;
     fn runner(&mut self) -> &mut SystemRunner {
         &mut self.runner
     }
@@ -1298,6 +1332,9 @@ impl ServiceBackends for LinuxServices {
     fn supplicant(&mut self) -> &mut LinuxSupplicant {
         &mut self.supplicant
     }
+    fn ssh_firewall(&mut self) -> &mut LinuxSshFirewall {
+        &mut self.ssh_firewall
+    }
 
     fn lend(&mut self) -> Option<ServiceIo<'_, Self>> {
         Some(ServiceIo {
@@ -1306,6 +1343,7 @@ impl ServiceBackends for LinuxServices {
             net: &mut self.net,
             http: &mut self.http,
             supplicant: &mut self.supplicant,
+            ssh_firewall: &mut self.ssh_firewall,
         })
     }
 

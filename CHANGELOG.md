@@ -12,6 +12,11 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Fixed
 
+- Turning **Settings → Tetrad → SSH** on now disables CorOS's kernel `zenwall` SSH filter (and
+  turns it back on when SSH is turned off). This fixes SSH hanging on CorOS 4.2.0, where the
+  kernel reassembles and drops `SSH-` streams in both directions, and removes the need for
+  `scripts/qc-ssh-proxy.py` while Tetrad's SSH is enabled
+  ([docs/coros-4.2.md](docs/coros-4.2.md#ssh-on-coros-420)).
 - A momentary bypass now ends on release even if you open **Copy Scene**, **Swap Scene**,
   the Looper or the bank overlay. Closing the scene dialog or Looper while holding Up or
   Down no longer causes a step when you release it

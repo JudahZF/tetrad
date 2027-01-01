@@ -63,12 +63,25 @@ impl SupplicantLink for Link {
 }
 
 #[derive(Default)]
+struct RecordingFirewall {
+    calls: Vec<bool>,
+}
+
+impl tetrad_services::ssh::SshFirewall for RecordingFirewall {
+    fn set_ssh_allowed(&mut self, allowed: bool) -> Result<(), String> {
+        self.calls.push(allowed);
+        Ok(())
+    }
+}
+
+#[derive(Default)]
 struct Backends {
     runner: ScriptedRunner,
     files: MemFiles,
     net: ScriptedNet,
     http: ScriptedHttp,
     link: Link,
+    ssh_firewall: RecordingFirewall,
 }
 
 impl ServiceBackends for Backends {
@@ -77,6 +90,7 @@ impl ServiceBackends for Backends {
     type Net = ScriptedNet;
     type Http = ScriptedHttp;
     type Supplicant = Link;
+    type SshFirewall = RecordingFirewall;
     fn runner(&mut self) -> &mut ScriptedRunner {
         &mut self.runner
     }
@@ -92,6 +106,9 @@ impl ServiceBackends for Backends {
     fn supplicant(&mut self) -> &mut Link {
         &mut self.link
     }
+    fn ssh_firewall(&mut self) -> &mut RecordingFirewall {
+        &mut self.ssh_firewall
+    }
     fn lend(&mut self) -> Option<ServiceIo<'_, Self>> {
         Some(ServiceIo {
             runner: &mut self.runner,
@@ -99,6 +116,7 @@ impl ServiceBackends for Backends {
             net: &mut self.net,
             http: &mut self.http,
             supplicant: &mut self.link,
+            ssh_firewall: &mut self.ssh_firewall,
         })
     }
 }
@@ -7057,4 +7075,67 @@ fn the_update_channel_is_saved_and_follows_the_check() {
             .on_ui(&mut b, nightly, &mut settings, ms(7))
             .is_err()
     );
+}
+
+#[test]
+fn ssh_job_toggles_kernel_firewall_with_ssh_switch() {
+    use tetrad_app::device::services::SshJob;
+    use tetrad_services::ssh::{ROOT_AUTHORIZED_KEYS, SshConfig};
+
+    let mut b = Backends::default();
+    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJC test@host\n";
+    b.files.put(ROOT_AUTHORIZED_KEYS, key);
+
+    // Boot load with SSH disabled keeps the kernel filter closed.
+    let notice = run_job(&mut b, ServiceJob::Ssh(SshJob::Load));
+    match notice {
+        ServiceNotice::Ssh(ssh) => {
+            assert_eq!(ssh.error, None);
+            assert!(!ssh.state.unwrap().config.enabled);
+        }
+        other => panic!("unexpected notice: {other:?}"),
+    }
+    assert_eq!(b.ssh_firewall.calls, vec![false]);
+
+    // Enabling SSH opens the kernel filter and starts sshd.
+    b.runner.expect_ok("/usr/bin/ssh-keygen -A");
+    b.runner.expect_ok(
+        "/usr/sbin/sshd -f /dev/null -o Port=22 -o PidFile=/var/run/tetrad-sshd.pid \
+         -o HostKey=/etc/ssh/ssh_host_ed25519_key -o HostKey=/etc/ssh/ssh_host_rsa_key \
+         -o PubkeyAuthentication=yes -o AuthorizedKeysFile=/root/.ssh/authorized_keys \
+         -o UseDNS=no -o PasswordAuthentication=no -o PermitRootLogin=without-password",
+    );
+    let notice = run_job(
+        &mut b,
+        ServiceJob::Ssh(SshJob::Apply(SshConfig {
+            enabled: true,
+            password_auth: false,
+        })),
+    );
+    match notice {
+        ServiceNotice::Ssh(ssh) => {
+            assert_eq!(ssh.error, None);
+            assert!(ssh.state.unwrap().config.enabled);
+        }
+        other => panic!("unexpected notice: {other:?}"),
+    }
+    assert_eq!(b.ssh_firewall.calls, vec![false, true]);
+
+    // Disabling SSH stops sshd and re-enables the kernel filter.
+    let notice = run_job(
+        &mut b,
+        ServiceJob::Ssh(SshJob::Apply(SshConfig {
+            enabled: false,
+            password_auth: false,
+        })),
+    );
+    match notice {
+        ServiceNotice::Ssh(ssh) => {
+            assert_eq!(ssh.error, None);
+            assert!(!ssh.state.unwrap().config.enabled);
+        }
+        other => panic!("unexpected notice: {other:?}"),
+    }
+    assert_eq!(b.ssh_firewall.calls, vec![false, true, false]);
+    assert!(b.runner.is_done());
 }

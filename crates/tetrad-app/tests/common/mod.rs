@@ -824,6 +824,7 @@ pub struct Services {
     net: SimNet,
     http: SimHttp,
     supplicant: SimSupplicant,
+    ssh_firewall: tetrad_services::ssh::NoopFirewall,
     worker: Rc<Cell<bool>>,
 }
 
@@ -833,6 +834,7 @@ impl ServiceBackends for Services {
     type Net = SimNet;
     type Http = SimHttp;
     type Supplicant = SimSupplicant;
+    type SshFirewall = tetrad_services::ssh::NoopFirewall;
     fn runner(&mut self) -> &mut SimRunner {
         &mut self.runner
     }
@@ -848,6 +850,9 @@ impl ServiceBackends for Services {
     fn supplicant(&mut self) -> &mut SimSupplicant {
         &mut self.supplicant
     }
+    fn ssh_firewall(&mut self) -> &mut tetrad_services::ssh::NoopFirewall {
+        &mut self.ssh_firewall
+    }
     fn lend(&mut self) -> Option<ServiceIo<'_, Self>> {
         Some(ServiceIo {
             runner: &mut self.runner,
@@ -855,6 +860,7 @@ impl ServiceBackends for Services {
             net: &mut self.net,
             http: &mut self.http,
             supplicant: &mut self.supplicant,
+            ssh_firewall: &mut self.ssh_firewall,
         })
     }
     /// Inline by default; with [`Sim::worker`] set a job stays running until the test queues
@@ -1077,6 +1083,7 @@ impl Sim {
                     cloud: cloud.clone(),
                 },
                 supplicant: SimSupplicant(cloud.clone()),
+                ssh_firewall: tetrad_services::ssh::NoopFirewall,
                 worker: worker.clone(),
             },
             cloud,

@@ -78,32 +78,24 @@ pub fn run_job(backends: &mut impl ServiceBackends, job: ServiceJob) -> ServiceN
 
 fn run_ssh<B: ServiceBackends + ?Sized>(io: ServiceIo<'_, B>, job: SshJob) -> SshNotice {
     let outcome = match job {
-        SshJob::Load => match ssh::load_state(io.files, io.runner) {
-            Ok(state) if state.config.enabled && !state.running => {
-                match ssh::apply(io.files, io.runner, state.config) {
-                    Ok(applied) => Ok(applied),
-                    Err(e) => {
-                        let observed = ssh::load_state(io.files, io.runner).ok().or(Some(state));
-                        return SshNotice {
-                            state: observed,
-                            error: Some(e.to_string()),
-                        };
-                    }
-                }
-            }
-            other => other.map_err(|e| e.to_string()),
-        },
-        SshJob::Apply(config) => ssh::apply(io.files, io.runner, config).map_err(|e| e.to_string()),
+        SshJob::Load => {
+            ssh::load_and_reconcile(io.files, io.runner, io.ssh_firewall).map_err(|e| e.to_string())
+        }
+        SshJob::Apply(config) => {
+            ssh::apply(io.files, io.runner, io.ssh_firewall, config).map_err(|e| e.to_string())
+        }
         SshJob::SetPassword(secret) => match std::str::from_utf8(secret.expose()) {
             Ok(password) => match ssh_random_salt(io.files) {
-                Ok(salt) => ssh::set_password(io.files, io.runner, password, &salt)
-                    .map_err(|e| e.to_string()),
+                Ok(salt) => {
+                    ssh::set_password(io.files, io.runner, io.ssh_firewall, password, &salt)
+                        .map_err(|e| e.to_string())
+                }
                 Err(error) => Err(error),
             },
             Err(_) => Err("password is not UTF-8".to_owned()),
         },
         SshJob::ClearPassword => {
-            ssh::clear_password(io.files, io.runner).map_err(|e| e.to_string())
+            ssh::clear_password(io.files, io.runner, io.ssh_firewall).map_err(|e| e.to_string())
         }
     };
     match outcome {

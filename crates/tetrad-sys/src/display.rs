@@ -15,8 +15,21 @@ const ENABLE: libc::c_ulong = 0xe203;
 const DISABLE: libc::c_ulong = 0xe204;
 const RESET: libc::c_ulong = 0xe205;
 const SET_BRIGHTNESS: libc::c_ulong = 0x4004_e206;
+/// Stock kernel `zenwall` IPv4 packet filter toggle on `zendisplay_ioctl` (C: CorOS 4.1.0 & 4.2.0).
+const ENABLE_ZENWALL: libc::c_ulong = 0xe301;
+const DISABLE_ZENWALL: libc::c_ulong = 0xe302;
+const ZENWALL_ENABLE_MAGIC: u32 = 0x1234_5678;
+const ZENWALL_DISABLE_MAGIC: u32 = 0x8765_4321;
 const GET_VARIABLE_INFO: libc::c_ulong = 0x4600;
 const GET_FIXED_INFO: libc::c_ulong = 0x4602;
+
+fn zenwall_ioctl_args(enabled: bool) -> (libc::c_ulong, u32) {
+    if enabled {
+        (ENABLE_ZENWALL, ZENWALL_ENABLE_MAGIC)
+    } else {
+        (DISABLE_ZENWALL, ZENWALL_DISABLE_MAGIC)
+    }
+}
 
 /// Stock accepts an unsigned comparison of the integer against 100 (VA 0x193c8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +47,8 @@ pub enum ControlCommand {
     Disable,
     Reset,
     SetBrightness(Brightness),
+    /// Enables (`true`) or disables (`false`) the stock kernel `zenwall` IPv4 packet filter (C).
+    SetZenwall(bool),
 }
 
 /// Owns only the custom control descriptor, not a pixel framebuffer or touch node.
@@ -69,12 +84,21 @@ impl DisplayControl {
                 // `value` is initialized and lives through the call; the owned descriptor stays open.
                 unsafe { libc::ioctl(self.file.as_raw_fd(), SET_BRIGHTNESS, &value) }
             }
+            ControlCommand::SetZenwall(enabled) => {
+                let (request, value) = zenwall_ioctl_args(enabled);
+                // SAFETY: `zendisplay_ioctl` copies one 32-bit unsigned word from user space for
+                // `0xe301` (`0x1234_5678` enables) and `0xe302` (`0x8765_4321` disables) (C).
+                // `value` is initialized and lives through the call; the owned descriptor stays open.
+                unsafe { libc::ioctl(self.file.as_raw_fd(), request, &value) }
+            }
             command => {
                 let request = match command {
                     ControlCommand::Enable => ENABLE,   // VA 0x19350.
                     ControlCommand::Disable => DISABLE, // VA 0x19378.
                     ControlCommand::Reset => RESET,     // VA 0x193a0.
-                    ControlCommand::SetBrightness(_) => unreachable!(),
+                    ControlCommand::SetBrightness(_) | ControlCommand::SetZenwall(_) => {
+                        unreachable!()
+                    }
                 };
                 // SAFETY: These recovered requests take a zero scalar, not a pointer. The descriptor
                 // is owned and stays open for the call. No framebuffer request is sent to this node.
@@ -926,6 +950,8 @@ mod tests {
         assert!(Brightness::new(0).is_some());
         assert!(Brightness::new(100).is_some());
         assert!(Brightness::new(101).is_none());
+        assert_eq!(zenwall_ioctl_args(true), (0xe301, 0x1234_5678));
+        assert_eq!(zenwall_ioctl_args(false), (0xe302, 0x8765_4321));
     }
 
     /// The boot selector draws over the splash and gives it back: save, present, restore

@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""SSH ProxyCommand for the Quad Cortex.
+"""SSH ProxyCommand for CorOS 4.1.x on the Quad Cortex.
 
-The QC's OpenSSH 6.7p1 drops connections when a modern client sends its
-identification banner in one write. This proxy sends the client's first line
-one byte per TCP segment, then relays both directions unchanged.
+CorOS boots with a kernel Netfilter hook (`zenwall`) that drops IPv4 TCP traffic
+starting with `SSH-`. On CorOS 4.1.x the hook inspects each incoming segment on
+its own, so sending the client's first line one byte per TCP segment bypasses it.
+
+On CorOS 4.2.0, `zenwall` tracks both directions with `nf_conntrack` and
+reassembles the first 4 bytes, so this proxy does not work on 4.2.0. Turn on
+Settings → Tetrad → SSH on the unit instead: Tetrad disables `zenwall` while
+SSH is enabled, so plain `ssh` works without a proxy on 4.1.x and 4.2.0.
 
 Part of Tetrad: scripts/qc-ssh-proxy.py. `scripts/install.sh --proxy` uses it
-(docs/install.md, "SSH problems"). For plain ssh, in ~/.ssh/config:
+(docs/install.md, "SSH problems"). For plain ssh on 4.1.x, in ~/.ssh/config:
     Host qc
         HostName <unit-ip>
         Port <port>
