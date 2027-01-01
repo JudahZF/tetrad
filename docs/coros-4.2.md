@@ -98,8 +98,9 @@ Tetrad disables `zenwall` through `/dev/zendisplay/fd` (`ioctl 0xe302`) and
 re-enables it (`ioctl 0xe301`) when SSH is turned off (C/O). Plain `ssh` then
 works without a proxy on CorOS 4.1.0, 4.1.1 and 4.2.0. If you previously used
 stock port-57284 SSH without enabling Tetrad's SSH switch, turn
-**Settings → Tetrad → SSH** on once after updating to 4.2.0 (it already detects
-keys in `/root/.ssh/authorized_keys`).
+**Settings → Tetrad → SSH** on once after updating to 4.2.0 (it detects plain
+keys in `/root/.ssh/authorized_keys`; if your keys use leading OpenSSH options
+and no keys appear, set a password on that page first).
 
 ## Other limits
 

@@ -831,11 +831,12 @@ pub fn apply(
         }
     } else {
         // Persist `enabled: false` before toggling the kernel filter so a filter error cannot
-        // leave `ssh.json` claiming SSH is enabled after `sshd` has already stopped.
-        write_config(files, config)?;
-        firewall
-            .set_ssh_allowed(false)
-            .map_err(SshError::Firewall)?;
+        // leave `ssh.json` claiming SSH is enabled after `sshd` has already stopped; still
+        // re-enable the filter if saving fails so the unit fails closed.
+        let save = write_config(files, config);
+        let filter = firewall.set_ssh_allowed(false).map_err(SshError::Firewall);
+        save?;
+        filter?;
     }
 
     let mut next = load_state(files, runner)?;
