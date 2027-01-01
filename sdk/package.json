@@ -1,0 +1,27 @@
+{
+  "name": "@tetrad/extensions",
+  "version": "2.0.0",
+  "description": "Types and helpers for Tetrad extensions (extension API 10)",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./manifest.schema.json": "./generated/manifest.schema.json",
+    "./protocol": { "types": "./generated/protocol.d.ts" },
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "generated"
+  ],
+  "scripts": {
+    "test": "tsc -p test"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}

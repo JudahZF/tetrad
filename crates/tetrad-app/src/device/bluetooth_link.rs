@@ -2,7 +2,9 @@
 //! Bluetooth. A message is the USB link's format (`tetrad_usb::encode`: a JSON header, then a
 //! body). The app gives the Bluetooth PIN once per pairing (`auth`); after that its requests
 //! reach the same handlers as the Remote page's, and `extension` reaches an extension's
-//! `ctx.ble.onMessage`.
+//! Bluetooth request handler. Live presets require explicit protocol negotiation.
+
+mod preset;
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -20,7 +22,7 @@ use super::{Device, Subsystem};
 /// goes back to the app and not to the Remote page.
 pub const LINK_CALL: u64 = 1 << 63;
 /// The link's own protocol level, in `hello`.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 /// Wrong PINs before the unit makes a new one, as for Remote.
 const MAX_WRONG_PINS: u8 = 10;
 /// After a wrong PIN, the next try waits this long.
@@ -36,7 +38,23 @@ struct LinkRequest {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "kebab-case")]
 enum Op {
-    Hello,
+    Hello {
+        #[serde(rename = "presetProtocol")]
+        preset_protocol: Option<u32>,
+    },
+    Preset,
+    PresetEdit {
+        #[serde(rename = "loadId")]
+        load_id: u64,
+        edit: Json,
+    },
+    PresetSave {
+        #[serde(rename = "loadId")]
+        load_id: u64,
+    },
+    Blocks {
+        cursor: Option<u32>,
+    },
     Auth {
         pin: String,
     },
@@ -99,6 +117,8 @@ pub struct LinkState {
     pending: HashMap<u64, u64>,
     /// The next call ID; never reused, so an old answer cannot take a new request's place.
     next_call: u64,
+    /// Reset with the encrypted connection. Reading a preset starts its change feed.
+    presets: preset::Session,
 }
 
 impl LinkState {
@@ -109,6 +129,7 @@ impl LinkState {
         self.listening = false;
         self.connection = None;
         self.pending.clear();
+        self.presets = preset::Session::default();
     }
 
     /// A wrong PIN: wait, and after [`MAX_WRONG_PINS`] the PIN is no longer good.
@@ -203,12 +224,15 @@ impl<P: Platform> Device<P> {
         now: Duration,
     ) -> Option<Vec<u8>> {
         match op {
-            Op::Hello => {
+            Op::Hello { preset_protocol } => {
+                let selected = preset_protocol.filter(|&version| version == preset::VERSION);
+                self.bridges.bluetooth.link.presets = preset::Session::new(selected.is_some());
                 let bluetooth = &self.bridges.bluetooth;
                 let header = json!({
                     "reply": "hello",
                     "tetrad": env!("CARGO_PKG_VERSION"),
                     "protocol": PROTOCOL,
+                    "presetProtocol": selected,
                     "name": bluetooth.view().name,
                     "authorized": bluetooth.link.authorized,
                 });
@@ -242,7 +266,13 @@ impl<P: Platform> Device<P> {
             _ => {}
         }
         let request = match op {
-            Op::Hello | Op::Auth { .. } => unreachable!("answered above"),
+            Op::Hello { .. } | Op::Auth { .. } => unreachable!("answered above"),
+            Op::Preset | Op::PresetEdit { .. } | Op::PresetSave { .. } | Op::Blocks { .. } => {
+                return Some(match self.link_preset_request(op) {
+                    Ok(answer) => reply(id, answer, &[]),
+                    Err(reason) => error(id, reason),
+                });
+            }
             Op::Extension { extension, message } => {
                 return self.link_extension(id, call, &extension, message);
             }
@@ -294,7 +324,7 @@ impl<P: Platform> Device<P> {
             .map(|answer| remote_reply(id, &answer))
     }
 
-    /// The `extension` request: the extension's `ctx.ble.onMessage` answers it later.
+    /// The extension answers a Bluetooth request asynchronously.
     fn link_extension(
         &mut self,
         id: u64,
@@ -338,7 +368,7 @@ impl<P: Platform> Device<P> {
         self.link_send(remote_reply(id, &answer));
     }
 
-    /// `scope.ble.notify`: a value pushed to the app.
+    /// `ble.notify` sends a value pushed to the app.
     pub(super) fn link_event(&mut self, extension: String, value: Json) {
         let header = json!({ "event": "extension", "extension": extension, "value": value });
         self.link_send(tetrad_usb::encode(&header, &[]));

@@ -38,6 +38,7 @@ impl Harness {
                 version: "1.0.0".into(),
             },
             config: json!({"channel": 2}),
+            targets: vec![],
         });
         harness
     }
@@ -83,17 +84,20 @@ fn quick() -> Limits {
     }
 }
 
+/// Reserves its configured channel and sets the first parameter it finds to each CC value.
 const MAPPER: &str = r#"
 export default {
-  activate(ctx) {
-    ctx.midi.reserveChannel(ctx.config.channel);
-    ctx.commands.register("reset", async (scope) => { await scope.storage.delete("x"); });
-    ctx.midi.onMessage(async (message, scope) => {
-      if (message.kind !== "cc") return;
-      const target = { site: "slot", row: 0, column: 1, model: 7, control: { kind: "parameter", index: 3 } };
-      const result = await scope.controls.set(target, message.value / 127);
-      ctx.log("applied", result);
-    });
+  commands: { reset: { label: "Reset", async run({ storage }) { await storage.delete("x"); } } },
+  setup({ settings, midi }) {
+    midi.reserveChannel(settings.channel);
+  },
+  on: {
+    async midiMessage({ event, controls, log }) {
+      if (event.kind !== "cc") return;
+      const [parameter] = await controls.parameters({ limit: 1 });
+      await parameter.setNormalized(event.value / 127);
+      log("applied", parameter.block, parameter.name);
+    },
   },
 };
 "#;
@@ -117,6 +121,26 @@ fn midi_event_becomes_a_scoped_host_call() {
             },
         },
     });
+    // The parameter list is a read of the loaded preset in the event's scope.
+    let RunnerMessage::Request {
+        id,
+        scope,
+        method,
+        params,
+    } = h.next()
+    else {
+        panic!("no request")
+    };
+    assert_eq!((scope, method.as_str()), (Some(9), "controls.list"));
+    assert_eq!(params["limit"], json!(1));
+    h.send(&HostMessage::Response {
+        id,
+        result: CallResult::Ok(json!([{
+            "site": "slot", "row": 0, "column": 1, "model": 7, "name": "Plexi", "bypassed": false,
+            "parameters": [{ "index": 3, "name": "Gain", "value": 0.25 }],
+        }])),
+    });
+    // Its write names the site, the model and the control it was read from.
     let RunnerMessage::Request {
         id,
         scope,
@@ -127,17 +151,21 @@ fn midi_event_becomes_a_scoped_host_call() {
         panic!("no request")
     };
     assert_eq!((scope, method.as_str()), (Some(9), "controls.set"));
+    assert_eq!(
+        params["binding"],
+        json!({ "site": "slot", "row": 0, "column": 1, "model": 7,
+                "control": { "kind": "parameter", "index": 3 } })
+    );
     assert_eq!(params["value"].as_f64(), Some(1.0));
-    assert_eq!(params["binding"]["control"]["index"], json!(3));
 
     h.send(&HostMessage::Response {
         id,
-        result: CallResult::Ok(json!({"applied": true})),
+        result: CallResult::Ok(json!(null)),
     });
     let RunnerMessage::Log { text, .. } = h.recv() else {
         panic!("no log")
     };
-    assert_eq!(text, r#"applied {"applied":true}"#);
+    assert_eq!(text, "applied Plexi Gain");
     assert_eq!(
         h.next(),
         RunnerMessage::Done {
@@ -156,12 +184,12 @@ fn midi_event_becomes_a_scoped_host_call() {
 #[test]
 fn a_usb_message_is_answered_by_the_handler_result() {
     let mut h = Harness::start(
-        r#"export default { activate(ctx) {
-            ctx.usb.onMessage(async (message, scope) => {
+        r#"export default { usb: {
+            async request({ message }) {
                 if (message === "fail") throw new Error("refused");
                 if (message === "quiet") return;
-                return { echo: message, scope: scope.id };
-            });
+                return { echo: message };
+            },
         } };"#,
         Limits::default(),
     );
@@ -181,7 +209,7 @@ fn a_usb_message_is_answered_by_the_handler_result() {
         RunnerMessage::Done {
             scope: 1,
             error: None,
-            result: Some(json!({"echo": {"cmd": "ping"}, "scope": 1})),
+            result: Some(json!({"echo": {"cmd": "ping"}})),
         }
     );
     assert_eq!(
@@ -201,16 +229,16 @@ fn a_usb_message_is_answered_by_the_handler_result() {
     assert!(h.thread.join().unwrap().is_ok());
 }
 
-/// A Bluetooth handler answers like a USB handler, and `scope.ble.notify` is a scoped host call
+/// A Bluetooth handler answers like a USB handler, and `ble.notify` is a scoped host call
 /// whose result (whether the app got the value) resolves the promise.
 #[test]
 fn a_ble_message_is_answered_and_notify_is_a_scoped_call() {
     let mut h = Harness::start(
-        r#"export default { activate(ctx) {
-            ctx.ble.onMessage(async (message, scope) => {
-                const sent = await scope.ble.notify({ tick: message.n });
+        r#"export default { ble: {
+            async request({ message, ble }) {
+                const sent = await ble.notify({ tick: message.n });
                 return { sent };
-            });
+            },
         } };"#,
         Limits::default(),
     );
@@ -254,11 +282,11 @@ fn a_ble_message_is_answered_and_notify_is_a_scoped_call() {
 #[test]
 fn declared_triggers_register_and_fire_as_scoped_calls() {
     let mut h = Harness::start(
-        r#"export default { activate(ctx) {
-            ctx.triggers.declare({ id: "pad", label: "Pad 1" });
-            ctx.commands.register("hit", (scope) => scope.triggers.fire(
-              { trigger: "pad", source: "hit:1", label: "Hit 1", value: 0.5, continuous: false }));
-        } };"#,
+        r#"export default {
+            triggers: { pad: { label: "Pad 1" } },
+            commands: { hit: { label: "Hit", run: ({ triggers }) => triggers.pad.fire(
+              { source: "hit:1", label: "Hit 1", value: 0.5, continuous: false }) } },
+        };"#,
         Limits::default(),
     );
     let RunnerMessage::Activated { registrations } = h.next() else {
@@ -307,13 +335,13 @@ fn declared_triggers_register_and_fire_as_scoped_calls() {
 #[test]
 fn bad_trigger_declarations_fail_activation() {
     for declare in [
-        r#"ctx.triggers.declare({ id: "Pad", label: "Pad" });"#,
-        r#"ctx.triggers.declare({ id: "pad", label: "" });"#,
-        r#"ctx.triggers.declare({ id: "pad", label: "A" }); ctx.triggers.declare({ id: "pad", label: "B" });"#,
-        r#"for (let i = 0; i < 9; i++) ctx.triggers.declare({ id: `t${i}`, label: "T" });"#,
+        r#"{ Pad: { label: "Pad" } }"#,
+        r#"{ pad: { label: "" } }"#,
+        r#"{ pad: {} }"#,
+        r#"Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`t${i}`, { label: "T" }]))"#,
     ] {
         let h = Harness::start(
-            &format!("export default {{ activate(ctx) {{ {declare} }} }};"),
+            &format!("export default {{ triggers: {declare} }};"),
             quick(),
         );
         let fault = h.fault();
@@ -324,12 +352,10 @@ fn bad_trigger_declarations_fail_activation() {
 #[test]
 fn a_rejected_call_rejects_with_its_code_and_the_handler_reports_it() {
     let mut h = Harness::start(
-        r#"export default { activate(ctx) {
-            ctx.commands.register("go", async (scope) => {
-              try { await scope.controls.toggleBypass({}); }
-              catch (e) { ctx.log(e.code); throw e; }
-            });
-        } };"#,
+        r#"export default { commands: { go: { label: "Go", async run({ storage, log }) {
+            try { await storage.get("k"); }
+            catch (e) { log(e.code); throw e; }
+        } } } };"#,
         Limits::default(),
     );
     assert!(matches!(h.next(), RunnerMessage::Activated { .. }));
@@ -362,9 +388,9 @@ fn a_rejected_call_rejects_with_its_code_and_the_handler_reports_it() {
 #[test]
 fn events_run_one_at_a_time() {
     let mut h = Harness::start(
-        r#"export default { activate(ctx) {
-            ctx.commands.register("a", async (scope) => { await scope.storage.get("k"); });
-            ctx.commands.register("b", async (scope) => { await scope.storage.get("k"); });
+        r#"export default { commands: {
+            a: { label: "A", async run({ storage }) { await storage.get("k"); } },
+            b: { label: "B", async run({ storage }) { await storage.get("k"); } },
         } };"#,
         Limits::default(),
     );
@@ -401,9 +427,7 @@ fn events_run_one_at_a_time() {
 #[test]
 fn a_busy_loop_is_interrupted() {
     let h = Harness::start(
-        r#"export default { activate(ctx) {
-            ctx.commands.register("spin", () => { for (;;) {} });
-        } };"#,
+        r#"export default { commands: { spin: { label: "Spin", run() { for (;;) {} } } } };"#,
         quick(),
     );
     let mut h = h;
@@ -418,9 +442,7 @@ fn a_busy_loop_is_interrupted() {
 #[test]
 fn a_promise_that_never_settles_faults_the_handler() {
     let mut h = Harness::start(
-        r#"export default { activate(ctx) {
-            ctx.commands.register("hang", () => new Promise(() => {}));
-        } };"#,
+        r#"export default { commands: { hang: { label: "Hang", run: () => new Promise(() => {}) } } };"#,
         quick(),
     );
     assert!(matches!(h.next(), RunnerMessage::Activated { .. }));
@@ -434,7 +456,7 @@ fn a_promise_that_never_settles_faults_the_handler() {
 #[test]
 fn the_heap_limit_holds() {
     let h = Harness::start(
-        r#"export default { activate(ctx) {
+        r#"export default { setup() {
             const a = []; for (;;) a.push(new Array(1024).fill(1));
         } };"#,
         Limits {
@@ -446,22 +468,44 @@ fn the_heap_limit_holds() {
     assert!(fault.contains("memory"), "{fault}");
 }
 
+/// `setup` gets the settings, `midi.reserveChannel` and logging: nothing that reads or writes.
 #[test]
-fn the_activation_context_cannot_mutate() {
-    let h = Harness::start(
-        r#"export default { activate(ctx) { ctx.controls.set({}, 1); } };"#,
+fn the_setup_context_cannot_read_or_mutate() {
+    let mut h = Harness::start(
+        r#"export default { setup(ctx) {
+            for (const api of ["controls", "storage", "triggers", "ui", "scenes", "ble", "targets"]) {
+              if (api in ctx) throw new Error(api);
+            }
+            if (Object.keys(ctx.midi).join() !== "reserveChannel") throw new Error("midi");
+            ctx.log("setup", ctx.settings.channel);
+        } };"#,
         quick(),
     );
-    assert!(h.fault().contains("activation failed"));
+    let RunnerMessage::Log { text, .. } = h.recv() else {
+        panic!("no log")
+    };
+    assert_eq!(text, "setup 2");
+    assert!(matches!(h.next(), RunnerMessage::Activated { .. }));
+
+    for call in [
+        "ctx.controls.parameters({ limit: 1 })",
+        "ctx.storage.set(\"x\", 1)",
+    ] {
+        let h = Harness::start(
+            &format!("export default {{ setup(ctx) {{ {call}; }} }};"),
+            quick(),
+        );
+        assert!(h.fault().contains("activation failed"), "{call}");
+    }
 }
 
 #[test]
-fn registration_after_activation_is_refused() {
+fn a_reservation_after_setup_is_refused() {
     let mut h = Harness::start(
-        r#"let saved; export default { activate(ctx) {
-            saved = ctx;
-            ctx.commands.register("late", () => saved.commands.register("x", () => {}));
-        } };"#,
+        r#"let saved; export default {
+            setup({ midi }) { saved = midi; },
+            commands: { late: { label: "Late", run: () => saved.reserveChannel(4) } },
+        };"#,
         quick(),
     );
     assert!(matches!(h.next(), RunnerMessage::Activated { .. }));
@@ -473,17 +517,14 @@ fn registration_after_activation_is_refused() {
         error: Some(error), ..
     } = h.next()
     else {
-        panic!("late registration was accepted")
+        panic!("a late reservation was accepted")
     };
-    assert!(error.contains("only allowed during activate"), "{error}");
+    assert!(error.contains("reserveChannel"), "{error}");
 }
 
 #[test]
 fn bundles_cannot_import_at_run_time() {
-    let h = Harness::start(
-        r#"import fs from "fs"; export default { activate() {} };"#,
-        quick(),
-    );
+    let h = Harness::start(r#"import fs from "fs"; export default {};"#, quick());
     let fault = h.fault();
     assert!(fault.contains("fs"), "{fault}");
 }
@@ -491,7 +532,7 @@ fn bundles_cannot_import_at_run_time() {
 #[test]
 fn a_waiting_activation_times_out() {
     let h = Harness::start(
-        r#"export default { activate: () => new Promise(() => {}) };"#,
+        r#"export default { setup: () => new Promise(() => {}) };"#,
         quick(),
     );
     assert!(h.fault().contains("did not finish in time"));
@@ -541,9 +582,8 @@ fn published(h: &mut Harness, scope: u64) -> BlockPublish {
 #[test]
 fn a_block_provider_builds_the_ir_qcdsp_builds() {
     let mut h = Harness::start(
-        r#"export default { activate(ctx) {
-            ctx.blocks.provide("amp", (asset) => {
-              const b = ctx.blocks.builder();
+        r#"export default { blocks: { amp: {
+            build({ asset, builder: b }) {
               const x = b.input();
               const drive = b.parameter("Drive", 0, 4, JSON.parse(asset.text).drive);
               const last = b.state(0);
@@ -555,8 +595,8 @@ fn a_block_provider_builds_the_ir_qcdsp_builds() {
               b.updateDelay(late, x);
               b.mono();
               return b.finish(out);
-            });
-        } };"#,
+            },
+        } } };"#,
         Limits::default(),
     );
     let RunnerMessage::Activated { registrations } = h.next() else {
@@ -616,9 +656,8 @@ fn a_block_provider_builds_the_ir_qcdsp_builds() {
 #[test]
 fn a_block_provider_builds_the_network_qcdsp_builds() {
     let mut h = Harness::start(
-        r#"export default { activate(ctx) {
-            ctx.blocks.provide("amp", () => {
-              const b = ctx.blocks.builder();
+        r#"export default { blocks: { amp: {
+            build({ builder: b }) {
               const level = b.parameter("Input", 0, 4, 1);
               const net = b.network();
               const x = net.input();
@@ -631,8 +670,8 @@ fn a_block_provider_builds_the_network_qcdsp_builds() {
               net.add(x, y);
               net.activation(y, { leakyRelu: 0.2 });
               return b.finish(b.mul(net.output(y), b.constant(0.5)));
-            });
-        } };"#,
+            },
+        } } };"#,
         Limits::default(),
     );
     assert!(matches!(h.next(), RunnerMessage::Activated { .. }));
@@ -681,11 +720,17 @@ fn a_block_provider_builds_the_network_qcdsp_builds() {
     );
 }
 
+/// The first build keeps its builder unfinished and fails; the second uses its handles.
 #[test]
 fn a_network_refuses_foreign_handles_and_holds_its_operation_limit() {
     let mut h = Harness::start(
-        r#"export default { activate(ctx) {
-            ctx.blocks.provide("amp", () => {
+        r#"let other;
+        export default { blocks: { amp: {
+            build({ builder: b }) {
+              if (!other) {
+                other = { builder: b, network: b.network() };
+                throw new Error("kept");
+              }
               const refuses = (what, attempt, reason) => {
                 try {
                   attempt();
@@ -694,26 +739,29 @@ fn a_network_refuses_foreign_handles_and_holds_its_operation_limit() {
                 }
                 throw new Error(`${what} was accepted`);
               };
-              const b = ctx.blocks.builder();
               const level = b.parameter("Level", 0, 1, 1);
               const net = b.network();
               const y = net.buffer(1);
-              const other = ctx.blocks.builder();
-              const foreign = other.network();
+              const foreign = other.network;
               refuses("a foreign buffer", () => net.copy(foreign.buffer(1), y), "not a buffer");
               refuses("a signal as a buffer", () => net.copy(level, y), "not a buffer");
-              refuses("a foreign signal", () => b.mul(b.input(), other.input()), "another block builder");
-              other.finish(other.input());
+              refuses("a foreign signal", () => b.mul(b.input(), other.builder.input()), "another block builder");
+              other.builder.finish(other.builder.input());
               refuses("a finished builder's network", () => foreign.buffer(1), "finished");
               refuses("a leaky ReLU slope above 1", () => net.activation(y, { leakyRelu: 2 }), "slope");
               net.copy(net.input(), y);
               for (let i = 1; i < 4096; i++) net.activation(y, "relu");
               return b.finish(net.output(y));
-            });
-        } };"#,
+            },
+        } } };"#,
         Limits::default(),
     );
     assert!(matches!(h.next(), RunnerMessage::Activated { .. }));
+    h.send(&build_block(3, ""));
+    let BuildOutcome::Error(error) = published(&mut h, 3).outcome else {
+        panic!("the first build did not fail")
+    };
+    assert!(error.contains("kept"), "{error}");
     h.send(&build_block(4, ""));
     let BuildOutcome::Ir(ir) = published(&mut h, 4).outcome else {
         panic!("a network at the operation limit did not build")
@@ -727,12 +775,9 @@ fn a_network_refuses_foreign_handles_and_holds_its_operation_limit() {
 #[test]
 fn an_empty_parameter_range_is_refused() {
     let mut h = Harness::start(
-        r#"export default { activate(ctx) {
-            ctx.blocks.provide("amp", () => {
-              const b = ctx.blocks.builder();
-              return b.finish(b.mul(b.input(), b.parameter("Gain", 1, 1 + 1e-9, 1)));
-            });
-        } };"#,
+        r#"export default { blocks: { amp: {
+            build: ({ builder: b }) => b.finish(b.mul(b.input(), b.parameter("Gain", 1, 1 + 1e-9, 1))),
+        } } };"#,
         Limits::default(),
     );
     assert!(matches!(h.next(), RunnerMessage::Activated { .. }));
@@ -747,14 +792,13 @@ fn an_empty_parameter_range_is_refused() {
 fn block_builds_get_the_longer_budget() {
     let spin = "const end = Date.now() + 200; while (Date.now() < end) {}";
     let source = format!(
-        r#"export default {{ activate(ctx) {{
-            ctx.blocks.provide("amp", () => {{
+        r#"export default {{
+            blocks: {{ amp: {{ build({{ builder: b }}) {{
               {spin}
-              const b = ctx.blocks.builder();
               return b.finish(b.input());
-            }});
-            ctx.commands.register("spin", () => {{ {spin} }});
-        }} }};"#
+            }} }} }},
+            commands: {{ spin: {{ label: "Spin", run() {{ {spin} }} }} }},
+        }};"#
     );
     let mut h = Harness::start(&source, quick());
     assert!(matches!(h.next(), RunnerMessage::Activated { .. }));

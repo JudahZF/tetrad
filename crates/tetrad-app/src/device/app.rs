@@ -1,4 +1,4 @@
-//! Extension programs (`app` in the manifest, API 7), such as a game.
+//! Extension programs (`app` in the manifest), such as a game.
 //!
 //! A program draws on the framebuffer and reads the footswitch nodes itself, so while it runs
 //! Tetrad presents no frames and drops footswitch, knob and TEMPO input. The stomp nodes are

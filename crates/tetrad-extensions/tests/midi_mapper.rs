@@ -1,4 +1,4 @@
-//! The newest published MIDI Mapper package in the real runner, driven by a small fake host:
+//! The newest staged MIDI Mapper package in the real runner, driven by a small fake host:
 //! activation and the trigger each MIDI message fires. Skips when the package is not built.
 
 use std::io::{BufRead, BufReader, Write};
@@ -12,7 +12,7 @@ use tetrad_extensions::protocol::{
 };
 use tetrad_extensions::runner::{self, Limits};
 
-/// The newest published package, from `TETRAD_EXTENSIONS_DIR` (`scripts/fetch-extensions.sh`);
+/// The newest staged package, from `TETRAD_EXTENSIONS_DIR` (`scripts/stage-extensions.sh`);
 /// `None` without the variable. A folder without the package fails the test.
 fn package() -> Option<Package> {
     let dir = Path::new(&std::env::var_os("TETRAD_EXTENSIONS_DIR")?).join("packages");
@@ -95,7 +95,7 @@ fn midi(message: MidiEvent) -> Event {
 #[test]
 fn fires_a_trigger_for_each_cc_note_and_program_change() {
     let Some(package) = package() else {
-        eprintln!("skipped: set TETRAD_EXTENSIONS_DIR (scripts/fetch-extensions.sh)");
+        eprintln!("skipped: set TETRAD_EXTENSIONS_DIR (scripts/stage-extensions.sh)");
         return;
     };
     let (input, to_runner) = std::io::pipe().unwrap();
@@ -123,6 +123,7 @@ fn fires_a_trigger_for_each_cc_note_and_program_change() {
             version: package.manifest.version.to_string(),
         },
         config: package.manifest.default_config(),
+        targets: vec![],
     });
     let RunnerMessage::Activated { registrations } = host.serve() else {
         panic!("not activated")

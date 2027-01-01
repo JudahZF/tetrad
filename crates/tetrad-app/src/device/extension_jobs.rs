@@ -2,15 +2,19 @@
 //! repositories. It runs on the extensions worker thread ([`super::extensions::LocalBackend`]),
 //! never on the device loop; results come back as [`super::extensions::ExtensionInput::Job`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use serde_json::{Map, Value};
-use tetrad_extensions::catalog::{Catalog, CatalogEntry, PublicKey};
+use tetrad_extensions::catalog::{Catalog, CatalogEntry, PublicKey, sha256_hex};
+use tetrad_extensions::manifest::{BlockSpec, Manifest};
 use tetrad_extensions::package::Package;
 use tetrad_extensions::repository::{self, Fetch, FetchError, SourceId};
-use tetrad_extensions::store::{self, AppFiles, GeneratedIr, InstallKey, Installed, Source, Store};
+use tetrad_extensions::store::{
+    self, AppFiles, GeneratedIr, InstallKey, Installed, MAX_DIRECTORY_ENTRIES, Source, Store,
+};
 use tetrad_services::http::{HttpClient, HttpError, HttpRequest, Method, Route};
 
 /// The store root under the user partition.
@@ -28,7 +32,14 @@ pub const MAX_ASSET_BYTES: usize = 3 * 1024 * 1024;
 /// can make it up to 6 times larger (`\u00XX`); 16 KiB stay for the rest of the event.
 pub const MAX_ASSET_JSON: usize = tetrad_extensions::protocol::MAX_FRAME - (16 << 10);
 /// Asset builds one scan asks for (a file can build more than one block).
-pub const MAX_ASSETS: usize = 64;
+pub const MAX_ASSETS: usize = store::MAX_GENERATED_BUILDS;
+/// The queue owns a copy per build, including files used by multiple blocks.
+const MAX_SCAN_BYTES: usize = 8 * 1024 * 1024;
+/// Keep room for new storage snapshots while network work waits on the server.
+const MAX_JOBS: usize = 64;
+const MAX_STORAGE_JOBS: usize = 16;
+const MAX_IR_JOBS: usize = 4;
+const STORAGE_HOLD: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExtensionJob {
@@ -41,6 +52,16 @@ pub enum ExtensionJob {
         source: Box<Source>,
         entry: Box<CatalogEntry>,
     },
+    /// A local confirmation, bound to the package digest and the old record.
+    Approve {
+        source: Box<Source>,
+        entry: Box<CatalogEntry>,
+        previous: Option<String>,
+    },
+    Discard {
+        key: InstallKey,
+    },
+    SaveGrants(Vec<String>),
     SaveSources(Vec<Source>),
     SetEnabled {
         key: InstallKey,
@@ -69,12 +90,117 @@ pub enum ExtensionJob {
         block: String,
         variant: String,
         ir: Box<qcdsp::Block>,
+        provider_sha256: String,
+        asset_name: String,
+        asset_sha256: String,
     },
     RemoveGenerated {
         key: InstallKey,
         block: String,
         variant: String,
     },
+}
+
+/// Coalesce while the producer still owns the new snapshot. A channel of
+/// snapshots would keep every discarded copy during a slow repository fetch.
+#[derive(Default)]
+struct Pending {
+    jobs: VecDeque<ExtensionJob>,
+}
+
+impl Pending {
+    /// True for a new job. A replacement inherits the existing result slot.
+    fn push(&mut self, job: ExtensionJob) -> Result<bool, &'static str> {
+        use ExtensionJob::*;
+        if let Some(index) = self.jobs.iter().position(|old| match (old, &job) {
+            (SaveStorage { key: a, .. }, SaveStorage { key: b, .. })
+            | (SaveConfig { key: a, .. }, SaveConfig { key: b, .. })
+            | (ScanAssets { key: a, .. }, ScanAssets { key: b, .. }) => a == b,
+            (SaveGrants(_), SaveGrants(_)) => true,
+            _ => false,
+        }) {
+            self.jobs[index] = job;
+            return Ok(false);
+        }
+
+        let saves = self
+            .jobs
+            .iter()
+            .filter(|j| matches!(j, SaveStorage { .. }))
+            .count();
+        if matches!(job, SaveStorage { .. }) {
+            if saves == MAX_STORAGE_JOBS {
+                return Err("Extension storage queue full");
+            }
+        } else if self.jobs.len() - saves == MAX_JOBS {
+            return Err("Extension worker queue full");
+        }
+        if matches!(job, SaveGenerated { .. })
+            && self
+                .jobs
+                .iter()
+                .filter(|j| matches!(j, SaveGenerated { .. }))
+                .count()
+                == MAX_IR_JOBS
+        {
+            return Err("DSP cache queue full");
+        }
+        self.jobs.push_back(job);
+        Ok(true)
+    }
+}
+
+pub(super) struct Worker {
+    pending: Arc<Mutex<Pending>>,
+    wake: mpsc::SyncSender<()>,
+    pub(super) results: mpsc::Receiver<JobResult>,
+}
+
+impl Worker {
+    pub(super) fn spawn(root: PathBuf, mut fetch: impl Fetch + Send + 'static) -> Self {
+        let (wake, ready) = mpsc::sync_channel(1);
+        let (sender, results) = mpsc::sync_channel(1);
+        let pending = Arc::new(Mutex::new(Pending::default()));
+        let queue = pending.clone();
+        std::thread::spawn(move || {
+            let store = Store::open(root);
+            while ready.recv().is_ok() {
+                // Keep the first save replaceable during the debounce time.
+                if matches!(
+                    queue.lock().unwrap().jobs.front(),
+                    Some(ExtensionJob::SaveStorage { .. })
+                ) {
+                    // Wake early for a second job or shutdown. Drain the queue in either case.
+                    let _ = ready.recv_timeout(STORAGE_HOLD);
+                }
+                loop {
+                    // Never hold the queue lock across I/O or a blocking send.
+                    let job = queue.lock().unwrap().jobs.pop_front();
+                    let Some(job) = job else { break };
+                    let result = match &store {
+                        Ok(store) => run(store, &mut fetch, job),
+                        Err(error) => JobResult::Saved(Err(format!("extension store: {error}"))),
+                    };
+                    if sender.send(result).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        Self {
+            pending,
+            wake,
+            results,
+        }
+    }
+
+    pub(super) fn submit(&self, job: ExtensionJob) -> Result<bool, &'static str> {
+        let added = self.pending.lock().unwrap().push(job)?;
+        match self.wake.try_send(()) {
+            Ok(()) | Err(mpsc::TrySendError::Full(())) => Ok(added),
+            Err(mpsc::TrySendError::Disconnected(())) => Err("Extension worker stopped"),
+        }
+    }
 }
 
 /// What one asset scan found.
@@ -118,9 +244,17 @@ pub struct Loaded {
     pub app: Option<super::app::AppLaunch>,
 }
 
+impl Loaded {
+    pub fn update_required(&self) -> bool {
+        self.installed.update_required()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum JobResult {
     Loaded {
+        grants: Vec<String>,
+        pending: Vec<JobResult>,
         sources: Vec<Source>,
         installed: Vec<Loaded>,
         catalogs: Vec<(SourceId, Catalog)>,
@@ -128,6 +262,12 @@ pub enum JobResult {
     },
     Refreshed(Vec<(SourceId, Result<Catalog, String>)>),
     Key(SourceId, Result<Box<PublicKey>, String>),
+    Review {
+        source: Box<Source>,
+        entry: Box<CatalogEntry>,
+        manifest: Box<Manifest>,
+        previous: Option<String>,
+    },
     Installed(Result<Box<Loaded>, String>),
     Removed(InstallKey, Result<(), String>),
     Assets {
@@ -146,6 +286,18 @@ pub fn run<F: Fetch>(store: &Store, fetch: &mut F, job: ExtensionJob) -> JobResu
             let mut problems = Vec::new();
             let installed = (state.installed.iter())
                 .map(|installed| {
+                    if installed.update_required() {
+                        return Loaded {
+                            installed: installed.clone(),
+                            module: None,
+                            config: Value::Null,
+                            storage: Map::new(),
+                            blocks: BTreeMap::new(),
+                            generated: Vec::new(),
+                            remote_page: None,
+                            app: None,
+                        };
+                    }
                     // The load read and checked the package already: no second decode.
                     let package = (state.packages.remove(&installed.key))
                         .map_or_else(|| store.package(&installed.key, &installed.current), Ok);
@@ -169,8 +321,33 @@ pub fn run<F: Fetch>(store: &Store, fetch: &mut F, job: ExtensionJob) -> JobResu
                     }
                 })
                 .collect();
+            let mut pending = Vec::new();
+            for source in state.sources.iter().filter(|s| s.enabled) {
+                let Some(catalog) = state.catalogs.get(&source.source) else {
+                    continue;
+                };
+                for entry in &catalog.extensions {
+                    if catalog.latest(&entry.id) != Some(entry) {
+                        continue;
+                    }
+                    let request = store.pending(source, entry).and_then(|pending| {
+                        pending
+                            .map(|manifest| review(store, source, entry, manifest))
+                            .transpose()
+                    });
+                    match request {
+                        Ok(Some(request)) => pending.push(request),
+                        Ok(None) => (),
+                        Err(error) => {
+                            problems.push(format!("{}: pending update: {error}", entry.id))
+                        }
+                    }
+                }
+            }
             state.problems.extend(problems);
             JobResult::Loaded {
+                grants: state.grants,
+                pending,
                 sources: state.sources,
                 installed,
                 catalogs: state.catalogs.into_iter().collect(),
@@ -198,10 +375,24 @@ pub fn run<F: Fetch>(store: &Store, fetch: &mut F, job: ExtensionJob) -> JobResu
                 .map_err(|e| text(&e));
             JobResult::Key(source, key)
         }
-        ExtensionJob::Install { source, entry } => JobResult::Installed(
-            install(store, fetch, &source, &entry)
+        ExtensionJob::Install { source, entry } => install(store, fetch, &source, &entry)
+            .unwrap_or_else(|error| JobResult::Installed(Err(error))),
+        ExtensionJob::Approve {
+            source,
+            entry,
+            previous,
+        } => JobResult::Installed(
+            store
+                .approve(&source, &entry, previous.as_deref())
+                .map_err(|e| text(&e))
                 .and_then(|installed| loaded(store, installed).map(Box::new)),
         ),
+        ExtensionJob::Discard { key } => {
+            JobResult::Saved(store.discard(&key).map_err(|e| text(&e)))
+        }
+        ExtensionJob::SaveGrants(grants) => {
+            JobResult::Saved(store.save_grants(&grants).map_err(|e| text(&e)))
+        }
         ExtensionJob::SaveSources(sources) => {
             JobResult::Saved(store.save_sources(&sources).map_err(|e| text(&e)))
         }
@@ -233,8 +424,23 @@ pub fn run<F: Fetch>(store: &Store, fetch: &mut F, job: ExtensionJob) -> JobResu
             block,
             variant,
             ir,
+            asset_name,
+            asset_sha256,
+            provider_sha256,
         } => JobResult::Saved(
-            (store.save_generated(&key, &block, &variant, &ir)).map_err(|e| text(&e)),
+            store
+                .save_generated(
+                    &key,
+                    &block,
+                    &variant,
+                    &ir,
+                    &store::BuildInputs {
+                        asset_name,
+                        asset_sha256,
+                        provider_sha256,
+                    },
+                )
+                .map_err(|e| text(&e)),
         ),
         ExtensionJob::RemoveGenerated {
             key,
@@ -265,13 +471,49 @@ fn app_launch(store: &Store, installed: &Installed) -> Option<super::app::AppLau
     })
 }
 
-/// Downloads the package of `entry` and the program files it pins, then installs them.
+/// Journal entries never grant access. A restart repeats the local review.
+fn review(
+    store: &Store,
+    source: &Source,
+    entry: &CatalogEntry,
+    manifest: Manifest,
+) -> Result<JobResult, store::StoreError> {
+    let key = InstallKey {
+        source: source.source.clone(),
+        id: entry.id.clone(),
+    };
+    Ok(JobResult::Review {
+        source: Box::new(source.clone()),
+        entry: Box::new(entry.clone()),
+        manifest: Box::new(manifest),
+        previous: store.record_hash(&key)?,
+    })
+}
+
+/// A new signing key cannot inherit grants. The first upgrade from a
+/// pre-v2 host also requires a review of every requested permission.
+fn needs_review(old: Option<&Installed>, source: &Source, manifest: &Manifest) -> bool {
+    let prior = old
+        .filter(|i| !i.update_required() && i.current.signer == source.key.fingerprint())
+        .map(|i| &i.current.manifest);
+    manifest
+        .capabilities
+        .iter()
+        .any(|&cap| prior.is_none_or(|old| !old.has(cap)))
+        || manifest
+            .targets
+            .iter()
+            .any(|t| prior.is_none_or(|old| !old.targets.contains(t)))
+        || (manifest.app.is_some() && prior.is_none_or(|old| old.app != manifest.app))
+}
+
+/// Verify the package and all pinned files before asking for approval.
 fn install<F: Fetch>(
     store: &Store,
     fetch: &mut F,
     source: &Source,
     entry: &CatalogEntry,
-) -> Result<Installed, String> {
+) -> Result<JobResult, String> {
     let text = |error: &dyn std::fmt::Display| error.to_string();
     let bytes = repository::download(fetch, &source.source, entry).map_err(|e| text(&e))?;
     let package = Package::decode(&bytes).map_err(|e| text(&e))?;
@@ -281,7 +523,23 @@ fn install<F: Fetch>(
             Ok((file.name.clone(), bytes.map_err(|e| text(&e))?))
         })
         .collect::<Result<AppFiles, String>>()?;
-    (store.install(&source.source, &source.key, entry, &bytes, &files)).map_err(|e| text(&e))
+    let key = InstallKey {
+        source: source.source.clone(),
+        id: entry.id.clone(),
+    };
+    let old = store.installed(&key).map_err(|e| text(&e))?;
+    if needs_review(old.as_ref(), source, &package.manifest) {
+        drop(package);
+        let manifest = store
+            .stage(&source.source, &source.key, entry, &bytes, &files)
+            .map_err(|e| text(&e))?;
+        return review(store, source, entry, manifest).map_err(|e| text(&e));
+    }
+    drop(package);
+    let installed = store
+        .install(&source.source, &source.key, entry, &bytes, &files)
+        .map_err(|e| text(&e))?;
+    Ok(JobResult::Installed(loaded(store, installed).map(Box::new)))
 }
 
 /// The static block IR and the Remote page of a package read once ([`Store::package`]), or
@@ -317,12 +575,41 @@ fn block_irs(
     };
     let generated = match manifest.blocks.iter().any(|block| block.generated) {
         false => Vec::new(),
-        true => store.generated(key).unwrap_or_else(|error| {
-            problems.push(format!("{key}: built DSP blocks: {error}"));
-            Vec::new()
-        }),
+        true => store
+            .generated(key, |id, variant, inputs| {
+                inputs.provider_sha256 == installed.current.sha256
+                    && manifest.block(id).is_some_and(|block| {
+                        cache_matches(&assets_dir(store.root(), &key.id), block, variant, inputs)
+                    })
+            })
+            .unwrap_or_else(|error| {
+                problems.push(format!("{key}: built DSP blocks: {error}"));
+                Vec::new()
+            }),
     };
     (blocks, generated)
+}
+
+fn cache_matches(
+    dir: &Path,
+    block: &BlockSpec,
+    variant: &str,
+    inputs: &store::BuildInputs,
+) -> bool {
+    if !block.generated {
+        return false;
+    }
+    let name = &inputs.asset_name;
+    let Some(asset) = &block.asset else {
+        return variant == "default" && name.is_empty() && inputs.asset_sha256 == sha256_hex(b"");
+    };
+    // A cache filename must describe this exact variant and declared suffix.
+    let Some(ext) = name.strip_prefix(variant) else {
+        return false;
+    };
+    asset.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext))
+        && read_asset(&dir.join(name))
+            .is_ok_and(|text| sha256_hex(text.as_bytes()) == inputs.asset_sha256)
 }
 
 /// `<store root>/../assets/<id>`.
@@ -346,14 +633,28 @@ fn extension_dir(store_root: &Path, folder: &str, id: &str) -> PathBuf {
 fn scan_assets(dir: &Path, blocks: &[(String, Vec<String>)]) -> AssetScan {
     let mut scan = AssetScan::default();
     let listed = std::fs::create_dir_all(dir).and_then(|()| std::fs::read_dir(dir));
-    let mut paths: Vec<PathBuf> = match listed {
-        Ok(entries) => entries.flatten().map(|entry| entry.path()).collect(),
+    let paths = listed.and_then(|entries| {
+        entries
+            .take(MAX_DIRECTORY_ENTRIES + 1)
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<std::io::Result<Vec<_>>>()
+    });
+    let mut paths = match paths {
+        Ok(paths) if paths.len() <= MAX_DIRECTORY_ENTRIES => paths,
+        Ok(_) => {
+            scan.problems.push(format!(
+                "{}: more than {MAX_DIRECTORY_ENTRIES} directory entries",
+                dir.display()
+            ));
+            return scan;
+        }
         Err(error) => {
             scan.problems.push(format!("{}: {error}", dir.display()));
             return scan;
         }
     };
     scan.complete = true;
+    let mut bytes = 0;
     paths.sort();
     for path in paths {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
@@ -376,14 +677,21 @@ fn scan_assets(dir: &Path, blocks: &[(String, Vec<String>)]) -> AssetScan {
                 }
                 continue;
             }
-            scan.present.push((block.clone(), variant.to_owned()));
-            if scan.files.len() == MAX_ASSETS {
+            if scan.present.len() == MAX_ASSETS {
+                scan.complete = false;
                 scan.problems.push(format!(
-                    "more than {MAX_ASSETS} asset builds; {name} for {block} is left out"
+                    "More than {MAX_ASSETS} asset builds. Remaining files skipped."
                 ));
-                continue;
+                return scan;
             }
+            scan.present.push((block.clone(), variant.to_owned()));
             if let Ok(text) = read.get_or_insert_with(|| read_asset(&path)) {
+                if text.len() > MAX_SCAN_BYTES - bytes {
+                    scan.problems
+                        .push(format!("{name} for {block}: over the 8 MiB scan limit"));
+                    continue;
+                }
+                bytes += text.len();
                 scan.files.push(AssetFile {
                     block: block.clone(),
                     variant: variant.to_owned(),
@@ -500,6 +808,112 @@ impl<H: HttpClient> Fetch for HttpFetch<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_worker_queue_keeps_the_last_storage_snapshot() {
+        let mut pending = Pending::default();
+        for _ in 0..MAX_JOBS {
+            assert_eq!(pending.push(ExtensionJob::Load), Ok(true));
+        }
+        assert!(pending.push(ExtensionJob::Load).is_err());
+        let key: InstallKey = "owner/repo:test.ext".parse().unwrap();
+        for i in 0..1000 {
+            let save = ExtensionJob::SaveStorage {
+                key: key.clone(),
+                storage: Map::from_iter([("value".to_owned(), Value::from(i))]),
+            };
+            assert_eq!(pending.push(save), Ok(i == 0));
+        }
+        assert_eq!(pending.jobs.len(), MAX_JOBS + 1);
+        let Some(ExtensionJob::SaveStorage { storage, .. }) = pending.jobs.back() else {
+            panic!("lost the pending save");
+        };
+        assert_eq!(storage["value"], 999);
+    }
+
+    #[test]
+    fn scan_bounds_all_copies_and_preserves_unread_assets() {
+        let dir = std::env::temp_dir().join(format!("tetrad-assets-cap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.nam"), vec![b'x'; MAX_ASSET_BYTES]).unwrap();
+        let blocks: Vec<_> = ["first", "second", "third"]
+            .into_iter()
+            .map(|name| (name.to_owned(), vec![".nam".to_owned()]))
+            .collect();
+        let scan = scan_assets(&dir, &blocks);
+        assert!(scan.complete);
+        assert_eq!(scan.present.len(), 3);
+        assert_eq!(scan.files.len(), MAX_SCAN_BYTES / MAX_ASSET_BYTES);
+        assert!(scan.problems[0].contains("scan limit"));
+        for i in 0..MAX_ASSETS {
+            std::fs::write(dir.join(format!("tiny{i}.nam")), b"1").unwrap();
+        }
+        let scan = scan_assets(&dir, &blocks[..1]);
+        assert!(
+            !scan.complete,
+            "an incomplete listing must not prune cached builds"
+        );
+        assert_eq!(scan.files.len(), MAX_ASSETS);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn review_is_scoped_to_signed_permissions_and_targets() {
+        let source = Source::default_source();
+        let manifest: Manifest = serde_json::from_value(serde_json::json!({
+            "id":"test.ext", "name":"Test", "version":"1.0.0", "api":10,
+            "capabilities":["storage"]
+        }))
+        .unwrap();
+        let mut old = Installed {
+            key: InstallKey {
+                source: source.source.clone(),
+                id: manifest.id.clone(),
+            },
+            enabled: true,
+            current: store::Release {
+                version: manifest.version.clone(),
+                sha256: sha256_hex(b"old package"),
+                signer: source.key.fingerprint(),
+                manifest: manifest.clone(),
+                has_module: true,
+            },
+            previous: None,
+        };
+        assert!(needs_review(None, &source, &manifest));
+        assert!(!needs_review(Some(&old), &source, &manifest));
+        let mut update = manifest.clone();
+        update.targets = serde_json::from_value(serde_json::json!([
+            { "id": "tone", "label": "Tone", "kind": "parameter" }
+        ]))
+        .unwrap();
+        assert!(needs_review(Some(&old), &source, &update));
+        old.current.signer = "old signer".into();
+        assert!(needs_review(Some(&old), &source, &manifest));
+    }
+
+    #[test]
+    fn cached_build_requires_the_same_variant_and_asset_bytes() {
+        let dir = std::env::temp_dir().join(format!("tetrad-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let block: BlockSpec = serde_json::from_value(serde_json::json!({
+            "id":"amp", "name":"Amp", "category":"utility", "generated":true,
+            "asset":{"label":"Model", "extensions":[".nam"]}
+        }))
+        .unwrap();
+        let inputs = store::BuildInputs {
+            asset_name: "Clean.NAM".into(),
+            asset_sha256: sha256_hex(b"model"),
+            provider_sha256: sha256_hex(b"provider"),
+        };
+        let path = dir.join(&inputs.asset_name);
+        std::fs::write(&path, b"model").unwrap();
+        assert!(cache_matches(&dir, &block, "Clean", &inputs));
+        assert!(!cache_matches(&dir, &block, "Other", &inputs));
+        std::fs::write(path, b"updated model").unwrap();
+        assert!(!cache_matches(&dir, &block, "Clean", &inputs));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// A file builds every block whose extensions match it; a file that would not fit a runner
     /// frame once escaped, or a FIFO, is one problem line and stops nothing.

@@ -317,7 +317,7 @@ impl<P: Platform> Device<P> {
         // The extensions view is built only after a step reached that bridge (each build
         // cost ~250 µs a pass on the QC); else the old view moves over.
         let extensions = take(&mut self.bridges.extensions.view_stale)
-            .then(|| self.bridges.extensions.view(&self.state.community));
+            .then(|| self.bridges.extensions.view(&self.state));
         // The Custom footswitch mode and its command list follow the extensions too.
         if extensions.is_some() {
             self.sync_custom();

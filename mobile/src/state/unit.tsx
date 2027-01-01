@@ -169,9 +169,10 @@ export function UnitProvider({ children }: { children: ReactNode }) {
         edits.push(edit);
       },
       save: async () => {
-        if (!client) return;
+        const shown = presetRef.current;
+        if (!client || !shown || queue.current?.busy) return;
         try {
-          showPreset(await client.presetSave());
+          showPreset(await client.presetSave(shown.loadId));
           toast.ok("Preset saved");
         } catch (error) {
           toast.error(error);
