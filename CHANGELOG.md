@@ -5,6 +5,11 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ## Unreleased
 
+## [0.1.5](https://github.com/JudahZF/tetrad/releases/tag/v0.1.5) (2027-01-01)
+
+A unit on 0.1.0, 0.1.1, 0.1.2, 0.1.3 or 0.1.4 gets this release from its own Tetrad Updates
+(Settings → Tetrad → Tetrad Updates, CHECK TETRAD).
+
 ### Changed
 
 - Switching presets within a setlist reuses the Directory listing when it is up to date.

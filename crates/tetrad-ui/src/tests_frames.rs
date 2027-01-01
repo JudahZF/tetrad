@@ -156,20 +156,20 @@ const STEPS: [Step; 14] = [
 /// the Grid header, row pads, the "Tetrad" version line under the grid and the ⋮ menu's
 /// "Mappings and MIDI Out" row.
 const GOLDEN: [u64; 14] = [
-    0x809adc4db16c889a,
-    0x0217038ecc22dcf7,
-    0x809adc4db16c889a,
+    0x40cd723d0fe1f85a,
+    0xeea005eeea86b03f,
+    0x40cd723d0fe1f85a,
     0x5962cb401c8355e5,
     0x2e5a5be15edbadeb,
     0x99c0ffaf2c64adc5,
-    0x809adc4db16c889a,
+    0x40cd723d0fe1f85a,
     0xdc1b88eb44a8db2e,
     0xded61ce19598389b,
-    0x809adc4db16c889a,
+    0x40cd723d0fe1f85a,
     0xf4ab940c2530f24e,
     0x24e689891d9b8516,
-    0x809adc4db16c889a,
-    0xd5988a1a0eb4afc4,
+    0x40cd723d0fe1f85a,
+    0x7a887277dc00bcbc,
 ];
 
 fn start() -> UiState {
