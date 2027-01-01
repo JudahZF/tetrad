@@ -702,9 +702,9 @@ const PLUGIN_FOLDERS: [(&str, u32); 12] = [
 type PresetRow = (String, String, String, tetrad_ui::PreferredInstrument);
 
 /// The rows of the favorite and recent presets, each kept with the exact files it came from.
-/// Each preset change moves the recents and builds the Directory again; that reads every listed
-/// file again, but checks and parses only the files whose bytes changed (a check of a preset
-/// costs some hundred times a compare of its bytes). The row is a function of the path and the
+/// A full Directory build reads every listed file again, but checks and parses only the files
+/// whose bytes changed. Checking a preset costs hundreds of times as much as comparing its
+/// bytes. The row is a function of the path and the
 /// bytes, so a kept row is the row a fresh read gives. At most `MAX_BYTES` (1 MiB) of files are
 /// kept; the others are checked at each build.
 #[derive(Debug, Default)]

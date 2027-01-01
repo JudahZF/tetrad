@@ -1,10 +1,12 @@
 # Presets and scenes
 
-How Tetrad saves, copies and deletes presets, and how you choose and edit scenes.
+How to manage presets and edit scenes.
 
 - [Save](#save)
 - [Save as](#save-as)
 - [Delete a preset](#delete-a-preset)
+- [Directory](#directory)
+- [Favorites](#favorites)
 - [Choose a scene](#choose-a-scene)
 - [Edit scenes](#edit-scenes)
 
@@ -56,6 +58,23 @@ A preset that has no file yet saves into its own slot after you type the name.
 
 The Delete Preset question names the slot, the preset and its setlist, for example: "Are you
 sure you want to delete 1A Clean from Live?".
+
+## Directory
+
+The Directory marks the playing slot only in its own setlist. Switching presets in that
+setlist reuses the listing until it needs a refresh. Tetrad records saved setlist presets in
+Recents at load time. The list refreshes when you open the Directory or view preset Recents.
+The Directory also refreshes when Cortex Control imports a plugin preset or changes a
+plugin folder.
+
+Search counts matches in all three tabs. It sorts each tab when you open it and reuses the
+order while you scroll. It lays out only the rows in view.
+
+## Favorites
+
+- In the Directory, open a preset row's ⋮ menu. Tap **Add to Favorites** to add that file
+  or **In your favorites** to remove it. The file belongs to the setlist you are browsing.
+- On the Grid, **Add to favorites** in the ⋮ menu targets the loaded preset.
 
 ## Choose a scene
 

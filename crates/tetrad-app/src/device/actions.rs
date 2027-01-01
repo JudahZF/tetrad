@@ -103,8 +103,8 @@ pub enum Action {
     /// toggles its own bypass, or its secondary stomp parameter when assigned SECONDARY
     /// (`tetrad_core::performance::bypass::stomp_press`). Momentary stomps write with source 3.
     ToggleStomp(StompIndex),
-    /// A physical stomp release: a momentary stomp toggles each block back (`0x523f80`; not in
-    /// scene copy mode).
+    /// A physical stomp release: a momentary stomp toggles each block back (`0x523f80`). In
+    /// scene copy mode, (O) only a stomp that is still held does.
     ReleaseStomp(StompIndex),
     /// Lock Touchscreen and Master Volume (Power & Locking). While locked the QC knob never
     /// sets the level and picks it up after the unlock (`0x1fb86c` forces owner 2); Cortex
@@ -766,8 +766,11 @@ pub fn reduce(action: Action, state: &mut State) -> Result<Vec<Effect>, ActionEr
             effects.extend(stomp_writes(state, stomp, Some(momentary))?);
         }
         Action::ReleaseStomp(stomp) => {
-            state.perform.held.remove(&stomp);
-            if state.perform.scene_clipboard.is_some() || !momentary(state, stomp) {
+            let held = state.perform.held.remove(&stomp);
+            // (O) Scene copy mode skips only the release of a stomp that is not held: a press
+            // from before the mode still ends.
+            let skipped = state.perform.scene_clipboard.is_some() && !held;
+            if skipped || !momentary(state, stomp) {
                 return Ok(effects);
             }
             // `0x523f80` clears `+0x3ab` only when it skips a momentary toggle.

@@ -239,6 +239,7 @@ pub struct StockLibrary {
     media: MediaRoot,
     factory: Option<MediaRoot>,
     limits: StockLimits,
+    directory_revision: u64,
     /// The read-only factory index, decoded once (`None`: no index file).
     factory_index: OnceLock<Option<(SearchIndex, SearchChanges)>>,
     /// Test-only: the step that fails as if power was lost before it.
@@ -256,6 +257,7 @@ impl StockLibrary {
             media,
             factory: None,
             limits,
+            directory_revision: 0,
             factory_index: OnceLock::new(),
             #[cfg(test)]
             crash_before: None,
@@ -272,6 +274,12 @@ impl StockLibrary {
 
     pub fn media(&self) -> &MediaRoot {
         &self.media
+    }
+
+    /// Invalidates a listing of setlists, plugin folders, presets and Favorites. Local to
+    /// this open library. Recording a recent on a preset load leaves the listing intact.
+    pub fn directory_revision(&self) -> u64 {
+        self.directory_revision
     }
 
     /// Fails a multi-step change at `step` in tests (crash injection): every step whose name
@@ -390,7 +398,8 @@ impl StockLibrary {
         Ok(slots)
     }
 
-    fn write_slots(&self, setlist: &str, slots: &[Option<String>]) -> Result<()> {
+    fn write_slots(&mut self, setlist: &str, slots: &[Option<String>]) -> Result<()> {
+        self.directory_revision += 1;
         Ok(write_atomic(
             &self.setlist_file(setlist)?,
             &encode_setlist(slots)?,
@@ -450,6 +459,7 @@ impl StockLibrary {
             _ => path.to_owned(),
         };
         fs::rename(self.media.resolve(&old)?, self.media.resolve(&new)?)?;
+        self.directory_revision += 1;
         self.crash_point("rename_setlist: slots")?;
         let renamed: Vec<_> = slots
             .iter()
@@ -520,6 +530,7 @@ impl StockLibrary {
             fs::remove_file(file)?;
         }
         fs::remove_dir(directory)?;
+        self.directory_revision += 1;
         let folders: Vec<_> = self
             .read_lines(MediaFile::UserFolders(Collection::Presets))?
             .into_iter()
@@ -627,6 +638,7 @@ impl StockLibrary {
         if raw == preset.raw && !sidecar_changed {
             return Ok(StockSave::Unchanged);
         }
+        self.directory_revision += 1;
         let json = file.with_extension("json");
         // The sidecar is staged before the document is renamed: a write error changes nothing,
         // so a sidecar never describes a document it did not come with (as `replace_committed`).
@@ -789,6 +801,10 @@ impl StockLibrary {
             false => None,
         };
         let staged_sidecar = Staged::write(&json, &sidecar.encode())?;
+        // A same-name replacement does not rewrite the setlist.
+        if in_place {
+            self.directory_revision += 1;
+        }
         Staged::write(&file, &bytes)?.commit()?;
         if let Err(error) = staged_sidecar.commit() {
             // Best effort: in place the old bytes go back; else the path was free, so the
@@ -1172,7 +1188,10 @@ impl StockLibrary {
         root.resolve(folder).is_ok_and(|host| host.is_dir())
     }
 
-    fn write_items(&self, list: ItemList, entries: &[ItemRef]) -> Result<()> {
+    fn write_items(&mut self, list: ItemList, entries: &[ItemRef]) -> Result<()> {
+        if matches!(list, ItemList::Favorites(_)) {
+            self.directory_revision += 1;
+        }
         let lines: Vec<&str> = entries
             .iter()
             .flat_map(|entry| [entry.folder.as_str(), entry.item.as_str()])
@@ -1231,6 +1250,7 @@ impl StockLibrary {
     /// capture entries and the captures go with `zenui.db`, which the caller
     /// recreates. `recentSearches` is a separate reset step.
     pub fn factory_reset(&mut self) -> Result<Saved<()>> {
+        self.directory_revision += 1;
         remove_if_present(&self.media.file(MediaFile::UserFolders(Collection::Presets)))?;
         for collection in [Collection::Presets, Collection::Captures, Collection::Irs] {
             for list in [

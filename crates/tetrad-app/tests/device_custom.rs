@@ -7,6 +7,7 @@ mod common;
 use common::{Media, STOCK, Sim, boot_with_files, light_preset};
 use tetrad_app::device::custom;
 use tetrad_app::device::preset::PresetEdit;
+use tetrad_app::device::ui::UiInput;
 use tetrad_app::device::{Action, Device, Event};
 use tetrad_engine::{Column, Row, Site, Slot};
 use tetrad_hal::hal::Event as HalEvent;
@@ -15,9 +16,9 @@ use tetrad_preset::model::{TETRAD_FOOTSWITCH_FIELD, TETRAD_MAPPINGS_FIELD};
 use tetrad_services::fake::MemFiles;
 use tetrad_settings::controls::FootswitchMode;
 use tetrad_ui::{
-    ActionEdit, BlockTarget, CustomCommand, Gesture, GridPosition, LayoutScope, MappingCommand,
-    MappingScope, MidiMessageKind, MidiOutMessage, ModeKind, PageStep, SlotAction, SlotEdit,
-    SystemAction, Trigger,
+    ActionEdit, BlockTarget, Control, CustomCommand, Gesture, GridPosition, InputEvent,
+    LayoutScope, MappingCommand, MappingScope, MenuAction, MidiMessageKind, MidiOutMessage,
+    ModeKind, PageStep, Screen, SlotAction, SlotEdit, SystemAction, Trigger,
 };
 
 fn boot() -> (Device<Sim>, Media) {
@@ -910,4 +911,113 @@ fn a_stock_cc_toggle_shows_its_state() {
     switch_a(&mut device, 1);
     switch_a(&mut device, 0);
     assert!(!engaged(&device), "off after the second press");
+}
+
+/// Touches `control`, which must be on screen.
+fn activate(device: &mut Device<Sim>, control: Control) {
+    let regions = device.bridges().ui.view().hit_regions();
+    let shown = (regions.iter()).any(|region| region.enabled && region.control == control);
+    assert!(shown, "{control:?} is not on screen");
+    device.push(Event::UiInput(UiInput::View(InputEvent::Activate(control))));
+    settle(device);
+}
+
+/// A is held in Momentary when Copy Scene, Swap Scene or the Looper view opens: its release
+/// still ends the press, once, and does nothing else there. After the view closes, A plays as
+/// before. So do a stock Stomp hybrid (A is a stomp, the stock path) and an action of ALL
+/// PRESETS (the Custom path).
+#[test]
+fn a_held_momentary_switch_ends_under_scene_copy_and_the_looper() {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Plays {
+        Stock,
+        Hybrid,
+        Custom,
+    }
+    #[derive(Debug, Clone, Copy)]
+    enum View {
+        Scenes(MenuAction),
+        Looper,
+    }
+    for plays in [Plays::Stock, Plays::Hybrid, Plays::Custom] {
+        for view in [
+            View::Scenes(MenuAction::CopyScene),
+            View::Scenes(MenuAction::SwapScene),
+            View::Looper,
+        ] {
+            let case = format!("{plays:?}, {view:?}");
+            let (mut device, _media) = boot();
+            device.push(Event::Action(Action::SetMode(FootswitchMode::Stomp)));
+            settle(&mut device);
+            let bypass = SlotAction::Block {
+                position: GridPosition::new(0, 2).unwrap(),
+                target: BlockTarget::Bypass,
+            };
+            for edit in [
+                ActionEdit::Set(bypass),
+                ActionEdit::Mode(ModeKind::Momentary),
+            ] {
+                device.push(Event::Custom(CustomCommand::Slot {
+                    scope: match plays {
+                        Plays::Custom => LayoutScope::Global,
+                        _ => LayoutScope::Preset,
+                    },
+                    page: 0,
+                    slot: 0,
+                    gesture: Gesture::Press,
+                    edit: SlotEdit::Action { index: 0, edit },
+                }));
+                settle(&mut device);
+            }
+            if plays == Plays::Hybrid {
+                let modes = vec![FootswitchMode::StompScene, FootswitchMode::Preset];
+                device.push(Event::Action(Action::SetAllowedModes(modes)));
+                settle(&mut device);
+            }
+            let custom = device.state().performance.footswitch.custom;
+            assert_eq!(custom, plays != Plays::Hybrid, "{case}");
+
+            let scene = |device: &Device<Sim>| {
+                let current = device.state().current.as_ref().unwrap();
+                current.deployment.scene()
+            };
+            let (start, playing) = (bypassed(&device), scene(&device));
+            switch_a(&mut device, 1);
+            assert_eq!(bypassed(&device), !start, "{case}: held");
+            match view {
+                View::Scenes(action) => {
+                    activate(&mut device, Control::OpenMainMenu);
+                    activate(&mut device, Control::Menu(action));
+                }
+                View::Looper => {
+                    device.push(Event::UiInput(UiInput::Show(Screen::Looper)));
+                    settle(&mut device);
+                    assert!(device.state().looper_view, "{case}");
+                }
+            }
+            assert_eq!(bypassed(&device), !start, "{case}: the view opened");
+            let clipboard = device.state().perform.scene_clipboard;
+            assert_eq!(clipboard.is_some(), matches!(view, View::Scenes(_)));
+            switch_a(&mut device, 0);
+            assert_eq!(bypassed(&device), start, "{case}: released");
+            assert_eq!(device.state().performance.held, 0, "{case}");
+            assert!(device.state().perform.held.is_empty(), "{case}");
+            assert_eq!(device.state().perform.scene_clipboard, clipboard, "{case}");
+            assert_eq!(scene(&device), playing, "{case}");
+
+            match view {
+                View::Scenes(_) => {
+                    device.push(Event::Action(Action::SceneCopyMode(None)));
+                    device.push(Event::UiInput(UiInput::Show(Screen::Grid)));
+                }
+                View::Looper => device.push(Event::UiInput(UiInput::Hide(Screen::Looper))),
+            }
+            settle(&mut device);
+            assert_eq!(bypassed(&device), start, "{case}: closed");
+            switch_a(&mut device, 1);
+            assert_eq!(bypassed(&device), !start, "{case}: pressed again");
+            switch_a(&mut device, 0);
+            assert_eq!(bypassed(&device), start, "{case}: released again");
+        }
+    }
 }

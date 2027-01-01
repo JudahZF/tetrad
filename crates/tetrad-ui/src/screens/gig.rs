@@ -375,7 +375,7 @@ fn preset_tile(ui: &UiState, l: &mut Layout, bounds: Rect, tile: usize) {
     let p = l.palette;
     let s = &ui.snapshot;
     let preset = s.bank.presets.get(ui.preset_offset(tile));
-    let active = preset.is_some_and(|preset| s.preset_id == Some(preset.id))
+    let active = preset.is_some_and(|preset| s.playing_slot(preset.id))
         || s.bank.highlighted == Some(ui.preset_offset(tile) as u8);
     l.panel(bounds, if active { p.accent } else { p.surface }, 8.0, None);
     if let Some(preset) = preset {

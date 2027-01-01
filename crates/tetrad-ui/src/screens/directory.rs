@@ -802,11 +802,13 @@ pub(crate) enum ListQuery {
 /// `UiSnapshot::directory`; the sorted rows of the Directory list, the media picker (indices
 /// into `UiSnapshot::media`), the capture browser (into `CaptureLibrary::captures`) and the
 /// model list (into `UiSnapshot::models`), and the Date jump bar, of the shared snapshot
-/// lists ([`Lists`]) and the [`ListQuery`].
+/// lists ([`Lists`]) and the [`ListQuery`]. [`SearchResults`] keeps a single query
+/// across the Directory's three search tabs, including the open setlist fallback.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ListCache {
     index: RefCell<Option<(Weak<DirectoryView>, Arc<MediaIndex>)>>,
     directory: RefCell<Option<ListOrder>>,
+    search: RefCell<Option<SearchResults>>,
     picker: RefCell<Option<ListOrder>>,
     browser: RefCell<Option<ListOrder>>,
     models: RefCell<Option<ListOrder>>,
@@ -1002,57 +1004,105 @@ fn capture_filter(ui: &UiState, details: &MediaDetails, value: &str) -> bool {
         })
 }
 
-/// Search matches of one type: preset ids or media indices with their names.
-pub(crate) fn search_rows<'a>(ui: &'a UiState, kind: ItemKind) -> Vec<(u64, &'a str)> {
-    let query = ui.library_query.to_lowercase();
-    // Preset rows are indices into `DirectoryView::presets` (every setlist) when the
-    // application sends the index; else slots of the open setlist.
-    let index = &ui.snapshot.directory.presets;
-    let mut rows: Vec<(u64, &str)> = match kind {
-        ItemKind::Preset if !index.is_empty() => (0..)
-            .zip(index)
-            .map(|(row, preset)| (row, preset.title.as_str()))
-            .collect(),
-        ItemKind::Preset => ui
-            .snapshot
-            .presets
-            .iter()
-            .filter(|preset| {
-                !ui.snapshot
-                    .directory
-                    .slots
-                    .iter()
-                    .any(|slot| slot.id == preset.id && slot.empty)
-            })
-            .map(|preset| (preset.id, preset.title.as_str()))
-            .collect(),
-        ItemKind::Capture | ItemKind::Ir => {
-            let media = if kind == ItemKind::Capture {
-                MediaKind::Capture
-            } else {
-                MediaKind::Ir
-            };
-            ui.snapshot
-                .media
-                .iter()
-                .enumerate()
-                .filter(|(_, entry)| entry.folder.kind() == media)
-                .map(|(index, entry)| (index as u64, entry.name.as_str()))
-                .collect()
+/// One query across all three tabs. The header needs every count, but only a tab
+/// that has been shown needs its matches in display order.
+#[derive(Debug, Clone)]
+struct SearchResults {
+    directory: Weak<DirectoryView>,
+    presets: Weak<Vec<PresetItem>>,
+    media: Weak<Vec<MediaEntry>>,
+    query: String,
+    sort: Sort,
+    rows: [Arc<[u16]>; 3],
+    sorted: [bool; 3],
+}
+
+impl SearchResults {
+    fn matches(&self, ui: &UiState) -> bool {
+        self.query == ui.library_query
+            && self.sort == ui.directory.media_sort
+            && same(&self.directory, &ui.snapshot.directory)
+            && same(&self.presets, &ui.snapshot.presets)
+            && same(&self.media, &ui.snapshot.media)
+    }
+
+    fn new(ui: &UiState) -> Self {
+        let s = &ui.snapshot;
+        let query = ui.library_query.to_lowercase();
+        let matches = |name: &str| name.to_lowercase().contains(&query);
+        // The directory index and media each have at most MAX_MEDIA_ITEMS rows.
+        // The open setlist fallback has at most MAX_SETLIST_PRESETS rows.
+        let mut rows: [Vec<u16>; 3] = Default::default();
+        let presets = &mut rows[ItemKind::Preset as usize];
+        if s.directory.presets.is_empty() {
+            for (index, preset) in s.presets.iter().enumerate() {
+                if matches(&preset.title)
+                    && !s
+                        .directory
+                        .slots
+                        .iter()
+                        .any(|slot| slot.id == preset.id && slot.empty)
+                {
+                    presets.push(index as u16);
+                }
+            }
+        } else {
+            for (index, preset) in s.directory.presets.iter().enumerate() {
+                if matches(&preset.title) {
+                    presets.push(index as u16);
+                }
+            }
         }
+        for (index, entry) in s.media.iter().enumerate() {
+            if matches(&entry.name) {
+                let kind = match entry.folder.kind() {
+                    MediaKind::Capture => ItemKind::Capture,
+                    MediaKind::Ir => ItemKind::Ir,
+                };
+                rows[kind as usize].push(index as u16);
+            }
+        }
+        Self {
+            directory: Arc::downgrade(&s.directory),
+            presets: Arc::downgrade(&s.presets),
+            media: Arc::downgrade(&s.media),
+            query: ui.library_query.clone(),
+            sort: ui.directory.media_sort,
+            rows: rows.map(Arc::from),
+            sorted: [false; 3],
+        }
+    }
+}
+
+/// Source indices, sorted for the active tab only. A fallback preset's index
+/// addresses `UiSnapshot::presets`, not its (possibly sparse) slot ID.
+pub(super) fn search_rows(ui: &UiState, kind: ItemKind) -> Arc<[u16]> {
+    let mut cache = ui.list_cache.search.borrow_mut();
+    let search = match &mut *cache {
+        Some(search) if search.matches(ui) => search,
+        _ => cache.insert(SearchResults::new(ui)),
     };
-    rows.retain(|(_, name)| name.to_lowercase().contains(&query));
-    let details = MediaDetails::new(ui);
-    let roles = |row: &(u64, &'a str)| match kind {
-        ItemKind::Preset => {
-            let slot = (index.is_empty())
-                .then(|| {
-                    let slots = &ui.snapshot.directory.slots;
-                    slots.iter().find(|slot| slot.id == row.0)
-                })
-                .flatten();
+    let tab = kind as usize;
+    let rows = &mut search.rows[tab];
+    if ui.directory.search == Some(kind) && !search.sorted[tab] && rows.len() > 1 {
+        let s = &ui.snapshot;
+        let details = (kind != ItemKind::Preset).then(|| MediaDetails::new(ui));
+        let roles = |index: u16| {
+            let index = usize::from(index);
+            if let Some(details) = &details {
+                return details.roles(&s.media[index]);
+            }
+            let (name, slot) = if let Some(preset) = s.directory.presets.get(index) {
+                (&preset.title, None)
+            } else {
+                let preset = &s.presets[index];
+                (
+                    &preset.title,
+                    s.directory.slots.iter().find(|slot| slot.id == preset.id),
+                )
+            };
             Roles {
-                name: row.1,
+                name,
                 author: slot.map_or("", |slot| &slot.author),
                 date: slot.and_then(|slot| stock_date(&slot.date)),
                 instrument: PreferredInstrument::NotSet,
@@ -1061,12 +1111,15 @@ pub(crate) fn search_rows<'a>(ui: &'a UiState, kind: ItemKind) -> Vec<(u64, &'a 
                 id: "",
                 pinned: false,
             }
+        };
+        let mut order: Vec<_> = rows.iter().map(|&i| (i, roles(i))).collect();
+        order.sort_by(|a, b| search.sort.order(&a.1, &b.1));
+        for (row, (index, _)) in Arc::make_mut(rows).iter_mut().zip(order) {
+            *row = index;
         }
-        _ => details.roles(&ui.snapshot.media[row.0 as usize]),
-    };
-    let mut rows: Vec<_> = rows.into_iter().map(|row| (row, roles(&row))).collect();
-    rows.sort_by(|a, b| ui.directory.media_sort.order(&a.1, &b.1));
-    rows.into_iter().map(|(row, _)| row).collect()
+        search.sorted[tab] = true;
+    }
+    Arc::clone(rows)
 }
 
 impl UiState {
@@ -1850,6 +1903,23 @@ impl UiState {
             .collect()
     }
 
+    /// Only this tab needs the file list that changes on each preset load.
+    pub fn shows_preset_recents(&self) -> bool {
+        self.screen() == Screen::Presets
+            && self.directory.category == Category::Favorites
+            && self.directory.recent
+            && self.directory.favorites == ItemKind::Preset
+    }
+
+    pub(super) fn slot_favorite(&self, id: u64) -> Option<u64> {
+        self.snapshot
+            .directory
+            .slots
+            .iter()
+            .find(|slot| slot.id == id)?
+            .favorite
+    }
+
     /// A preset row's ⋮ (or a long press on the row).
     pub(crate) fn preset_menu(&mut self, id: u64) {
         self.open_popup(Popup::Preset(id));
@@ -2186,9 +2256,9 @@ impl UiState {
             }
             ItemAction::Duplicate => return vec![UiCommand::DuplicatePreset { id }],
             ItemAction::Favorite => {
-                return vec![UiCommand::SetFavorite {
-                    id,
-                    favorite: !snapshot.favorite,
+                return vec![match self.slot_favorite(id) {
+                    Some(index) => UiCommand::RemoveFavorite { index },
+                    None => UiCommand::FavoritePresets { ids: vec![id] },
                 }];
             }
             ItemAction::Delete => self.overlay = Some(Overlay::Confirm(Confirm::DeletePreset(id))),
@@ -2782,6 +2852,60 @@ mod tests {
         ui.set_snapshot(next).unwrap();
         // "3" has no details, so no date: it sorts first.
         assert_eq!(names(&ui), ["C", "A", "B"]);
+    }
+
+    /// A counted tab sorts when opened. Repeated layouts reuse the order until a
+    /// sort, query, media, directory metadata or open preset list changes.
+    #[test]
+    fn kept_search_rows_follow_the_query_and_source_lists() {
+        let mut ui = UiState::default();
+        let media = ["A10", "A2", "B"].map(|name| MediaEntry {
+            folder: MediaFolder::MyCaptures,
+            name: name.into(),
+            value: name.into(),
+        });
+        let snapshot = UiSnapshot {
+            media: Vec::from(media).into(),
+            presets: vec![PresetItem {
+                id: 19,
+                title: "Blue".into(),
+            }]
+            .into(),
+            ..UiSnapshot::default()
+        };
+        ui.set_snapshot(snapshot).unwrap();
+        ui.show(Screen::Presets);
+        ui.directory.search = Some(ItemKind::Preset);
+        ui.library_query = "a".into();
+        let captures = |ui: &UiState| search_rows(ui, ItemKind::Capture);
+        assert_eq!(captures(&ui).len(), 2);
+        ui.directory.search = Some(ItemKind::Capture);
+        let rows = captures(&ui);
+        assert_eq!(&*rows, &[1, 0]);
+        assert!(Arc::ptr_eq(&rows, &captures(&ui)));
+        ui.directory.media_sort.descending = true;
+        assert_eq!(&*captures(&ui), &[0, 1]);
+        let mut next = ui.snapshot().clone();
+        Arc::make_mut(&mut next.directory).pinned_captures = vec!["A2".into()];
+        ui.set_snapshot(next).unwrap();
+        assert_eq!(&*captures(&ui), &[1, 0]);
+        ui.library_query = "b".into();
+        assert_eq!(&*captures(&ui), &[2]);
+        let mut next = ui.snapshot().clone();
+        Arc::make_mut(&mut next.media).swap(0, 2);
+        ui.set_snapshot(next).unwrap();
+        assert_eq!(&*captures(&ui), &[0]);
+        ui.directory.search = Some(ItemKind::Preset);
+        let shown = |ui: &UiState| {
+            ui.hit_regions()
+                .iter()
+                .any(|r| r.control == Control::SelectPreset(19))
+        };
+        assert!(shown(&ui));
+        let mut next = ui.snapshot().clone();
+        Arc::make_mut(&mut next.presets)[0].title = "Red".into();
+        ui.set_snapshot(next).unwrap();
+        assert!(!shown(&ui));
     }
 
     /// Health r34 #9 (d): host timing of one capture list layout with 2000 dated captures

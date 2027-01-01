@@ -711,7 +711,7 @@ fn presets(ui: &UiState, l: &mut Layout) {
                 let preset = &s.presets[index];
                 let b = Rect::new(LIST.x, top + (index as u32 * ROW) as i32, LIST.width, ROW);
                 let label = format!("{} {}", slot_label(preset.id, size), preset.title);
-                let selected = s.preset_id == Some(preset.id);
+                let selected = s.playing_slot(preset.id);
                 match checked {
                     Some(checked) => {
                         crate::widgets::list_row(
@@ -827,10 +827,8 @@ pub(super) fn popup(ui: &UiState, l: &mut Layout) {
             crate::widgets::dropdown_list(l, anchor, &labels, None, offset);
         }
         Popup::Filter => filter_menu(ui, l),
-        // The application favorites only the loaded, saved preset (Grid ⋮, manual §5).
         // Copy needs a setlist to go to; Move also needs the browsed one to be writable.
         Popup::Preset(id) => {
-            let favorite = s.preset_id == Some(id) && s.preset_file;
             let target = super::preset_target::targets(s).next().is_some();
             let movable = target
                 && super::preset_target::writable(s)
@@ -845,12 +843,12 @@ pub(super) fn popup(ui: &UiState, l: &mut Layout) {
                     item(ItemAction::Copy, "Copy", target),
                     item(
                         ItemAction::Favorite,
-                        if favorite && s.favorite {
+                        if ui.slot_favorite(id).is_some() {
                             "In your favorites"
                         } else {
                             "Add to Favorites"
                         },
-                        favorite,
+                        ui.slot_filled(id),
                     ),
                     item(ItemAction::Move, "Move", movable),
                     item(ItemAction::Upload, "Upload", true),

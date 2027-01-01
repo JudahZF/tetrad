@@ -285,8 +285,16 @@ Controls in Custom Mode** is off.
   closes it. **Down** and **Tap** are switches of the page: the Down + Tap mode chord, tap tempo
   on Tap and the tuner on a Tap hold do not work. Use a switch action or the screen for tap
   tempo and the tuner.
-- A switch that you hold while the page changes stays on its action: its release ends what its
-  press started. When the mode ends, Tetrad releases the switches that are held.
+- A switch that you hold while the page changes keeps its action. When the mode ends, Tetrad
+  releases the switches that are held.
+- If you open **Copy Scene**, **Swap Scene**, the Looper or the bank overlay while you hold
+  a momentary bypass, releasing the footswitch still restores the block. This also works on
+  the Stomp row of a hybrid.
+- An Up or Down press that the Looper or scene dialog takes cannot step to another preset
+  or bank when you release it after closing the view.
+- If you hold a Looper footswitch and close the Looper, releasing it still ends the
+  Looper button press. If a running program took the previous release, the next press
+  in the Looper ends the old action first.
 - MIDI CC#35 to 42 press switches A to H of the current page, as in the other modes.
 
 ## Up and Down switches

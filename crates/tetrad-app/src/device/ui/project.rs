@@ -1,5 +1,4 @@
-//! Device [`State`] → [`UiSnapshot`]. Pure apart from the library cache, which the bridge
-//! refreshes only when the browsed setlist or the loaded preset changes (directory reads).
+//! Device [`State`] → [`UiSnapshot`]. The bridge owns the cached library listing.
 //!
 //! Cost per call: 32 grid cells, the selected block's parameters (formatted by tetrad-core),
 //! about 40 settings and the cached catalog list. `State` has no change flags, so the bridge
@@ -277,15 +276,10 @@ pub(super) fn snapshot(state: &State, local: &Local) -> UiSnapshot {
                     path.strip_prefix(factory)
                         .is_some_and(|rest| rest.starts_with('/'))
                 });
-            // No stored setlist is the first user setlist (`preset::setlist`).
-            let key = settings.last_preset.setlist.as_deref();
-            snapshot.preset_setlist = (local.library)
-                .and_then(|library| {
-                    (library.setlists.iter().take(MAX_LIST_ITEMS)).position(|setlist| match key {
-                        Some(key) => setlist.path == key || setlist.name == key,
-                        None => setlist.path != factory,
-                    })
-                })
+            snapshot.preset_setlist = local
+                .library
+                .and_then(|library| super::playing_setlist(&library.setlists, state))
+                .filter(|id| *id < MAX_LIST_ITEMS)
                 .map(|id| id as u64);
             snapshot.preset_instrument = state.preset_instrument;
             snapshot.can_undo = state.history.can_undo();

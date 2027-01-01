@@ -3100,12 +3100,10 @@ fn a_load_undo_refuses_a_file_replaced_since() {
     let metadata = Control::PresetMetadata;
     activate(&mut device, metadata(PresetMetadataControl::Open));
     activate(&mut device, metadata(PresetMetadataControl::Save));
-    // The raw delete did not refresh the Directory view, so slot 0 still shows Light: the
-    // page asks before it saves there.
+    // The raw delete invalidates the listing too. Save As sees an empty slot.
     let page = |control| Control::SaveTarget(control);
     activate(&mut device, page(tetrad_ui::SaveTargetControl::Slot(0)));
     activate(&mut device, page(tetrad_ui::SaveTargetControl::Save));
-    activate(&mut device, page(tetrad_ui::SaveTargetControl::Overwrite));
     let light = format!("{}/Light.pb", common::SETLIST);
     let presets = &device.state().library.as_ref().unwrap().presets;
     assert_eq!(presets.slots("My Presets").unwrap()[0], Some(light.clone()));
@@ -3973,9 +3971,45 @@ fn io_settings_timing() {
     );
 }
 
+/// A load can share the setlist and search data until a write. The Directory must still
+/// show the newest recent, including a load made with the Directory already open.
+#[test]
+fn switching_presets_keeps_the_listing_and_updates_recents() {
+    use std::sync::Arc;
+    use tetrad_ui::LibraryControl;
+    let specs = STOCK.specs();
+    let (mut device, _log, _media) = common::boot(Media::new([
+        ("Light", light_preset(&specs, 2)),
+        ("Second", light_preset(&specs, 3)),
+    ]));
+    let listing = Arc::clone(&device.bridges().ui.view().snapshot().directory);
+    device.push(Event::Action(Action::LoadPreset {
+        target: tetrad_app::device::PresetRef {
+            setlist: None,
+            index: 1,
+        },
+        reload: true,
+    }));
+    device.step();
+    let s = device.bridges().ui.view().snapshot();
+    assert_eq!(s.preset_id, Some(1));
+    assert!(Arc::ptr_eq(&listing, &s.directory));
+    activate(&mut device, Control::Navigate(Screen::Presets));
+    let recent = |device: &Device<Sim>| {
+        device.bridges().ui.view().snapshot().directory.recents[0]
+            .value
+            .clone()
+    };
+    assert!(recent(&device).ends_with("/Second.pb"));
+    activate(&mut device, Control::SelectPreset(0));
+    activate(&mut device, Control::Library(LibraryControl::Category));
+    activate(&mut device, Control::Choose(0));
+    activate(&mut device, Control::Library(LibraryControl::Recent(true)));
+    assert!(recent(&device).ends_with("/Light.pb"));
+}
+
 /// Host timing of a preset change (the load and its frame) with a full library: eight more
-/// setlists of 64 presets with sidecars, 64 recents and 20 favorites. Each change loads a
-/// named preset and builds the Directory again. Timing only:
+/// setlists of 64 presets with sidecars, 64 recents and 20 favorites. Timing only:
 /// `cargo test -p tetrad-app --release --test device_ui preset_change_timing -- --ignored
 /// --nocapture`.
 #[test]
@@ -4126,6 +4160,51 @@ fn light_in_two_setlists() -> (Device<Sim>, Rc<RefCell<Log>>, Media, String) {
     };
     let (device, log, media) = common::boot(media);
     (device, log, media, b)
+}
+
+/// The row menu follows the browsed file, even when the same slot and title are playing
+/// in another setlist. The Grid still follows the playing file.
+#[test]
+fn favorite_uses_the_browsed_file_only_in_the_directory() {
+    use tetrad_ui::{ItemAction, LibraryControl, MenuAction};
+    let (mut device, _log, media, b) = light_in_two_setlists();
+    let id = device
+        .bridges()
+        .ui
+        .view()
+        .snapshot()
+        .setlists
+        .iter()
+        .find(|item| item.title == b)
+        .unwrap()
+        .id;
+    let favorite = Control::Library(LibraryControl::Item(ItemAction::Favorite));
+    activate(&mut device, Control::Navigate(Screen::Presets));
+    activate(&mut device, Control::Library(LibraryControl::Setlist(id)));
+    activate(&mut device, Control::PresetMenu(0));
+    activate(&mut device, favorite);
+    let favorites = || std::fs::read_to_string(media.0.join("favorites")).unwrap();
+    assert_eq!(
+        favorites().lines().nth(1),
+        Some("/media/p4/Presets/B/Light.pb")
+    );
+    let snapshot = device.bridges().ui.view().snapshot();
+    assert!(!snapshot.favorite);
+    assert_eq!(snapshot.active_setlist, Some(id));
+    activate(&mut device, Control::PresetMenu(0));
+    activate(&mut device, favorite);
+    assert!(favorites().is_empty());
+    for _ in 0..2 {
+        device.push(Event::UiInput(UiInput::View(InputEvent::Back)));
+        device.step();
+    }
+    activate(&mut device, Control::OpenMainMenu);
+    scroll_device_menu(&mut device);
+    activate(&mut device, Control::Menu(MenuAction::ToggleFavorite));
+    assert_eq!(
+        favorites().lines().nth(1),
+        Some("/media/p4/Presets/My Presets/Light.pb")
+    );
 }
 
 /// Review r35 G1: Grid ⋮ Delete Preset is open on My Presets slot 0 when slot 0 of setlist B
