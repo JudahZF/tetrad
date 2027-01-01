@@ -110,6 +110,161 @@ fn save(
     preset::save(library, current, specs, &request).unwrap()
 }
 
+/// A newer stamp alone does not prevent playback. Refuse only when importing would
+/// discard a new block or a new parameter, including when a file changed before Save.
+#[test]
+fn newer_coros_models_survive_a_refused_load_and_save() {
+    let specs = specs();
+    let (_root, mut library) = library("newer-coros");
+    let mut current = new_current(&library, &specs);
+    let path = save(&mut library, &mut current, &specs, 0, "Live", 1_600_000_000).path;
+    let mut stored = library.load(&path).unwrap();
+    let mut newer = Preset::try_from(&stored.document).unwrap();
+    newer.modified_version = vec!["4.2.0".into()];
+    newer.chains[0].models[1].hash = Some(u32::MAX); // Stock empty slot.
+    let prepare = |preset| preset::prepare(preset, &specs, false, None, Default::default());
+    assert!(prepare(newer.clone()).is_ok());
+
+    let mut new_device = newer.clone();
+    new_device.chains[0].models[2].hash = Some(99_999);
+    assert!(matches!(
+        prepare(new_device.clone()),
+        Err(preset::PresetError::Preset(
+            tetrad_preset::Error::NewerModel(99_999)
+        ))
+    ));
+    new_device.modified_version = current.preset.modified_version.clone();
+    assert!(prepare(new_device).unwrap().preset.chains[0].models[2].is_empty());
+
+    let output = &mut newer.chains[0].output_control[0];
+    output.params.push(output.params[0].clone());
+    assert!(matches!(
+        prepare(newer.clone()),
+        Err(preset::PresetError::Preset(
+            tetrad_preset::Error::NewerModel(23000)
+        ))
+    ));
+    stored
+        .document
+        .modify(|preset| {
+            *preset = newer;
+            Ok(())
+        })
+        .unwrap();
+    library.save(&mut stored).unwrap();
+    let request = SaveRequest {
+        slot: &PresetRef {
+            setlist: None,
+            index: 0,
+        },
+        name: "Live",
+        now: SystemTime::UNIX_EPOCH,
+        account_name: "",
+        account_id: "",
+        creator: Creator::Quad,
+    };
+    assert!(matches!(
+        preset::save(&mut library, &mut current, &specs, &request),
+        Err(preset::PresetError::Preset(
+            tetrad_preset::Error::NewerModel(23000)
+        ))
+    ));
+    assert_eq!(library.load(&path).unwrap().raw(), stored.raw());
+}
+
+#[test]
+fn newer_coros_migration_keeps_nested_unknown_fields() {
+    let specs = specs();
+    let catalog = preset::DeviceCatalog(&specs);
+    let mut preset = Preset::new_default("4.2.0", &catalog).unwrap();
+    let opaque = vec![0, 255, 1];
+    let scene = &mut preset.chains[0].input_control[0].params[0].values[0];
+    scene.value = None; // Imported as 0.0.
+    scene
+        .unknown
+        .set_bytes_field(90, Some(opaque.clone()))
+        .unwrap();
+    let unknown = scene.unknown.clone();
+    preset.chains[0].models[1].hash = Some(u32::MAX);
+    preset.chains[0].models[1].unknown = unknown.clone();
+    preset.bypass[0].col_bypass[1].unknown = unknown.clone();
+    let mut document =
+        tetrad_preset::PresetDocument::parse(&preset.to_bytes(), Default::default()).unwrap();
+    document.modify(|p| p.migrate(&catalog)).unwrap();
+    let loaded = Preset::try_from(&document).unwrap();
+    let scene = &loaded.chains[0].input_control[0].params[0].values[0];
+    assert_eq!(scene.value, Some(tetrad_preset::ParamValue::Float(0.0)));
+    assert_eq!(scene.unknown.bytes_field(90), Some(opaque));
+    assert_eq!(loaded.chains[0].models[1].hash, Some(0));
+    assert_eq!(loaded.chains[0].models[1].unknown, unknown);
+    assert_eq!(loaded.bypass[0].col_bypass[1].unknown, unknown);
+}
+
+#[test]
+fn driver_scene_edits_keep_the_recalled_scenes_unknown_fields_on_disk() {
+    let specs = specs();
+    let (_root, mut library) = library("driver-scene-fields");
+    let mut current = new_current(&library, &specs);
+    let lane = Site::OutputControl(Row::new(0).unwrap());
+    let scene = current.deployment.scene().index();
+    let extra = vec![0x80, 0x01, 0xff];
+    current.preset.chains[0].output_control[0].params[0].values[scene]
+        .unknown
+        .set_bytes_field(90, Some(extra.clone()))
+        .unwrap();
+    preset::store_scene_slot(&mut current, &specs, lane, 0, 0.25).unwrap();
+    let path = save(
+        &mut library,
+        &mut current,
+        &specs,
+        0,
+        "Scene",
+        1_600_000_000,
+    )
+    .path;
+    let stored = preset::read(&library, Some(&path), &specs).unwrap();
+    let param = preset::stored_param(&stored, lane, 0).unwrap();
+    assert_eq!(param.values[scene].unknown.bytes_field(90), Some(extra));
+    assert_eq!(
+        preset::stored_parameter(&stored, lane, 0, scene),
+        Some(0.25)
+    );
+}
+
+/// The oldest-compatible stamp alone can flag a newer file. A refusal must leave
+/// its original wire bytes intact even when it happens late in migration.
+#[test]
+fn newer_coros_controls_and_tempo_are_never_silently_replaced() {
+    let specs = specs();
+    let catalog = preset::DeviceCatalog(&specs);
+    let mut newer = Preset::new_default("4.1.0", &catalog).unwrap();
+    newer.oldest_compatible_version = vec!["4.2.0".into()];
+    let cases: [fn(&mut Preset); 4] = [
+        |p| p.created_version.clear(),
+        |p| {
+            let inputs = &mut p.chains[0].input_control;
+            inputs.push(inputs[0].clone());
+        },
+        |p| p.tempo_program_data.push(p.tempo_program_data[0].clone()),
+        |p| {
+            p.tempo = Some(100);
+            p.scene_tempo = vec![100; 8];
+        },
+    ];
+    for change in cases {
+        let mut preset = newer.clone();
+        change(&mut preset);
+        let bytes = preset.to_bytes();
+        let mut document =
+            tetrad_preset::PresetDocument::parse(&bytes, Default::default()).unwrap();
+        assert!(matches!(
+            document.modify(|p| p.migrate(&catalog)),
+            Err(tetrad_preset::Error::Unsupported(_))
+        ));
+        assert_eq!(document.to_bytes(), bytes);
+    }
+}
+
 /// Review w2c-io R1: a grid edit stores string parameters as text and keeps MUTE, so a cab's
 /// IR and mute survive save and reload.
 #[test]
@@ -941,7 +1096,7 @@ fn a_save_as_of_a_factory_preset_stamps_the_account_and_the_product() {
 
 /// r50: a plain Save over a user preset writes a new record (`0x5b7438` → `0x7c4db8`, the
 /// folder copies it whole, `0x1eb11c`): the preset's own author and tags stay, the slot's
-/// instrument stays (`0x5b9078`), `cloudId`, `description` and unknown keys go.
+/// instrument stays (`0x5b9078`), `cloudId` and `description` go. (O) Keep unknown keys.
 #[test]
 fn a_plain_save_keeps_the_author_and_instrument_and_drops_cloud_fields() {
     let specs = specs();
@@ -962,7 +1117,8 @@ fn a_plain_save_keeps_the_author_and_instrument_and_drops_cloud_fields() {
     assert_eq!(sidecar.text("author"), Some("First Player"), "a new preset");
     sidecar.set_text("cloudId", "cloud-1");
     sidecar.set_text("description", "notes");
-    sidecar.set_text("extra", "kept by no save");
+    let extra = serde_json::json!({"flags": [1, 2, null], "enabled": false});
+    sidecar.fields.insert("extra".into(), extra.clone());
     library.save(&mut stock).unwrap();
 
     let again = account_request(&slot, "Lead", "Other Player");
@@ -978,7 +1134,7 @@ fn a_plain_save_keeps_the_author_and_instrument_and_drops_cloud_fields() {
         assert_eq!(sidecar.text(key), Some(value), "{key}");
     }
     assert_eq!(sidecar.texts("tags"), ["Lead"]);
-    assert_eq!(sidecar.text("extra"), None);
+    assert_eq!(sidecar.fields["extra"], extra);
 }
 
 /// r50: the save author is the account display name (`ui_username`, `0x2ff44c`), not the

@@ -51,10 +51,15 @@ pub trait ModelCatalog {
     /// [`TEMPO_RANGE`]. Stock maps it with `0x0064b8f8(bpm, min, max, skew, 1)`.
     fn tempo_value(&self, bpm: u32) -> Option<f32>;
 
-    /// True only when the catalog is the full device ModelRepo. Then a grid
-    /// model it lacks is emptied, as stock does; otherwise the block is kept.
+    /// True only for a full device ModelRepo. Stock empties unknown grid
+    /// models. A partial catalog keeps them.
     fn is_complete(&self) -> bool {
         false
+    }
+
+    /// The device catalog's CorOS version. Offline catalogs have no build identity.
+    fn firmware_version(&self) -> Option<Version> {
+        None
     }
 }
 
@@ -194,7 +199,7 @@ fn imported_controls(stored: &Param, assignable: bool) -> ParameterControls {
 }
 
 /// Writes runtime state into a stored parameter in the stock saver shape.
-/// Scene values that keep their bits keep their value messages and unknowns.
+/// Update only the known value so even a converted scene keeps its unknown fields.
 fn store(param: &mut Param, runtime: &RuntimeParameter) {
     param.expression = Some(runtime.controls.expression_assignment);
     param.expression_min = Some(runtime.controls.expression_min);
@@ -202,18 +207,7 @@ fn store(param: &mut Param, runtime: &RuntimeParameter) {
     param.scene_mode = Some(runtime.controls.scene_mode);
     param.values.resize_with(SCENES, SceneValue::default);
     for (slot, value) in param.values.iter_mut().zip(&runtime.scenes) {
-        let value = from_core(value.clone());
-        let unchanged = match (&slot.value, &value) {
-            (Some(ParamValue::Float(a)), ParamValue::Float(b)) => a.to_bits() == b.to_bits(),
-            (Some(a), b) => a == b,
-            (None, _) => false,
-        };
-        if !unchanged {
-            *slot = SceneValue {
-                value: Some(value),
-                ..SceneValue::default()
-            };
-        }
+        slot.value = Some(from_core(value.clone()));
     }
 }
 
@@ -330,12 +324,28 @@ impl Preset {
             && self.legacy_stomp_mode_stomp_data.is_empty()
     }
 
-    /// Applies the recovered load-time import. Run it through
+    /// Applies the recovered load-time import. (O) Refuse a newer preset if the
+    /// device catalog would erase a block or discard parameters. Run it through
     /// [`crate::PresetDocument::modify`] so that a refusal changes nothing.
     pub fn migrate(&mut self, catalog: &impl ModelCatalog) -> Result<MigrationReport> {
         self.check_stock_loadable()?;
         let versions = self.import_versions()?;
+        // (O) Check the stored stamps before an absent created version would
+        // make the stock importer treat all three as 1.0.3.
+        let newer = catalog.firmware_version().is_some_and(|running| {
+            [
+                &self.created_version,
+                &self.modified_version,
+                &self.oldest_compatible_version,
+            ]
+            .into_iter()
+            .filter_map(|field| field.first())
+            .any(|stamp| parse_version(stamp) > running)
+        });
         if self.created_version.is_empty() {
+            if newer {
+                return Err(Error::Unsupported("incomplete versions from a newer CorOS"));
+            }
             let legacy = "1.0.3".to_owned();
             self.created_version = vec![legacy.clone()];
             self.modified_version = vec![legacy.clone()];
@@ -359,6 +369,9 @@ impl Preset {
             let id = model.hash.unwrap_or(0);
             let metadata = catalog.model(id).ok_or(Error::UnknownModel(id))?;
             let before = model.params.len();
+            if newer && before > metadata.params.len() {
+                return Err(Error::NewerModel(id));
+            }
             import_model(model, &metadata, versions.modified)?;
             report.imported_models += 1;
             report.resized_models += usize::from(before != model.params.len());
@@ -370,9 +383,18 @@ impl Preset {
                 if model_id == 0 {
                     continue;
                 }
+                if newer && model.is_empty() {
+                    // Sidechain edits need hash 0. Keep the rest of a newer
+                    // sentinel and its bypass record, including unknown fields.
+                    model.hash = Some(0);
+                    continue;
+                }
                 if catalog.model(model_id).is_none() {
                     // The 0xFFFFFFFF empty slot is emptied too, but is not an unknown block.
                     if !model.is_empty() {
+                        if newer && report.unknown_blocks_emptied {
+                            return Err(Error::NewerModel(model_id));
+                        }
                         report.unknown_blocks.push(UnknownBlock {
                             slot: Slot { row, column },
                             model_id,
@@ -409,6 +431,9 @@ impl Preset {
                 (&mut chain.input_control, INPUT_CONTROL_ID),
             ] {
                 if controls.len() != 1 {
+                    if newer && controls.len() > 1 {
+                        return Err(Error::Unsupported("extra lane controls from a newer CorOS"));
+                    }
                     *controls = vec![lane_control(id, catalog)?];
                     report.default_controls += 1;
                 } else if !controls[0].is_empty() {
@@ -424,7 +449,14 @@ impl Preset {
                 import(model)?;
             }
         }
-        if self.tempo.is_some() && !self.scene_tempo.is_empty() {
+        let legacy_tempo = self.tempo.is_some() && !self.scene_tempo.is_empty();
+        if newer
+            && (self.tempo_program_data.len() > 1
+                || (legacy_tempo && !self.tempo_program_data.is_empty()))
+        {
+            return Err(Error::Unsupported("extra tempo models from a newer CorOS"));
+        }
+        if legacy_tempo {
             self.migrate_tempo(catalog)?;
             report.converted_tempo = true;
         } else if let Some(model) = self.tempo_program_data.first_mut() {

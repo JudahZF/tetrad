@@ -10,9 +10,7 @@
 //! fixed option by its label; a source that is gone selects option 0.
 
 use crate::{
-    COLUMNS, Error, ParamValue, ROWS, Result, SCENES, Slot,
-    migrate::ModelCatalog,
-    model::{Preset, SceneValue},
+    COLUMNS, Error, ParamValue, Preset, ROWS, Result, SCENES, Slot, migrate::ModelCatalog,
 };
 
 /// Fixed options before the block sources. `0x005319fc` pads or cuts the XML
@@ -157,19 +155,13 @@ impl Preset {
             };
             let param = next.chains[new.row].models[new.column].param_mut(position)?;
             for scene in param.values.iter_mut().take(SCENES) {
-                let Some(ParamValue::Float(stored)) = scene.value else {
+                let Some(ParamValue::Float(stored)) = &mut scene.value else {
                     continue;
                 };
-                let Some(choice) = decode(stored, &old_sources) else {
+                let Some(choice) = decode(*stored, &old_sources) else {
                     continue;
                 };
-                let value = encode(choice, &new_sources);
-                if value.to_bits() != stored.to_bits() {
-                    *scene = SceneValue {
-                        value: Some(ParamValue::Float(value)),
-                        ..SceneValue::default()
-                    };
-                }
+                *stored = encode(choice, &new_sources);
             }
         }
         *self = next;

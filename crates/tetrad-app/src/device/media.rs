@@ -1594,9 +1594,8 @@ pub fn set_saving_destination(
 }
 
 /// Boot, before the library opens: the stock `zenui.db` patch chain (`0x00483b18`). It runs
-/// only when the run may persist and the database does not open as 410.1. The text of a
-/// notice comes back when it changed something or stopped; a stopped upgrade keeps the file
-/// and the earlier patches (`StockDb::upgrade` rolls the failed patch back).
+/// only when the run may persist and a read-only open did not find schema 410.1 or newer.
+/// A notice reports changes or a refusal. (O) A failed upgrade rolls back the whole chain.
 pub fn upgrade_database(
     path: &std::path::Path,
     options: &super::bringup::RunOptions,

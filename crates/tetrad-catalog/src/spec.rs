@@ -246,9 +246,18 @@ pub struct ModelSpec {
     pub plugin_id: Option<u32>,
     pub hidden: bool,
     pub internal: bool,
+    /// Retain XML order and repeated IDs, including on models with `replaces_switch`.
     pub replaces: Vec<u32>,
+    /// (I) In the 4.2 catalog this indexes a combo box with one choice per
+    /// `replaces` entry. No switch choice is inferred for a stored ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaces_switch: Option<u32>,
     pub clones: Vec<u32>,
     pub sidechain: Option<SidechainSpec>,
+    /// (C) The explicit `sidechainInternal` value. Use [`Self::has_internal_sidechain`]
+    /// to include older catalogs that omit it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sidechain_internal: Option<bool>,
     pub secondary_stomp_parameter: Option<u32>,
     pub parameters: Vec<ParamSpec>,
     /// `None` when the module report has no row for this model and its clone base has none.
@@ -264,6 +273,20 @@ pub struct ModelSpec {
 }
 
 impl ModelSpec {
+    /// (C) CorOS 4.1 sinks without a receive router or its bypass flag
+    /// (`0x5fb108`, `0x517228`).
+    pub const ROUTERLESS_SIDECHAIN: [u32; 4] = [16_008, 16_013, 18_012, 30_001];
+
+    /// (I) On 4.2, `sidechainInternal` matches ModuleStats field 14 on all
+    /// eleven internal sinks, including the four 4.1 IDs. Only a model with a
+    /// sidechain selector can take the internal path.
+    pub fn has_internal_sidechain(&self) -> bool {
+        self.sidechain.is_some()
+            && self
+                .sidechain_internal
+                .unwrap_or_else(|| Self::ROUTERLESS_SIDECHAIN.contains(&self.id))
+    }
+
     pub fn parameter(&self, index: u32) -> Option<&ParamSpec> {
         self.parameters.get(index as usize)
     }
@@ -369,8 +392,10 @@ impl Specs {
                     hidden: is_hidden(model.hidden.as_ref()),
                     internal: model.internal == Some(true),
                     replaces: model.replaces.clone().unwrap_or_default(),
+                    replaces_switch: model.replaces_switch,
                     clones: model.clones.clone().unwrap_or_default(),
                     sidechain,
+                    sidechain_internal: model.sidechain_internal,
                     secondary_stomp_parameter: model.secondary_stomp_parameter,
                     parameters,
                     stats,
@@ -409,7 +434,8 @@ impl Specs {
     }
 
     /// The model that a stored ID resolves to after stock `replaces` links:
-    /// a model listing `old` in `replaces` supersedes it.
+    /// a model listing `old` in `replaces` supersedes it. This lookup identifies
+    /// the model only. A repeated ID does not uniquely identify a switch choice.
     pub fn replacement(&self, id: u32) -> Option<&ModelSpec> {
         self.models
             .values()

@@ -78,10 +78,17 @@ pub struct Model {
     pub internal: Option<bool>,
     pub skip_self_test: Option<bool>,
     pub reuse_pmco: Option<bool>,
+    /// Ordered model IDs. A 4.2 list can name the same model more than once.
     pub replaces: Option<Vec<u32>>,
+    /// (C) CorOS 4.2 `replaces_switch` value. Unrecognised text stays in `attributes`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaces_switch: Option<u32>,
     pub clones: Option<Vec<u32>>,
     pub sidechain: Option<u32>,
     pub sidechain_in: Option<u32>,
+    /// (C) CorOS 4.2 `sidechainInternal` flag. Absence is distinct from false.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sidechain_internal: Option<bool>,
     pub secondary_stomp_parameter: Option<u32>,
     pub padding: Option<Resources>,
     /// Ordered by XML position; explicit indices do not reorder parameters.

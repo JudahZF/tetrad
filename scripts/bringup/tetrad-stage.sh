@@ -4,7 +4,7 @@
 #
 # Runs only when executed (`sh /media/p4/tetrad/bin/tetrad-stage.sh probe 120`); sourcing
 # the file defines a function and runs nothing. It prints its plan, lets tetrad check
-# the options (`bringup --check`, nothing opens), then stops stock ZenUI and starts
+# the options (`bringup --check`) and firmware (`run --check`), then stops stock ZenUI and starts
 # tetrad in one step (the stock process killer lives in stock ZenUI, so the window must
 # be short). Stock gets SIGTERM first: its own handler quits the Qt loop, so a write in
 # progress finishes; SIGKILL only after 5 s. ZenWatchdog stays: when tetrad exits, the
@@ -76,7 +76,7 @@ td_stage() {
     done
 
     echo "tetrad-stage: stage $stage, time limit $seconds s, log folder $log"
-    echo "tetrad-stage: checks the options, stops stock ZenUI (pid ${stock:-none}; SIGTERM, SIGKILL after 5 s), then starts:"
+    echo "tetrad-stage: checks the options and firmware, stops stock ZenUI (pid ${stock:-none}; SIGTERM, SIGKILL after 5 s), then starts:"
     if [ "$bin" != "$TD_DIR/bin/tetrad" ]; then
         echo "tetrad-stage: --power stock: copies the binary to $bin (md5 checked) and runs it there"
     fi
@@ -98,6 +98,10 @@ td_stage() {
         --log-dir "$log" "$@" </dev/null >/dev/null; then
         echo "tetrad-stage: tetrad refused the options; stock ZenUI still runs" >&2
         return 2
+    fi
+    if ! "$bin" run --check </dev/null >/dev/null; then
+        echo "tetrad-stage: firmware check failed. Leaving stock ZenUI running." >&2
+        return 1
     fi
     mkdir -p "$log" || return 1
     echo "stage $stage limit $seconds args $*" > "$log/stage.txt"

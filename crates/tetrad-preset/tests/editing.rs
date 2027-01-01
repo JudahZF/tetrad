@@ -215,8 +215,15 @@ fn grid_edits_keep_sidechain_sources() {
         .set_value(0, ParamValue::Float(option(14, 2)))
         .unwrap(); // R1 C2
     param.set_value(1, ParamValue::Float(option(3, 2))).unwrap(); // Fixed "In 2"
+    param.values[0]
+        .unknown
+        .set_bytes_field(101, Some(vec![1, 2]))
+        .unwrap();
+    let opaque = param.values[0].unknown.clone();
     let selected = |preset: &Preset| {
         let param = &preset.block(sink).unwrap().unwrap().params[1];
+        assert_eq!(param.values[0].unknown, opaque);
+        assert!(param.values[1].unknown.is_empty());
         (float(param, 0), float(param, 1))
     };
 

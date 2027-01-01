@@ -5,8 +5,8 @@
 //! `0x01204208..0x01204b74`) and from a CorOS 4.1.0 database at schema 410.1.
 //! Opening checks the schema and never migrates it; [`StockDb::upgrade`] runs
 //! the stock patch chain on an older database, and [`StockDb::create`] makes a
-//! new 410.1 database for the factory reset. Every write runs inside one immediate
-//! transaction ([`StockDb::transaction`]).
+//! new 410.1 database for the factory reset. Ordinary writes use an immediate
+//! transaction ([`StockDb::transaction`]). Upgrades take a write lock on the first patch.
 
 use std::cell::RefCell;
 use std::fs;
@@ -26,11 +26,10 @@ pub const COROS_4_1_SCHEMA: SchemaVersion = SchemaVersion {
 };
 
 /// Columns each table must have. Order matches the stock DDL so that the
-/// positional stock `VALUES (...)` inserts stay valid. The first six tables
-/// also exist in `/opt/neuraldsp/factory.db` (factory DDL `0x00a4668c`,
-/// `0x00a46b64`).
+/// positional stock `VALUES (...)` inserts stay valid. [`FACTORY_TABLES`] lists
+/// those also in `/opt/neuraldsp/factory.db` (DDL `0x00a4668c`, `0x00a46b64`).
+/// [`read_schema_version`] checks the version table in both databases.
 const TABLES: &[(&str, &[&str])] = &[
-    ("schema_version", &["major", "minor"]),
     (
         "product",
         &["id", "type", "readonly", "rawdata", "metadata"],
@@ -182,7 +181,6 @@ pub enum StoreTranslation {
 }
 
 const FACTORY_TABLES: &[&str] = &[
-    "schema_version",
     "product",
     "folder",
     "folder_content",
@@ -618,38 +616,26 @@ impl StockDb {
         Ok(first == "ok")
     }
 
-    /// Brings a user `zenui.db` below [`COROS_4_1_SCHEMA`] to it with the stock
-    /// patch chain (`0x00483b18`), then returns the versions applied (empty
-    /// when none was due). Selection is stock: a major below 201 takes 300.1
-    /// and 300.2; a major below 410 takes 410.1. A missing `schema_version`
-    /// reads as 0.0 (`0x00482e08`). Each patch runs in its own transaction
-    /// and then sets `schema_version` (`0x00a46d18`, `0x0048293c`).
+    /// Brings a known older user `zenui.db` to [`COROS_4_1_SCHEMA`] with the stock
+    /// patch chain (`0x00483b18`), then returns the versions applied. A legacy
+    /// database (major below 201) takes 300.1, 300.2 and 410.1. Schema 300
+    /// takes 410.1. A missing version counts as 0.0 only on a legacy database.
     ///
-    /// Deliberate difference: when a patch fails, stock deletes and recreates
-    /// the database (`0x006a576c`, "Database Update Error"). This rolls the
-    /// patch back and returns [`Error::StockSchema`]; the file keeps the
-    /// earlier patches and the caller decides about [`Self::create`].
+    /// (O) Check the input, run all due patches and validate the result in one
+    /// transaction. A failed patch or unrecognised schema leaves the file intact.
     pub fn upgrade(path: &Path, limits: DbLimits) -> Result<Vec<SchemaVersion>> {
         let mut connection = connect(path, limits, false)?;
         // Stock runs with foreign keys off (see `configure`).
         connection.execute_batch("PRAGMA foreign_keys=OFF;")?;
-        let current = connection
-            .query_row("SELECT major, minor FROM schema_version", [], |row| {
-                Ok(SchemaVersion {
-                    major: int_at(row, 0)?,
-                    minor: int_at(row, 1)?,
-                })
-            })
-            .optional()
-            .unwrap_or(None)
-            .unwrap_or(SchemaVersion { major: 0, minor: 0 });
+        // A restored database that needs no patches stays readable while a
+        // writer holds a reserved lock. Defer the write lock until a patch runs.
+        let transaction = connection.transaction()?;
+        let current = upgrade_source(&transaction)?;
         let mut applied = Vec::new();
         for (version, _, sql) in USER_PATCHES
             .iter()
             .filter(|(_, below, _)| current.major < *below)
         {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             for line in sql.lines().map(str::trim).filter(|line| !line.is_empty()) {
                 transaction.execute_batch(line).map_err(|error| {
                     Error::StockSchema(format!(
@@ -662,9 +648,13 @@ impl StockDb {
                 "UPDATE schema_version SET major = ?1, minor = ?2",
                 params![version.major, version.minor],
             )?;
-            transaction.commit()?;
             applied.push(*version);
         }
+        let result = check_schema(&transaction, false)?;
+        if result != COROS_4_1_SCHEMA {
+            return Err(Error::StockVersion(result));
+        }
+        transaction.commit()?;
         Ok(applied)
     }
 
@@ -913,22 +903,65 @@ fn check_schema(connection: &Connection, factory: bool) -> Result<SchemaVersion>
             return Err(Error::StockSchema(format!("unexpected columns in {table}")));
         }
     }
-    let mut statement = connection.prepare("SELECT major,minor FROM schema_version")?;
+    read_schema_version(connection)?
+        .ok_or_else(|| Error::StockSchema("missing table schema_version".into()))
+}
+
+/// (O) Never interpret a read error as a missing version. In particular, the
+/// normal Qt integer conversion would turn a NULL major into 0 and drop folders.
+fn read_schema_version(connection: &Connection) -> Result<Option<SchemaVersion>> {
+    let kind: Option<String> = connection
+        .query_row(
+            "SELECT type FROM sqlite_master WHERE name = 'schema_version' COLLATE NOCASE",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match kind.as_deref() {
+        None => return Ok(None),
+        Some("table") => {}
+        Some(_) => return Err(Error::StockSchema("schema_version is not a table".into())),
+    }
+    let mut statement = connection.prepare("SELECT * FROM schema_version LIMIT 2")?;
+    if statement.column_names().ne(["major", "minor"]) {
+        return Err(Error::StockSchema(
+            "unexpected columns in schema_version".into(),
+        ));
+    }
     let versions = statement
         .query_map([], |row| {
             Ok(SchemaVersion {
-                major: int_at(row, 0)?,
-                minor: int_at(row, 1)?,
+                major: row.get(0)?,
+                minor: row.get(1)?,
             })
         })?
-        .take(2)
         .collect::<rusqlite::Result<Vec<_>>>()?;
     match versions.as_slice() {
-        [version] => Ok(*version),
+        [version] if version.major >= 0 && version.minor >= 0 => Ok(Some(*version)),
         _ => Err(Error::StockSchema(
-            "schema_version must hold one row".into(),
+            "schema_version must hold one nonnegative version".into(),
         )),
     }
+}
+
+/// (O) Only the old download tables distinguish an unversioned legacy library
+/// from a damaged modern one. The 300.2 patch drops both folder tables.
+fn upgrade_source(connection: &Connection) -> Result<SchemaVersion> {
+    let version = read_schema_version(connection)?.unwrap_or(SchemaVersion { major: 0, minor: 0 });
+    if version.major < 201 {
+        let legacy: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table'
+             AND name IN ('product_preset', 'product_nc'))",
+            [],
+            |row| row.get(0),
+        )?;
+        if !legacy {
+            return Err(Error::StockSchema("no legacy download tables".into()));
+        }
+    } else if version != COROS_4_1_SCHEMA && !(version.major == 300 && version.minor <= 2) {
+        return Err(Error::StockVersion(version));
+    }
+    Ok(version)
 }
 
 /// Reads an integer as Qt's `QVariant::toInt` would accept it: INTEGER or

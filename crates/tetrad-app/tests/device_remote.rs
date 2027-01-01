@@ -307,6 +307,42 @@ fn the_boot_selector_switch_writes_the_launcher_file() {
     assert!(files.get(NO_CHOOSER_FILE).is_some());
 }
 
+/// Settings → Tetrad → SSH and Boot Selector must load at boot even when DSP boot fails
+/// and no preset loads, so SSH switches and staged keys stay usable.
+#[test]
+fn ssh_and_boot_selector_load_at_boot_without_a_preset() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use tetrad_app::device::bringup::RunOptions;
+
+    let files = MemFiles::default();
+    files.put(NO_CHOOSER_FILE, "turned off by tetrad-launcher.sh\n");
+    files.put(
+        tetrad_services::ssh::AUTHORIZED_KEYS_P4,
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJC user@host\n",
+    );
+    let empty = Media::new([]);
+    let log = Rc::new(RefCell::new(common::Log::default()));
+    let mut sim = Sim::new(STOCK, &empty, &log);
+    sim.set_files(files);
+    // Hold every outgoing DSP frame so DSP boot fails and no preset can deploy.
+    sim.clock.hold.set(Some(|_, _| true));
+    let mut device = Device::start_with(sim, RunOptions::STOCK).unwrap();
+    assert!(
+        device.dsp().is_none() && device.state().current.is_none(),
+        "test requires failed DSP boot and no loaded preset"
+    );
+    device.step();
+    let snapshot = device.bridges().ui.view().snapshot();
+    assert_eq!(snapshot.boot_selector, Some(false));
+    assert!(
+        snapshot.ssh.loaded,
+        "SSH settings must load at boot even when DSP boot fails"
+    );
+    assert_eq!(snapshot.ssh.keys.len(), 1);
+    assert_eq!(snapshot.ssh.keys[0].comment, "user@host");
+}
+
 /// Update through the Remote page (a dev build, `docs/remote.md`): unsigned files of the update
 /// set, staged in chunks, checked, and offered on the unit.
 #[cfg(feature = "dev")]

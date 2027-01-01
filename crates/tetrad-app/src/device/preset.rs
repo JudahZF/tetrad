@@ -166,8 +166,8 @@ impl ModelCatalog for SpecsCatalog<'_> {
 }
 
 /// The device catalog: the `ModelRepo.xml` the DSP key decrypted at boot, which is what
-/// `State::specs` holds. It is the full stock catalog, so unknown grid models are emptied as
-/// stock does (`0x680678` → `0x680bf4`).
+/// `State::specs` holds. Stock empties unknown grid models (`0x680678` → `0x680bf4`).
+/// On a newer preset the importer refuses that loss before the preset can be saved (O).
 pub struct DeviceCatalog<'a>(pub &'a Specs);
 
 impl ModelCatalog for DeviceCatalog<'_> {
@@ -185,6 +185,12 @@ impl ModelCatalog for DeviceCatalog<'_> {
 
     fn is_complete(&self) -> bool {
         true
+    }
+
+    fn firmware_version(&self) -> Option<Version> {
+        Some(tetrad_preset::parse_version(
+            tetrad_firmware::running().version,
+        ))
     }
 }
 
@@ -484,10 +490,8 @@ pub fn store_scene_slot(
         let slot = param.values.get_mut(scene).ok_or(PresetError::Unsupported(
             "a parameter without eight scene values",
         ))?;
-        *slot = tetrad_preset::SceneValue {
-            value: Some(ParamValue::Float(value)),
-            ..tetrad_preset::SceneValue::default()
-        };
+        // (O) The driver changes only the known value. Keep later CorOS fields.
+        slot.value = Some(ParamValue::Float(value));
     }
     current.preset = preset;
     Ok(())
@@ -2521,7 +2525,12 @@ fn write(
                 .and_then(|sidecar| sidecar.text("corosVersion"))
                 .filter(|_| !changed)
                 .unwrap_or(tetrad_firmware::running().version);
-            let sidecar = saved_sidecar(&preset, instrument, coros_version);
+            let mut sidecar = saved_sidecar(&preset, instrument, coros_version);
+            // (O) CorOS may add metadata. Replace only the fields the save knows about.
+            if let Some(mut stored) = stored_sidecar {
+                stored.fields.append(&mut sidecar.fields);
+                sidecar = stored;
+            }
             let written = rewrite(library, &path, &exported(&preset, specs)?, Some(sidecar))?;
             (path, written, None)
         }

@@ -4,9 +4,9 @@
 //! Every [`Segment`] names its data by the CorOS 4.1.0 VA (the site VA, a stable
 //! id). [`ElfTables`] accepts only the ZenUI of the running build
 //! (`tetrad_firmware::running()`, by SHA-256) and reads each site at that build's VA
-//! (`tetrad_firmware::ZenUiVas`). [`check_zenui_vas`] proves before start-up that
-//! the build has a VA for every site. A [`HashedZenUi`] carries its digest, so the platform
-//! hashes the image once per boot.
+//! (`tetrad_firmware::ZenUiVas`), in pieces where the build split it. [`check_zenui_vas`]
+//! proves before start-up that the build has a VA for every byte of every site. A
+//! [`HashedZenUi`] carries its digest, so the platform hashes the image once per boot.
 
 use std::io::Read;
 use std::sync::Arc;
@@ -45,15 +45,18 @@ pub fn check_zenui_vas(profile: &Profile) -> Result<(), TableError> {
         .try_for_each(|segment| relocate(vas, segment).map(drop))
 }
 
-/// The segment at its VA in the build of `vas`.
-fn relocate(vas: ZenUiVas, segment: Segment) -> Result<Segment, TableError> {
-    let va = vas
-        .relocate(segment.va, segment.len)
+/// The pieces of the segment at their VAs in the build of `vas`, in order.
+fn relocate(vas: ZenUiVas, segment: Segment) -> Result<impl Iterator<Item = Segment>, TableError> {
+    let pieces = vas
+        .pieces(segment.va, segment.len)
         .ok_or(TableError::Unrelocated {
             va: segment.va,
             len: segment.len,
         })?;
-    Ok(Segment { va, ..segment })
+    Ok(pieces.into_iter().map(|piece| Segment {
+        va: piece.to,
+        len: piece.len,
+    }))
 }
 
 /// A constructor payload: its segments concatenated in order.
@@ -215,11 +218,12 @@ impl ElfTables {
         payloads: impl IntoIterator<Item = StockPayload>,
     ) -> Result<Self, TableError> {
         let full = self;
-        let mut segments = payloads
-            .into_iter()
-            .flat_map(|payload| payload.segments().iter().copied())
-            .map(|segment| relocate(full.vas, segment))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut segments = Vec::new();
+        for payload in payloads {
+            for &segment in payload.segments() {
+                segments.extend(relocate(full.vas, segment)?);
+            }
+        }
         segments.sort_by_key(|segment| segment.va);
         let end = |segment: &Segment| u64::from(segment.va) + u64::from(segment.len);
         let mut merged: Vec<Segment> = Vec::new();
@@ -251,9 +255,16 @@ impl ElfTables {
     /// The whole image, checked by its digest against the running build (a `Vec<u8>` is
     /// hashed first); fine for one-off reads.
     pub fn new(image: impl Into<HashedZenUi>) -> Result<Self, TableError> {
+        Self::of_build(image, tetrad_firmware::running())
+    }
+
+    /// The whole image, checked by its digest against `profile`, read with its site map.
+    pub(crate) fn of_build(
+        image: impl Into<HashedZenUi>,
+        profile: &Profile,
+    ) -> Result<Self, TableError> {
         let HashedZenUi { image, sha256 } = image.into();
-        let running = tetrad_firmware::running();
-        if sha256 != running.firmware.identity().zenui_sha256 {
+        if sha256 != profile.firmware.identity().zenui_sha256 {
             return Err(TableError::WrongImage);
         }
         let u16_at = |at: usize| {
@@ -287,7 +298,7 @@ impl ElfTables {
         Ok(Self {
             image,
             loads,
-            vas: running.zenui.vas,
+            vas: profile.zenui.vas,
         })
     }
 
@@ -331,9 +342,12 @@ impl ElfTables {
                         <= u64::from(load.va) + u64::from(load.file_bytes)
             })
             .ok_or(unmapped.clone())?;
-        let start = (load.offset + (segment.va - load.va)) as usize;
-        self.image
-            .get(start..start + segment.len as usize)
+        // Checked: `usize` is 32-bit on the unit and the header values are file data.
+        let start = (load.offset.checked_add(segment.va - load.va))
+            .and_then(|start| usize::try_from(start).ok());
+        let range = start.and_then(|start| Some(start..start.checked_add(segment.len as usize)?));
+        range
+            .and_then(|range| self.image.get(range))
             .ok_or(unmapped)
     }
 }
@@ -342,7 +356,9 @@ impl StockTables for ElfTables {
     fn read(&self, payload: StockPayload) -> Result<Vec<u8>, TableError> {
         let mut bytes = Vec::with_capacity(payload.len());
         for &segment in payload.segments() {
-            bytes.extend_from_slice(self.mapped(relocate(self.vas, segment)?)?);
+            for piece in relocate(self.vas, segment)? {
+                bytes.extend_from_slice(self.mapped(piece)?);
+            }
         }
         Ok(bytes)
     }

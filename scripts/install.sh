@@ -213,13 +213,16 @@ find_files() {
         [ -f "$LDIR/$s" ] || die "no file at $LDIR/$s"
     done
     BIN_MD5=$(local_md5 "$BINARY")
+    hook_pins
 }
 
-# The S80drvinit md5 values that tetrad-launcher.sh accepts, read from the copy to be uploaded.
+# Known S80drvinit pins across supported CorOS 4.1.x and 4.2.0 builds.
 hook_pins() {
     STOCK_MD5=$(sed -n 's/^TD_INIT_STOCK_MD5=\([0-9a-f]\{32\}\).*/\1/p' "$LDIR/tetrad-launcher.sh")
     HOOKED_MD5=$(sed -n 's/^TD_INIT_HOOKED_MD5=\([0-9a-f]\{32\}\).*/\1/p' "$LDIR/tetrad-launcher.sh")
-    [ -n "$STOCK_MD5" ] && [ -n "$HOOKED_MD5" ] || die "no S80drvinit md5 pins in $LDIR/tetrad-launcher.sh"
+    STOCK_420_MD5=$(sed -n 's/^TD_INIT_420_STOCK_MD5=\([0-9a-f]\{32\}\).*/\1/p' "$LDIR/tetrad-launcher.sh")
+    HOOKED_420_MD5=$(sed -n 's/^TD_INIT_420_HOOKED_MD5=\([0-9a-f]\{32\}\).*/\1/p' "$LDIR/tetrad-launcher.sh")
+    [ -n "$STOCK_MD5" ] && [ -n "$HOOKED_MD5" ] && [ -n "$STOCK_420_MD5" ] && [ -n "$HOOKED_420_MD5" ] || die "no S80drvinit md5 pins in $LDIR/tetrad-launcher.sh"
 }
 
 # Read-only checks: root, a Quad Cortex, p4 mounted.
@@ -284,7 +287,7 @@ EOF
 # zen-rs to Tetrad, with the UI stopped: the old launcher on the unit removes its own hook (the
 # result must be the stock file), then $OLD becomes $D. The logs and the launcher state stay
 # (boot-choice, no-chooser, launch.log); the old binary, scripts, `select` and `pending` go.
-# install and update then upload, hook and arm as usual. Needs STOCK_MD5 (hook_pins).
+# install and update then upload, hook and arm as usual. Needs STOCK_MD5 and STOCK_420_MD5 (hook_pins).
 migrate() {
     say "Move zen-rs ($OLD) to $D"
     step "move zen-rs to $D" "$(cat <<EOF
@@ -295,7 +298,7 @@ case \$(md5sum </etc/init.d/S80drvinit | cut -c1-32) in
         [ "\$(md5sum </etc/init.d/S80drvinit | cut -c1-32)" = $STOCK_MD5 ] ||
             { echo 'qc: S80drvinit is not the stock file after remove-hook' >&2; exit 1; }
         ;;
-    $STOCK_MD5) echo 'qc: S80drvinit has no zen-rs hook' ;;
+    $STOCK_MD5 | $STOCK_420_MD5) echo 'qc: S80drvinit has no zen-rs hook' ;;
     *) echo 'qc: /etc/init.d/S80drvinit is not a known file; refused' >&2; exit 1 ;;
 esac
 mv $OLD $D || exit 1
@@ -342,7 +345,7 @@ push_files() {
     if [ "$code" != 0 ]; then
         remote "rm -f $D/bin/*.part $L/*.part" || true
         case $code in
-            4) die "this Tetrad does not support the CorOS build on the unit (supported: 4.1.0, 4.1.1); nothing was replaced" ;;
+            4) die "this Tetrad does not support the CorOS build on the unit (supported: 4.1.0, 4.1.1, 4.2.0); nothing was replaced" ;;
             126 | 127) die "the binary does not start on the unit (exit $code); is it the ARM release build?" ;;
             255) die "tetrad run --check: the SSH connection failed" ;;
             *) die "tetrad run --check failed (exit $code); nothing was replaced" ;;
@@ -354,17 +357,16 @@ push_files() {
 case $CMD in
     install)
         find_files
-        hook_pins
         find_old_layout
         old_hook=
         [ "$MIGRATE" = 0 ] || old_hook="$OLD_HOOKED_MD5) echo 'qc: S80drvinit has the zen-rs hook' ;;"
         say "[1/6] Check the unit"
         check_unit "$(cat <<EOF
 case \$(md5sum </etc/init.d/S80drvinit | cut -c1-32) in
-    $STOCK_MD5) echo 'qc: S80drvinit is the stock CorOS file' ;;
-    $HOOKED_MD5) echo 'qc: S80drvinit has the Tetrad hook already' ;;
+    $STOCK_MD5 | $STOCK_420_MD5) echo 'qc: S80drvinit is the stock CorOS file' ;;
+    $HOOKED_MD5 | $HOOKED_420_MD5) echo 'qc: S80drvinit has the Tetrad hook already' ;;
     $old_hook
-    *) echo 'qc: /etc/init.d/S80drvinit is not a known CorOS 4.1.0 or 4.1.1 file; refused' >&2; exit 1 ;;
+    *) echo 'qc: /etc/init.d/S80drvinit is not a known CorOS 4.1.0, 4.1.1 or 4.2.0 file; refused' >&2; exit 1 ;;
 esac
 EOF
 )"
@@ -386,7 +388,6 @@ EOF
         find_old_layout
         say "[1/5] Check the unit"
         if [ "$MIGRATE" = 1 ]; then
-            hook_pins
             check_unit "[ -f $OLD/launcher/zr-launcher.sh ] || { echo 'qc: no $OLD/launcher/zr-launcher.sh' >&2; exit 1; }"
         else
             check_unit "$INSTALLED"
@@ -426,6 +427,7 @@ EOF
         ;;
     enable)
         check_unit "$INSTALLED"
+        step "check the installed binary before enabling Tetrad" "cd /opt/neuraldsp && $D/bin/tetrad run --check"
         step "install-hook" "$TOOL install-hook"
         NEED_REBOOT=1
         step "arm" "$TOOL arm"

@@ -4,11 +4,13 @@ use crate::{MemoryError, SharedMemory};
 use tetrad_dsp_protocol::{
     CoreId, DspCore, MessageType, ModuleSlot, fragment::Fragment, packet::ParameterChange,
 };
+use tetrad_firmware::DspOpcodes;
 use zeroize::Zeroize;
 
 /// ZenUI VA 0x54df98; distinct from the device-tree ICC region.
 pub const MESSAGE_MEMORY_BASE: u32 = 0x2008_8000;
 pub const MESSAGE_MEMORY_BYTES: usize = 0x1791c;
+const MAX_OUTGOING_SLOT_BYTES: usize = 2048;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RingLayout {
@@ -98,6 +100,8 @@ pub enum TransportError {
     },
     #[error("message type {0} requires a separate path; generic ring fallback is not supported")]
     SpecialMessageType(u8),
+    #[error("message type {0:#04x} has no wire opcode for the running firmware")]
+    UnmappedMessageType(u8),
     #[error("send receipt is invalid or a later publication superseded it")]
     ReceiptSuperseded,
 }
@@ -177,11 +181,17 @@ impl ControlPacket<'_> {
 /// No method sleeps, polls a device, or accesses MMIO itself.
 pub struct DspTransport<M> {
     memory: M,
+    opcodes: DspOpcodes,
     faulted: bool,
 }
 
 impl<M: SharedMemory> DspTransport<M> {
     pub fn new(memory: M) -> Result<Self, TransportError> {
+        Self::with_opcodes(memory, tetrad_firmware::running().dsp_opcodes)
+    }
+
+    /// Constructs a transport with an explicit outgoing wire-opcode table (for tests).
+    pub fn with_opcodes(memory: M, opcodes: DspOpcodes) -> Result<Self, TransportError> {
         if memory.len() < MESSAGE_MEMORY_BYTES {
             return Err(MemoryError::OutOfBounds {
                 offset: 0,
@@ -192,6 +202,7 @@ impl<M: SharedMemory> DspTransport<M> {
         }
         Ok(Self {
             memory,
+            opcodes,
             faulted: false,
         })
     }
@@ -392,6 +403,14 @@ impl<M: SharedMemory> DspTransport<M> {
                 capacity: layout.slot_bytes,
             });
         }
+        let wire_opcode = match bytes.first().copied() {
+            Some(canonical) => Some(
+                self.opcodes
+                    .wire_opcode(canonical)
+                    .ok_or(TransportError::UnmappedMessageType(canonical))?,
+            ),
+            None => None,
+        };
         let (producer, consumer) = self.indices(layout)?;
         let slot = (producer + 1) % layout.slot_count;
         if slot == consumer {
@@ -400,11 +419,23 @@ impl<M: SharedMemory> DspTransport<M> {
         // Observe peer consumption before reusing its slot.
         self.memory.acquire_barrier();
         // VA 0x54e0ac uses NEXT slot, unlike tetrad-dsp-protocol's logical Ring.
+        let payload_offset = layout.payload_offset + usize::from(slot) * layout.slot_bytes;
         let result = (|| {
-            self.memory.write(
-                layout.payload_offset + usize::from(slot) * layout.slot_bytes,
-                bytes,
-            )?;
+            match wire_opcode {
+                Some(wire) if wire != bytes[0] => {
+                    let mut translated = [0u8; MAX_OUTGOING_SLOT_BYTES];
+                    translated[0] = wire;
+                    translated[1..bytes.len()].copy_from_slice(&bytes[1..]);
+                    let write = self
+                        .memory
+                        .write(payload_offset, &translated[..bytes.len()]);
+                    translated[..bytes.len()].zeroize();
+                    write?;
+                }
+                _ => {
+                    self.memory.write(payload_offset, bytes)?;
+                }
+            }
             self.memory.publish_barrier();
             self.memory.write_u32(
                 layout.length_offset + usize::from(slot) * 4,

@@ -4,7 +4,7 @@
 use super::{
     AtmaPowerOnMode, CloudDomain, CodecLimits, CodecResult, Decoded, EnumValue, GainCalInputPortId,
     GainCalOutputPortId, GainCalibrationOutput, MessageAction, MidiClockOut, MidiMessageInfo,
-    ModelPresetID, PowerOptions, SceneBlockBypass, StorageInfoType,
+    MidiThruMode, ModelPresetID, PowerOptions, SceneBlockBypass, StorageInfoType,
 };
 
 proto_message!(HeadphonesFeedLevel {
@@ -68,7 +68,7 @@ proto_message!(PortSettings {
 });
 
 proto_message!(
-    /// Envelope type 3.
+    /// Envelope type 3. The device model uses this layout internally (CorOS 4.1).
     IOSettingsMessage {
     1 => action: scalar EnumValue<MessageAction>,
     2 => request_id: scalar u64,
@@ -77,6 +77,83 @@ proto_message!(
     5 => out3_4_linked: scalar bool,
     6 => preset_to_load: message ModelPresetID,
 });
+
+proto_message!(
+    /// (C) Quad Cortex Control 4.2.0 moves MIDI Thru to GeneralSettings and EXP
+    /// to field 5. The wire type alone cannot distinguish the two schemas.
+    PortSettings42 {
+    1 => in_port: repeated InputPortSettings,
+    2 => out_port: repeated OutputPortSettings,
+    3 => hp_port: message HeadphonesSettings,
+    4 => usb_port: message USBPortSettings,
+    5 => exp_port: repeated ExpPortSettings,
+});
+
+proto_message!(
+    /// Envelope type 3 for Quad Cortex Control 4.2.0.
+    IOSettingsMessage42 {
+    1 => action: scalar EnumValue<MessageAction>,
+    2 => request_id: scalar u64,
+    3 => settings: message PortSettings42,
+    4 => xlr1_2_linked: scalar bool,
+    5 => out3_4_linked: scalar bool,
+    6 => preset_to_load: message ModelPresetID,
+});
+
+impl From<IOSettingsMessage42> for IOSettingsMessage {
+    fn from(message: IOSettingsMessage42) -> Self {
+        Self {
+            action: message.action,
+            request_id: message.request_id,
+            settings: message.settings.map(|ports| PortSettings {
+                in_port: ports.in_port,
+                out_port: ports.out_port,
+                hp_port: ports.hp_port,
+                usb_port: ports.usb_port,
+                midi_port: None,
+                exp_port: ports.exp_port,
+            }),
+            xlr1_2_linked: message.xlr1_2_linked,
+            out3_4_linked: message.out3_4_linked,
+            preset_to_load: message.preset_to_load,
+        }
+    }
+}
+
+impl IOSettingsMessage42 {
+    /// (O) Suppress a MIDI-only echo. GeneralSettings sends the change instead.
+    pub(crate) fn from_device(message: IOSettingsMessage) -> Option<Self> {
+        let settings = match message.settings {
+            Some(ports) => {
+                let settings = PortSettings42 {
+                    in_port: ports.in_port,
+                    out_port: ports.out_port,
+                    hp_port: ports.hp_port,
+                    usb_port: ports.usb_port,
+                    exp_port: ports.exp_port,
+                };
+                if ports.midi_port.is_some()
+                    && settings == PortSettings42::default()
+                    && message.xlr1_2_linked.is_none()
+                    && message.out3_4_linked.is_none()
+                    && message.preset_to_load.is_none()
+                {
+                    return None;
+                }
+                Some(settings)
+            }
+            None => None,
+        };
+        Some(Self {
+            action: message.action,
+            request_id: message.request_id,
+            settings,
+            xlr1_2_linked: message.xlr1_2_linked,
+            out3_4_linked: message.out3_4_linked,
+            preset_to_load: message.preset_to_load,
+        })
+    }
+}
 
 proto_message!(
     /// Envelope type 5. Every meter is an optional float; field 19 is the
@@ -289,6 +366,7 @@ proto_message!(
     39 => hold_timing: scalar i32,
     40 => external_midi_clock_tempo: scalar f32,
     41 => external_midi_clock_out_of_range: scalar bool,
+    42 => midi_thru: scalar EnumValue<MidiThruMode>,
 });
 
 proto_message!(GainCalParameter {

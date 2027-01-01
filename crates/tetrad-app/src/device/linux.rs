@@ -22,7 +22,7 @@
 
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -35,6 +35,7 @@ use std::time::{Duration, Instant, SystemTime};
 use qc_format::crypto::NdspCipher;
 use tetrad_dsp_host::drain::StockThread;
 use tetrad_dsp_host::model::{CoreWindows, ModelError, ModelMemory};
+use tetrad_dsp_host::pack::{MAX_PACK_ENTRY_BYTES, PackError, PackIndex};
 use tetrad_dsp_host::session::{Clock, SystemClock};
 use tetrad_dsp_host::setup::tables::{CIPHER_SEED, check_zenui_vas};
 use tetrad_dsp_host::setup::{ElfTables, HashedZenUi, StockTables, TableError};
@@ -103,7 +104,8 @@ pub fn firmware_check_exit(check: &Result<&'static Profile, LinuxError>) -> u8 {
             LinuxError::WrongImage(_)
             | LinuxError::Firmware(_)
             // A known build whose profile has no address for a ZenUI read site.
-            | LinuxError::StockImage(TableError::Unrelocated { .. }),
+            | LinuxError::StockImage(TableError::Unrelocated { .. })
+            | LinuxError::Pack(_),
         ) => WRONG_FIRMWARE_EXIT,
         Err(_) => 1,
     }
@@ -156,12 +158,14 @@ pub enum LinuxError {
     Model(#[from] ModelError),
     #[error("stock ZenUI image: {0}")]
     StockImage(#[from] TableError),
+    #[error("model pack index: {0}")]
+    Pack(#[from] PackError),
     #[error("device serial: {0}")]
     Serial(#[from] FactoryIrError),
     #[error("{0} is not a known stock build")]
     WrongImage(&'static str),
-    /// A known build that Tetrad cannot run yet (open profile slots), or a second build
-    /// selection.
+    /// A known build with an incomplete profile or unsupported model storage,
+    /// or a conflicting selection of the running build.
     #[error(transparent)]
     Firmware(FirmwareError),
     #[error("blob name {0:?} is not a plain file name")]
@@ -282,9 +286,10 @@ impl LinuxRoot {
     }
 
     /// The `tetrad run` preflight (gap census r48 C6): stock ZenUI and loadsharc must be one
-    /// known build (`tetrad_firmware::Firmware::identify`) whose profile is complete and has a
+    /// known build (`tetrad_firmware::Firmware::identify`) whose profile is runnable
+    /// (`Firmware::runnable`: complete, with DSP model files that Tetrad loads) and has a
     /// VA for every ZenUI read site, because the seed, table and booter addresses belong to
-    /// it. A CorOS update changes both files. Returns the profile for `tetrad_firmware::select`.
+    /// it. A CorOS update can change either file. Returns the profile for `tetrad_firmware::select`.
     /// Reads only. A known build keeps the 22 MB ZenUI image with its digest until the driver
     /// tables take it, so the boot reads and hashes it once.
     pub fn check_pinned_firmware(&mut self) -> Result<&'static Profile, LinuxError> {
@@ -292,13 +297,14 @@ impl LinuxRoot {
         let zenui = self.read_zenui()?;
         let loadsharc = Sha256::digest(self.read(LOADSHARC)?);
         let profile = Firmware::identify(zenui.sha256(), &loadsharc)
-            .and_then(Firmware::profile)
+            .and_then(Firmware::runnable)
             .map_err(|error| match error {
                 FirmwareError::UnknownZenUi => LinuxError::WrongImage("ZenUI"),
                 FirmwareError::LoadsharcMismatch(_) => LinuxError::WrongImage("loadsharc_SC589"),
                 error => LinuxError::Firmware(error),
             })?;
         check_zenui_vas(profile)?;
+        let _ = PackIndex::load_for(&zenui, profile)?;
         self.zenui = Some(zenui);
         Ok(profile)
     }
@@ -424,6 +430,43 @@ impl LinuxRoot {
         })
     }
 
+    /// Reads a bounded slice `[offset..offset + len]` without loading the whole file into RAM
+    /// (CorOS 4.2.0 `core1.blob` is 13.6 MB on 32-bit ARM).
+    fn read_slice(
+        &self,
+        relative: impl AsRef<Path>,
+        offset: u32,
+        len: u32,
+    ) -> Result<Vec<u8>, LinuxError> {
+        if len > MAX_PACK_ENTRY_BYTES {
+            return Err(LinuxError::Unsupported(
+                "pack slice exceeds maximum entry size",
+            ));
+        }
+        let path = self.path(relative);
+        let read = || -> io::Result<Vec<u8>> {
+            let mut file = File::open(&path)?;
+            let file_len = file.metadata()?.len();
+            let start = u64::from(offset);
+            let end = start
+                .checked_add(u64::from(len))
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "slice overflow"))?;
+            if end > file_len {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    format!("pack slice {start}..{end} past EOF ({file_len})"),
+                ));
+            }
+            let len_usize = usize::try_from(len)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "slice exceeds usize"))?;
+            file.seek(SeekFrom::Start(start))?;
+            let mut buf = vec![0u8; len_usize];
+            file.read_exact(&mut buf)?;
+            Ok(buf)
+        };
+        read().map_err(|source| LinuxError::File { path, source })
+    }
+
     /// Stock DSP data files. Only `moduleReport.xml` is decrypted here (seed + serial); the
     /// others need the keys the DSP sends.
     pub fn dsp_file(&mut self, file: DspFile<'_>) -> Result<Vec<u8>, LinuxError> {
@@ -452,6 +495,10 @@ impl LinuxRoot {
                     DspCore::Core3 => "core4",
                 };
                 self.read(format!("{BLOBS}/{dir}/diffs.blob"))
+            }
+            DspFile::CorePackSlice { core, offset, len } => {
+                let n = core as u8 + 1;
+                self.read_slice(format!("{BLOBS}/core{n}/core{n}.blob"), offset, len)
             }
             DspFile::ZenUi => self.read(ZENUI_IMAGE),
             DspFile::FactoryIrCatalog => self.read(FACTORY_IR_ENTITIES_PATH),

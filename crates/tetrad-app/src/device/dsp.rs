@@ -26,6 +26,7 @@ use tetrad_core::performance::{BypassValue, RecallBlock, RecallStep, recall_plan
 use tetrad_core::workflow::BlockAddress;
 use tetrad_dsp_host::blob::{self, BlobKey};
 use tetrad_dsp_host::model::CoreWindows;
+use tetrad_dsp_host::pack::{PackError, PackIndex};
 use tetrad_dsp_host::responses::{CrashCause, Event as DspEvent, KeyMaterial};
 use tetrad_dsp_host::session::{
     BlobLoad, CORE0_SILENT, Clock, CoreLoad, DspSession, RunSlot, SessionError, SlaveBootOutcome,
@@ -132,6 +133,8 @@ pub enum DspError {
     Protocol(#[from] tetrad_dsp_protocol::Error),
     #[error(transparent)]
     Blob(#[from] tetrad_dsp_host::blob::BlobError),
+    #[error("model pack: {0}")]
+    Pack(#[from] PackError),
     #[error(transparent)]
     Format(#[from] qc_format::FormatError),
     #[error("stock driver tables: {0}")]
@@ -365,6 +368,8 @@ pub struct Dsp<P: Platform> {
     blob_key: Option<BlobKey>,
     /// The model blobs read so far ([`Self::core_blob`]).
     blobs: KeptBlobs,
+    /// CorOS 4.2.0+ pack decode table and entry index read from `/opt/neuraldsp/ZenUI`.
+    pack_index: Option<PackIndex>,
     /// Every driver table from the device's own `/opt/neuraldsp/ZenUI`.
     tables: Option<DriverTables>,
     looper_tables: Option<LooperTables>,
@@ -532,6 +537,7 @@ pub fn boot<P: Platform>(platform: &mut P, variant: Variant) -> Result<Booted<P>
             session,
             cores,
             blob_key: keys.blob.as_ref().map(BlobKey::from),
+            pack_index: None,
             tables: None,
             looper_tables: None,
             lane_io: LaneIo::new(None),
@@ -653,15 +659,18 @@ impl<P: Platform> Dsp<P> {
     }
 
     /// Every driver table from the device's own `/opt/neuraldsp/ZenUI`, pinned by SHA-256
-    /// and checked once (`DriverTables::load`). Without them, table drivers are muted at
-    /// deploy.
+    /// and checked once (`DriverTables::load`). On CorOS 4.2.0+ this also extracts the
+    /// `ModelStore::CorePacks` index from the same verified image before dropping it.
+    /// Without them, table drivers are muted at deploy.
     pub fn load_tables(
         &mut self,
         zenui: tetrad_dsp_host::setup::HashedZenUi,
     ) -> Result<(), DspError> {
+        let pack_index = PackIndex::load(&zenui)?;
         let tables = DriverTables::load(zenui)?;
         self.looper_tables = Some(LooperTables::read(&tables)?);
         self.tables = Some(tables);
+        self.pack_index = pack_index;
         Ok(())
     }
 
@@ -1395,18 +1404,62 @@ impl<P: Platform> Dsp<P> {
         if let Some(variant) = kept.variants[core as usize].get(name) {
             return Ok(variant.clone());
         }
-        if !kept.base.contains_key(name) {
-            let key = self.blob_key.as_ref().ok_or(DspError::MissingKey("blob"))?;
-            let encrypted = (platform.dsp_file(DspFile::Blob(name))).map_err(DspError::platform)?;
-            kept.base
-                .insert(name.to_owned(), blob::decrypt(key, &encrypted)?);
+        match tetrad_firmware::running().models {
+            tetrad_firmware::ModelStore::ModelFiles => {
+                if !kept.base.contains_key(name) {
+                    let key = self.blob_key.as_ref().ok_or(DspError::MissingKey("blob"))?;
+                    let encrypted =
+                        (platform.dsp_file(DspFile::Blob(name))).map_err(DspError::platform)?;
+                    kept.base
+                        .insert(name.to_owned(), blob::decrypt(key, &encrypted)?);
+                }
+                let diffs = &mut kept.diffs[core as usize];
+                if core != DspCore::Core0 && diffs.is_none() {
+                    let file =
+                        (platform.dsp_file(DspFile::Diffs(core))).map_err(DspError::platform)?;
+                    *diffs = Some(DiffFile::parse(&file)?);
+                }
+            }
+            tetrad_firmware::ModelStore::CorePacks(_) => {
+                let pack = self.pack_index.as_ref().ok_or(DspError::Unsupported(
+                    "CorOS 4.2.0 model pack index is not loaded",
+                ))?;
+                if !kept.base.contains_key(name) {
+                    let key = self.blob_key.as_ref().ok_or(DspError::MissingKey("blob"))?;
+                    let entry = pack
+                        .core1_entry(name)
+                        .ok_or_else(|| PackError::MissingEntry(name.to_owned()))?;
+                    let mut raw = platform
+                        .dsp_file(DspFile::CorePackSlice {
+                            core: DspCore::Core0,
+                            offset: entry.offset,
+                            len: entry.size,
+                        })
+                        .map_err(DspError::platform)?;
+                    pack.decode_entry(&mut raw, entry.crc)?;
+                    kept.base.insert(name.to_owned(), blob::decrypt(key, &raw)?);
+                }
+                let diffs = &mut kept.diffs[core as usize];
+                if core != DspCore::Core0 && diffs.is_none() {
+                    let key = self.blob_key.as_ref().ok_or(DspError::MissingKey("blob"))?;
+                    let entry = pack.diffs_entry(core).ok_or_else(|| {
+                        PackError::MissingEntry(format!("core{}", core as u8 + 1))
+                    })?;
+                    let mut raw = platform
+                        .dsp_file(DspFile::CorePackSlice {
+                            core,
+                            offset: entry.offset,
+                            len: entry.size,
+                        })
+                        .map_err(DspError::platform)?;
+                    pack.decode_entry(&mut raw, entry.crc)?;
+                    *diffs = Some(blob::decrypt_diffs(key, &raw)?);
+                }
+            }
         }
-        let diffs = &mut kept.diffs[core as usize];
-        if core != DspCore::Core0 && diffs.is_none() {
-            let file = (platform.dsp_file(DspFile::Diffs(core))).map_err(DspError::platform)?;
-            *diffs = Some(DiffFile::parse(&file)?);
-        }
-        let diff = diffs.as_ref().and_then(|file| file.get(name));
+        let diff = kept.diffs[core as usize]
+            .as_ref()
+            .and_then(|file| file.get(name));
         let variant = blob::for_core(name, &kept.base[name], core, diff)?;
         kept.variants[core as usize].insert(name.to_owned(), variant.clone());
         Ok(variant)

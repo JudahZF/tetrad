@@ -197,6 +197,23 @@ fn product_rows_and_count_read_as_product_ids_and_product() {
 }
 
 #[test]
+fn io_preset_overwrite_preserves_unhandled_coros_42_midi_rows() {
+    // (C) 4.2 adds six MIDI rows after the EXP calibration. (O) Updating
+    // a known connector leaves the unhandled rows, including their text, intact.
+    let dir = Dir::new();
+    let mut db = open(&dir.database(410, 1));
+    let midi: Vec<_> = (52..=57).map(|index| param(index, "0.25000")).collect();
+    let id = db
+        .transaction(|tx| tx.create_model_preset("Live", 31_000, SWITCH, &midi))
+        .unwrap();
+    db.transaction(|tx| tx.update_model_preset(id, SWITCH, &[param(0, "0.75")]))
+        .unwrap();
+    let rows = db.view().model_preset_params(id).unwrap();
+    assert_eq!(rows[0], param(0, "0.75"));
+    assert_eq!(rows[1..], midi);
+}
+
+#[test]
 fn model_presets_use_stock_text_booleans_unique_names_and_clean_deletes() {
     let dir = Dir::new();
     let path = dir.database(410, 1);
@@ -511,6 +528,79 @@ fn upgrade_applies_the_stock_patch_chain_by_major() {
     let applied = StockDb::upgrade(&path, DbLimits::default()).unwrap();
     assert_eq!(applied, [COROS_4_1_SCHEMA]);
     StockDb::open(&path, DbLimits::default(), false).unwrap();
+}
+
+#[test]
+fn upgrade_refuses_ambiguous_versions_without_changing_the_library() {
+    for change in [
+        "DROP TABLE schema_version",
+        "DROP TABLE schema_version; CREATE VIEW schema_version AS SELECT 410 AS major, 1 AS minor",
+        "DELETE FROM schema_version",
+        "ALTER TABLE schema_version RENAME COLUMN major TO revision",
+        "ALTER TABLE schema_version ADD COLUMN extra TEXT",
+        "UPDATE schema_version SET major=NULL",
+        "UPDATE schema_version SET major='unknown'",
+        "UPDATE schema_version SET minor=-1",
+        "UPDATE schema_version SET major=300; INSERT INTO schema_version VALUES(420, 1)",
+        "UPDATE schema_version SET major=300, minor=3",
+        "UPDATE schema_version SET major=409",
+        "UPDATE schema_version SET minor=2",
+        "UPDATE schema_version SET major=420",
+        // The legacy names would allow the destructive 300.2 patch to succeed
+        // if a malformed version were mistaken for an absent version.
+        "ALTER TABLE downloads_product_preset RENAME TO product_preset;
+         ALTER TABLE downloads_product_nc RENAME TO product_nc;
+         DROP INDEX downloads_product_nc_hash;
+         UPDATE schema_version SET major=NULL",
+    ] {
+        let dir = Dir::new();
+        let path = dir.database(410, 1);
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute_batch("INSERT INTO folder(name) VALUES ('Keep');")
+            .unwrap();
+        connection.execute_batch(change).unwrap();
+        drop(connection);
+        let before = fs::read(&path).unwrap();
+        assert!(
+            StockDb::upgrade(&path, DbLimits::default()).is_err(),
+            "{change}"
+        );
+        assert!(
+            StockDb::open(&path, DbLimits::default(), false).is_err(),
+            "{change}"
+        );
+        assert!(fs::read(&path).unwrap() == before, "{change}");
+    }
+}
+
+#[test]
+fn a_failed_patch_or_wrong_final_schema_rolls_back_the_whole_upgrade() {
+    for change in [
+        // The 300.2 rename collides after 300.1 created the version table.
+        "CREATE TABLE downloads_product_nc (id TEXT)",
+        // All patches complete, but a pre-existing table has unfamiliar columns.
+        "CREATE TABLE product (id TEXT, future_data BLOB)",
+    ] {
+        let dir = Dir::new();
+        let path = dir.0.join("zenui.db");
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE product_preset (id TEXT, rawdata BLOB, metadata BLOB);
+                 CREATE TABLE folder (id INTEGER, name TEXT);
+                 INSERT INTO folder VALUES (1, 'Keep');",
+            )
+            .unwrap();
+        connection.execute_batch(change).unwrap();
+        drop(connection);
+        let before = fs::read(&path).unwrap();
+        assert!(matches!(
+            StockDb::upgrade(&path, DbLimits::default()),
+            Err(Error::StockSchema(_))
+        ));
+        assert!(fs::read(&path).unwrap() == before, "{change}");
+    }
 }
 
 /// `0x006a68f4`: only writable captures are rewritten, then the flag is set;

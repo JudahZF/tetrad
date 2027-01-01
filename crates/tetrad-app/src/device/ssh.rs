@@ -15,7 +15,7 @@ use super::{Device, Effect, Subsystem};
 
 #[derive(Debug, Default)]
 pub struct Ssh {
-    /// Initial load was dispatched (at the first preset load, as `Remote` and `BootSelector`).
+    /// Initial load was dispatched at boot.
     started: bool,
     /// First worker result arrived.
     loaded: bool,
@@ -63,7 +63,7 @@ impl Ssh {
 }
 
 impl<P: Platform> Device<P> {
-    /// Dispatches the initial SSH state load once at the first preset load. If persisted
+    /// Dispatches the initial SSH state load once at boot. If persisted
     /// `ssh.json` has `enabled: true`, the worker starts `sshd` automatically.
     pub(super) fn load_ssh(&mut self) -> Vec<Effect> {
         if self.options.is_bringup() || std::mem::replace(&mut self.bridges.ssh.started, true) {

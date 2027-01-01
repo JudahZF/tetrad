@@ -1183,6 +1183,53 @@ fn stock_power_skips_killall_and_keeps_the_boot_count() {
     );
 }
 
+/// (O) An unsupported firmware, including a known build with packed DSP models,
+/// stops the stage before it signals ZenUI or opens a log directory.
+#[cfg(target_os = "linux")]
+#[test]
+fn stage_checks_firmware_before_stopping_stock() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bench = Bench::new("stage-firmware");
+    let bin = bench.root.join("bin/tetrad");
+    fs::create_dir(bench.root.join("bin")).unwrap();
+    fs::write(
+        &bin,
+        "#!/bin/sh\necho \"$1 $2\" >> calls\n[ \"$1 $2\" = 'bringup --check' ] || exit 4\n",
+    )
+    .unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+    let shell = std::env::var("TD_LAUNCHER_TEST_SH").unwrap_or_else(|_| "sh".into());
+    let output = std::process::Command::new(shell)
+        .current_dir(&bench.root)
+        .arg("-c")
+        .arg(
+            r#"
+            . "$1"
+            TD_DIR=$PWD
+            TD_STOP=$PWD/stop
+            pidof() { echo watchdog; }
+            td_stock_pids() { echo fake-stock; }
+            kill() { echo kill >> calls; exit 9; }
+            td_stage probe 10
+        "#,
+        )
+        .arg("test")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scripts/bringup/tetrad-stage.sh"
+        ))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("firmware check failed"));
+    assert_eq!(
+        fs::read_to_string(bench.root.join("calls")).unwrap(),
+        "bringup --check\nrun --check\n"
+    );
+    assert!(!bench.logs().exists());
+}
+
 /// `tetrad bringup --check` validates before anything opens (review B11; `tetrad-stage.sh` runs
 /// it before it stops stock ZenUI). Only a rejected option set runs here.
 #[cfg(target_os = "linux")]

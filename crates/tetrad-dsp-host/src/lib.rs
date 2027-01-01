@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod blob;
+pub mod pack;
 
 /// `$QC_CORPUS_DIR/<path>` for the corpus tests (docs/development.md, "Corpus tests"), or `None`
 /// with a note when the variable is not set.

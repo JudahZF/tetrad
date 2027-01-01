@@ -65,7 +65,7 @@ struct Stored {
 
 #[derive(Debug, Default)]
 pub struct Remote {
-    /// `remote.json` was read (at the first preset load).
+    /// `remote.json` was read at boot.
     loaded: bool,
     /// The switch, as saved. It stays on when the port does not open, so the next boot (or
     /// the switch turned off and on) tries again.
@@ -115,8 +115,7 @@ impl Remote {
 }
 
 impl<P: Platform> Device<P> {
-    /// Reads `remote.json` once and starts Remote when it says on. Called at the first preset
-    /// load, as the extension store is: start-up never waits for it.
+    /// Reads `remote.json` once at boot and starts Remote when it says on.
     pub(super) fn load_remote(&mut self) {
         if std::mem::replace(&mut self.bridges.remote.loaded, true) {
             return;

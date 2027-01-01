@@ -1,4 +1,4 @@
-use tetrad_preset::{Error, Limits, Preset, PresetDocument, Severity};
+use tetrad_preset::{Error, Limits, ParamValue, Preset, PresetDocument, SCENES, Severity};
 
 fn varint(mut value: u64) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -129,6 +129,65 @@ fn modify_keeps_untouched_bytes_and_is_transactional() {
         })
         .unwrap();
     assert_eq!(document.to_bytes(), [bytes(2, b"c"), scalar(3, 1)].concat());
+}
+
+#[test]
+fn value_and_bypass_edits_keep_unknown_fields_in_their_original_scenes() {
+    // (O) Each nested message has its own opaque bytes. Use an overlong field 10
+    // varint on values and a length-delimited field on bypass records.
+    let encoded = |mode: bool, changed: [bool; SCENES]| {
+        let mut param = scalar(4, u64::from(mode));
+        let mut column = Vec::new();
+        for (scene, changed) in changed.into_iter().enumerate() {
+            let mut value = if changed {
+                bytes(3, b"new")
+            } else {
+                float(2, -0.0)
+            };
+            value.extend([0x50, 0x80 | scene as u8, 0]);
+            param.extend(bytes(5, &value));
+            let mut bypass = if changed { scalar(1, 1) } else { Vec::new() };
+            bypass.extend(bytes(101, &[0xff, scene as u8]));
+            column.extend(bytes(1, &bypass));
+        }
+        column.extend(scalar(3, u64::from(mode)));
+        [
+            bytes(11, &bytes(5, &bytes(2, &param))),
+            bytes(18, &bytes(1, &column)),
+        ]
+        .concat()
+    };
+    let initial = encoded(false, [false; SCENES]);
+    // A no-op edit even preserves the overlong tag on the outer chain.
+    let input = [&[0xda, 0][..], &initial[1..]].concat();
+    let mut doc = PresetDocument::parse(&input, Limits::default()).unwrap();
+    let reset = |preset: &mut Preset| {
+        preset.chains[0].models[0].params[0].set_value(3, ParamValue::Float(-0.0))?;
+        preset.bypass[0].col_bypass[0].set_bypassed(3, false)
+    };
+    doc.modify(reset).unwrap();
+    assert_eq!(doc.to_bytes(), input);
+    doc.modify(|preset| {
+        let param = &mut preset.chains[0].models[0].params[0];
+        param.set_scene_mode(true, 5)?;
+        param.set_value(5, ParamValue::String("new".into()))?;
+        let column = &mut preset.bypass[0].col_bypass[0];
+        column.set_scene_mode(true, 5)?;
+        column.set_bypassed(5, true)
+    })
+    .unwrap();
+    assert_eq!(
+        doc.to_bytes(),
+        encoded(true, std::array::from_fn(|s| s == 5))
+    );
+    doc.modify(|preset| {
+        preset.chains[0].models[0].params[0].set_scene_mode(false, 5)?;
+        preset.bypass[0].col_bypass[0].set_scene_mode(false, 5)
+    })
+    .unwrap();
+    assert_eq!(doc.to_bytes(), encoded(false, [true; SCENES]));
+    doc.modify(reset).unwrap();
+    assert_eq!(doc.to_bytes(), initial);
 }
 
 #[test]

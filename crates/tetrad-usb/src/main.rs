@@ -1,4 +1,4 @@
-//! `tetrad-usb`: talk to Tetrad (or bootstrap stock CorOS) on a Quad Cortex over its USB cable
+//! `tetrad-usb`: talk to Tetrad or stock CorOS on a Quad Cortex over its USB cable
 //! (`docs/usb.md`).
 
 use std::io::Write;
@@ -21,9 +21,9 @@ use tetrad_usb::bootstrap::{BootstrapError, VerifiedRelease, load_and_verify_rel
 use tetrad_usb::host::{Link, LinkError};
 use tetrad_usb::release::{HostCurl, download_verified_release, fetch_release_summary};
 #[cfg(feature = "stock-bootstrap")]
-use tetrad_usb::stock::{
-    BootstrapOptions, BootstrapOutcome, HidApiTransport, StockClient, StockError,
-};
+use tetrad_usb::stock::{BootstrapOptions, BootstrapOutcome};
+#[cfg(feature = "stock-control")]
+use tetrad_usb::stock::{HidApiTransport, StockClient, StockError};
 use tetrad_usb::{Answer, MAX_CHUNK_BYTES, Op};
 #[cfg(feature = "stock-bootstrap")]
 use zeroize::Zeroizing;
@@ -62,6 +62,9 @@ struct Cli {
 enum Command {
     /// Show the Tetrad version on the unit.
     Hello,
+    /// Read the CorOS version, hardware and USB bootstrap status. Close Cortex Control first.
+    #[cfg(feature = "stock-control")]
+    Info,
     /// Save the screen of the unit as a PNG.
     Screenshot {
         #[arg(short, long, default_value = "tetrad-screenshot.png")]
@@ -80,7 +83,7 @@ enum Command {
         #[arg(long, value_enum, default_value_t = CliChannel::Stable)]
         channel: CliChannel,
     },
-    /// Install Tetrad onto a stock CorOS 4.1.0/4.1.1 Quad Cortex over USB without opening the
+    /// Install Tetrad onto a stock CorOS 4.1.0/4.1.1/4.2.0 Quad Cortex over USB without opening the
     /// unit or needing SSH first. Close Cortex Control before running this command.
     #[cfg(feature = "stock-bootstrap")]
     Bootstrap {
@@ -129,7 +132,7 @@ enum Command {
 enum Error {
     #[error(transparent)]
     Link(#[from] LinkError),
-    #[cfg(feature = "stock-bootstrap")]
+    #[cfg(feature = "stock-control")]
     #[error(transparent)]
     Stock(#[from] StockError),
     #[error(transparent)]
@@ -166,6 +169,12 @@ fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, Error> {
 
 fn run(command: Command) -> Result<(), Error> {
     match command {
+        #[cfg(feature = "stock-control")]
+        Command::Info => {
+            let mut client = StockClient::new(HidApiTransport::open()?);
+            println!("{}", client.info(SHORT)?);
+            Ok(())
+        }
         #[cfg(feature = "stock-bootstrap")]
         Command::Bootstrap {
             dir,
@@ -218,6 +227,8 @@ fn run(command: Command) -> Result<(), Error> {
                         (other, _) => return Err(Error::Reply(other)),
                     }
                 }
+                #[cfg(feature = "stock-control")]
+                Command::Info => unreachable!(),
                 #[cfg(feature = "stock-bootstrap")]
                 Command::Bootstrap { .. } => unreachable!(),
             }

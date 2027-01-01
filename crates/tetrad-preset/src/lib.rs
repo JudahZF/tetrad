@@ -84,6 +84,8 @@ pub enum Error {
     Unsupported(&'static str),
     #[error("model ID {0} is not in the catalog")]
     UnknownModel(u32),
+    #[error("this preset needs a newer CorOS for model ID {0}")]
+    NewerModel(u32),
     #[error("invalid Tetrad community block records: {0}")]
     CommunityRecords(String),
     #[error(transparent)]

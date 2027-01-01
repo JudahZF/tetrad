@@ -19,6 +19,18 @@ fn absent_attributes_take_constructor_defaults() {
 }
 
 #[test]
+fn coros_42_control_layouts_use_numeric_scales() {
+    assert_eq!(
+        ParameterType::from_xml("verticalSlider"),
+        ParameterType::Fader
+    );
+    assert_eq!(
+        ParameterType::from_xml("horizSwitch"),
+        ParameterType::Switch
+    );
+}
+
+#[test]
 fn symbols_steps_and_defaults_convert_like_the_parser() {
     let mut p = scale(XmlParameter {
         min: Some("MIN_EQ_FREQ"),

@@ -7,6 +7,15 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Added
 
+- `tetrad-usb info` reads the CorOS version, model and ESS status over USB. It reports
+  whether the USB installer supports the unit ([docs/usb.md](docs/usb.md#check-a-stock-unit)).
+- Tetrad supports CorOS 4.2.0, including loading DSP models from the four `coreN.blob`
+  packs using metadata read at boot from the unit's own verified `/opt/neuraldsp/ZenUI`
+  and translating the permuted ARM → DSP wire opcodes. It handles the 18 added models,
+  new synth controls, internal sidechain flags, and Cortex Control 4.2 catalogs and
+  resource reports. On-unit boot, USB and preset loading are verified on an original
+  non-ESS Quad Cortex; audio listening and the 18 new models on hardware are still
+  untested ([docs/coros-4.2.md](docs/coros-4.2.md)).
 - Extension API 9: `modelNames` in the manifest. An extension can give catalog models other
   names, such as the names of the real amps and pedals. The Grid, the block list, Mappings and
   the Custom mode show them, and search finds a model by either name. Presets, Cortex Control
@@ -33,6 +42,8 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Changed
 
+- Cortex Control 4.2 uses the new expression pedal and MIDI Thru fields. Tetrad accepts
+  MIDI Thru Off and On. It refuses Merge and leaves the setting unchanged.
 - Clearer status and help:
   - Settings → Support → **Send Report** is now **Support File**. The page says that Tetrad
     sends no reports, and that Cortex Control cannot get the logs or calibrate the gain
@@ -40,8 +51,8 @@ All notable changes to Tetrad are in this file. The version numbers follow
   - The DSP error dialog no longer asks for a crash report. It names Settings → Support →
     Support File. In the Corrupt Neural Capture dialog, the disabled SEND REPORT is now
     **SUPPORT FILE**, which opens that page.
-  - CorOS Updates names the Tetrad version that stays, and says that the next boot starts stock
-    CorOS once, then Tetrad. Tetrad Updates shows the running CorOS version
+  - CorOS Updates names the Tetrad version that stays. Stock CorOS starts first. Tetrad
+    follows only on supported builds. Tetrad Updates shows the running CorOS version
     ([docs/updates.md](docs/updates.md)).
   - The Grid ⋮ item is **Mappings and MIDI Out**. Its Footswitches row opens the Custom mode on
     THIS PRESET, page 1, where the footswitch MIDI Out lists are. The caption and the note of a
@@ -79,6 +90,19 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ### Fixed
 
+- Settings → Tetrad → SSH, Boot Selector, Remote and Bluetooth now load at boot instead
+  of waiting for the first preset load, so SSH keys and switches work even if DSP boot or
+  a preset load fails ([docs/launcher.md](docs/launcher.md)).
+- The launcher, SSH installer (`scripts/install.sh`) and USB bootstrap (`tetrad-usb bootstrap`)
+  support CorOS 4.2.0 and give stock ZenUI its private libraries (`/lib/zenui`) on fallback.
+  Enabling an installed binary and starting a bring-up stage check the firmware first
+  ([docs/install.md](docs/install.md)).
+- Tetrad refuses newer presets when loading them would drop blocks or extra parameters.
+  In-place saves keep unknown JSON fields. Parameter, bypass and scene mode edits keep
+  each scene's unknown fields, as does moving a sidechain source. Block meters refuse
+  live edits.
+  Database upgrades leave unrecognised schemas alone
+  ([docs/presets.md](docs/presets.md), [docs/updates.md](docs/updates.md)).
 - The extension store no longer writes a file that it cannot read back. Before, a very long
   list of extension repositories saved, and at the next start Tetrad used only the default
   repository. Now the change shows an error, and the saved list stays.

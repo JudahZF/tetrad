@@ -305,6 +305,12 @@ pub enum DspFile<'a> {
     Blob(&'a str),
     /// `blobs/core{2,3,4}/diffs.blob` for transport cores 1..=3.
     Diffs(tetrad_dsp_protocol::DspCore),
+    /// One bounded slice of a CorOS 4.2.0+ `blobs/coreN/coreN.blob` pack.
+    CorePackSlice {
+        core: tetrad_dsp_protocol::DspCore,
+        offset: u32,
+        len: u32,
+    },
     /// `/opt/neuraldsp/ZenUI`, the stock image: driver, NOTE and media tables
     /// (`Dsp::load_tables`, pinned by SHA-256).
     ZenUi,

@@ -4902,9 +4902,9 @@ fn control_lock(message: &ControlMessage) -> Option<bool> {
 }
 
 /// The Tetrad version guard: the offered version (the first line of the release notes; the
-/// `versionId` is opaque) makes UPDATE ask first unless Tetrad has a complete profile for it.
+/// `versionId` is opaque) makes UPDATE ask first unless Tetrad can run on it.
 #[test]
-fn update_asks_first_for_a_version_without_a_tetrad_profile() {
+fn update_asks_first_for_a_version_that_cannot_run_tetrad() {
     let mut services = Services::new();
     let mut b = Backends::default();
     let mut settings = settings();
@@ -4914,7 +4914,8 @@ fn update_asks_first_for_a_version_without_a_tetrad_profile() {
     settle(&mut services, &mut b, &mut settings, linked, ms(0));
     for (at, notes, asks) in [
         (1_000, "4.1.1\n<h2>CorOS 4.1.1</h2>\n", false),
-        (5_000, "4.2.0\n<h2>CorOS 4.2.0</h2>\n", true),
+        (5_000, "4.2.0\n<h2>CorOS 4.2.0</h2>\n", false),
+        (9_000, "4.3.0\n<h2>CorOS 4.3.0</h2>\n", true),
     ] {
         b.http.respond(
             200,

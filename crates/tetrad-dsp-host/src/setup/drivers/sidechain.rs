@@ -77,7 +77,7 @@ pub struct SidechainSink {
     /// `router`; on SOC2 the core-1 source forward (22002).
     pub source_router: LaneRouter,
     /// Compiler `+0x7b4` (VA `0x87a2d0`): the sink's receive router (22000),
-    /// or the model itself for 16008, 16013, 18012 and 30001.
+    /// or the model itself for a model with an internal sidechain.
     pub router: LaneRouter,
     /// Compiler `+0x934`: the sink's per-SOC sidechain channel.
     pub channel: u32,

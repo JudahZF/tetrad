@@ -23,10 +23,12 @@ pub(crate) struct Alignment {
 }
 
 /// `0x87bf9c`: the delay parameter of a router model (3 on 22000 and the
-/// routerless sidechain models, 0 on 22003, 9 on 22002).
+/// four known 4.1 sidechain models, 0 on 22003, 9 on 22002). The 4.2
+/// internal flag alone does not identify a delay parameter.
 pub(crate) fn delay_index(model: u32) -> Option<u32> {
     match model {
-        ids::ZEN_LINK_RX | 16_008 | 16_013 | 18_012 | 30_001 => Some(3),
+        ids::ZEN_LINK_RX => Some(3),
+        id if crate::ROUTERLESS_SIDECHAIN.contains(&id) => Some(3),
         ids::ZEN_LINK_DELAY => Some(0),
         ids::ZEN_LINK_FWD => Some(9),
         _ => None,

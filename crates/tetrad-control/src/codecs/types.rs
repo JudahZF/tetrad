@@ -295,6 +295,13 @@ proto_enum!(MidiClockOut {
     BothUsbAndDinMidi = 3,
 });
 
+// (C) Quad Cortex Control 4.2.0, GeneralSettingsMessage.MidiThruMode.
+proto_enum!(MidiThruMode {
+    Off = 0,
+    On = 1,
+    Merge = 2,
+});
+
 proto_enum!(StorageInfoType {
     Presets = 0,
     NeuralCaptures = 1,

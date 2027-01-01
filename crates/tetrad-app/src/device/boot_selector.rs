@@ -14,7 +14,7 @@ pub const NO_CHOOSER_FILE: &str = "/media/p4/tetrad/launcher/no-chooser";
 
 #[derive(Debug, Default)]
 pub struct BootSelector {
-    /// [`NO_CHOOSER_FILE`] was read (at the first preset load).
+    /// [`NO_CHOOSER_FILE`] was read at boot.
     loaded: bool,
     /// The launcher shows the selector. `None` when the file could not be read.
     shown: Option<bool>,
@@ -27,7 +27,7 @@ impl BootSelector {
 }
 
 impl<P: Platform> Device<P> {
-    /// Reads the switch once, at the first preset load, as `load_remote` does.
+    /// Reads the switch once at boot, as `load_remote` does.
     pub(super) fn load_boot_selector(&mut self) {
         if std::mem::replace(&mut self.bridges.boot_selector.loaded, true) {
             return;

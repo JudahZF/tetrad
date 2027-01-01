@@ -257,7 +257,7 @@ pub struct SidechainScene {
 pub struct SidechainPlan {
     pub sink: Placement,
     pub site: Slot,
-    /// The sink's receive router; `None` for 16008, 16013, 18012 and 30001.
+    /// The sink's receive router. Internal sidechains do not need one.
     pub router: Option<Placement>,
     /// The SOC2 source forward on core 1 (`+0x6b4`); `None` on SOC1.
     pub source_router: Option<Placement>,
@@ -268,9 +268,9 @@ pub struct SidechainPlan {
     pub scenes: [SidechainScene; SCENES],
 }
 
-/// Sidechain sinks without a receive router (no cost C in `0x5fb108`); their
-/// router flag is not toggled by bypass (`0x517228`).
-pub const ROUTERLESS_SIDECHAIN: [u32; 4] = [16_008, 16_013, 18_012, 30_001];
+/// Legacy fallback for catalogs without `sidechainInternal`. For a resolved
+/// model use [`tetrad_catalog::ModelSpec::has_internal_sidechain`].
+pub const ROUTERLESS_SIDECHAIN: [u32; 4] = tetrad_catalog::ModelSpec::ROUTERLESS_SIDECHAIN;
 
 /// Split/mix alignment of one pair per scene (`0x87c11c`): the delay added on the
 /// shorter side so both paths reach the mixer together.

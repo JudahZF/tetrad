@@ -298,6 +298,9 @@ proto_message!(ModuleStatsItem {
     11 => latency: scalar i32,
     12 => reuse_pmco: scalar bool,
     13 => has_sidechain: scalar bool,
+    // (C) CorOS 4.2.0 ModuleStats READ. This is set on the 11 models whose
+    // ModelRepo entry has sidechainInternal="true".
+    14 => has_internal_sidechain: scalar bool,
 });
 
 proto_message!(

@@ -12,7 +12,9 @@
 
 use std::collections::BTreeSet;
 
-use crate::codecs::{CodecError, CodecLimits, ControlMessage, CortexMessageType, SceneMessage};
+use crate::codecs::{
+    CodecError, CodecLimits, ControlMessage, CortexMessageType, IOSettingsMessage42, SceneMessage,
+};
 use crate::{Envelope, Limits, REPORT_BYTES};
 
 /// Stock deflate threshold: `size > 0x2800` in the sender template.
@@ -279,6 +281,20 @@ impl Outgoing for ControlMessage {
 
     fn encode(&self, limits: CodecLimits) -> Result<Vec<u8>, CodecError> {
         ControlMessage::encode(self, limits)
+    }
+}
+
+impl Outgoing for IOSettingsMessage42 {
+    fn message_type(&self) -> u32 {
+        CortexMessageType::IOSettings as u32
+    }
+
+    fn request_id_mut(&mut self) -> &mut Option<u64> {
+        &mut self.request_id
+    }
+
+    fn encode(&self, limits: CodecLimits) -> Result<Vec<u8>, CodecError> {
+        IOSettingsMessage42::encode(self, limits)
     }
 }
 
