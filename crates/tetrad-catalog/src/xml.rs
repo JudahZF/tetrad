@@ -124,9 +124,13 @@ pub(crate) fn parse(model_repo: &str, module_report: &str) -> Result<Catalog> {
                 skip_self_test: boolean(&a, "skip_self_test")?,
                 reuse_pmco: boolean(&a, "reuse_pmco")?,
                 replaces: integer_list(&a, "replaces")?,
+                // (O) These two 4.2 attributes were previously opaque. Keep
+                // accepting unfamiliar values and preserve their original text.
+                replaces_switch: number(&a, "replaces_switch").ok().flatten(),
                 clones: integer_list(&a, "clones")?,
                 sidechain: number(&a, "sidechain")?,
                 sidechain_in: number(&a, "sidechain_in")?,
+                sidechain_internal: boolean(&a, "sidechainInternal").ok().flatten(),
                 secondary_stomp_parameter: number(&a, "secondary_stomp_parameter")?,
                 padding,
                 parameters,
@@ -209,11 +213,13 @@ fn parameter(text: &str, position: usize) -> Result<Parameter> {
         "floatWithLed" => ParameterType::FloatWithLed,
         "int" => ParameterType::Int,
         "string" => ParameterType::String,
-        "switch" => ParameterType::Switch,
+        // (O) Use the equivalent numeric controls for 4.2's new layouts.
+        // Preserve the original type names in attributes and raw_xml.
+        "switch" | "horizSwitch" => ParameterType::Switch,
         "rotarySwitch" => ParameterType::RotarySwitch,
         "comboBox" => ParameterType::ComboBox,
         "toggleButton" => ParameterType::ToggleButton,
-        "fader" => ParameterType::Fader,
+        "fader" | "verticalSlider" => ParameterType::Fader,
         "meter" => ParameterType::Meter,
         "stereoMeter" => ParameterType::StereoMeter,
         "grMeter" => ParameterType::GrMeter,

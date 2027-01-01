@@ -158,6 +158,9 @@ pub struct Item {
     /// charged here like any stock model, without code reuse.
     pub stats_model: ModelId,
     pub stats: ModuleStats,
+    /// (I) The sink handles its own input, so the fit and router builder
+    /// both omit the receive router. A lower-pair sink still needs a source link.
+    pub has_internal_sidechain: bool,
     pub inputs: Vec<ItemInput>,
     pub kind: ItemKind,
 }
@@ -436,6 +439,7 @@ fn item(
         model: deployed,
         stats_model: ModelId(stats_model),
         stats,
+        has_internal_sidechain: spec.is_some_and(ModelSpec::has_internal_sidechain),
         inputs,
         kind,
     })
@@ -1008,7 +1012,7 @@ impl Search<'_> {
                 };
                 c.model_costs(model, core, source, upper);
                 if item.stats.has_sidechain {
-                    if !matches!(model, 16_008 | 16_013 | 30_001 | 18_012) {
+                    if !item.has_internal_sidechain {
                         c.charge(core, &costs::LINK_RECEIVE);
                     }
                     c.charge(core, &costs::MIX_PORT);

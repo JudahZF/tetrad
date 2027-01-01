@@ -238,7 +238,7 @@ pub(super) fn diagnostics(source: &Diagnostics) -> DiagnosticsMessage {
 /// - `size_relations`: the FitCheckHelper map, see [`size_relations`].
 /// - `valid_id`: the compiler's id map (`+0x184`, `0x582904`) in id order, all valid: every
 ///   model with a blob (its own or its clone base's; blob scan `0x881af0`) and the boot ids
-///   [`VALID_IDS`] (618 ids on CorOS 4.1.0).
+///   [`VALID_IDS`] (618 ids on CorOS 4.1.0, 636 on 4.2.0).
 /// - `core_stats`: one per SHARC core (`id` = core), the core capacity: the template
 ///   `0x155e1f8` minus the kernel ([`budgets`]), `reuse_pmco` set.
 ///
@@ -256,7 +256,22 @@ pub(super) fn module_stats(state: &State) -> ModuleStatsMessage {
         stats.entry(id).or_insert(DEFAULT_ROW);
     }
     ModuleStatsMessage {
-        stats: stats.iter().map(|(&id, stats)| item(id, stats)).collect(),
+        stats: stats
+            .iter()
+            .map(|(&id, stats)| {
+                let mut row = item(id, stats);
+                // (C) 4.2.0 sets field 14 for internal sidechains only.
+                // Core rows are capacities and carry no model flags.
+                if stats.has_sidechain {
+                    row.has_internal_sidechain = nonzero(
+                        specs
+                            .model(id)
+                            .is_some_and(|model| model.has_internal_sidechain()),
+                    );
+                }
+                row
+            })
+            .collect(),
         ..base.message.clone()
     }
 }
@@ -313,6 +328,7 @@ fn item(id: u32, stats: &ModuleStats) -> ModuleStatsItem {
         latency: nonzero(i32::try_from(stats.latency).unwrap_or(i32::MAX)),
         reuse_pmco: nonzero(stats.reuse_pmco),
         has_sidechain: nonzero(stats.has_sidechain),
+        has_internal_sidechain: None,
     }
 }
 
@@ -369,24 +385,31 @@ fn looked_up(current: &Current) -> impl Iterator<Item = u32> + '_ {
 /// pair of models. A model takes part when (C):
 /// - its category is in the ModelRepo visible map (`+0x30`, built by `0x5518d4`): not hidden
 ///   (`0x55069c`) and not in [`UNRELATED_CATEGORIES`];
-/// - it is in that map: not hidden (`+0xa8`) and not replaced (`+0x10`, set by the
-///   `replaces` list of another model);
+/// - it is not hidden (`+0xa8`). On 4.1 it must also be absent from other models'
+///   `replaces` lists (`+0x10`). (C) The 4.2.0 reply includes replaced models too.
 /// - it has a blob (`+0x9c` clear: a `blob` attribute, or a clone base's) and a stats row.
 ///
 /// When one row fits in the other (`0x5f8e60`, the fields of [`ModuleStats::fits`]), the
 /// smaller lists the larger in `larger_models` and the larger lists the smaller in
 /// `smaller_models`; equal rows list each other in both. Only models with a relation have a
 /// row; the lists are in id order (`std::set`). Row order (I): stock walks a hash map;
-/// Tetrad sends id order. This gives the 353 rows of the S7 capture exactly. Tetrad reads
+/// Tetrad sends id order. This gives 353 rows on 4.1.0 and 394 on 4.2.0. Tetrad reads
 /// an empty `blob` attribute as none (stock: a blob) and does not read a model `disabled`
 /// attribute (stock: sets `+0x9c`); neither changes a row on CorOS 4.1.0 (I).
 fn size_relations(
     specs: &Specs,
     rows: &BTreeMap<u32, ModuleStats>,
 ) -> Vec<ModuleStatsSizeRelation> {
-    let replaced: BTreeSet<u32> = (specs.models.values())
-        .flat_map(|model| model.replaces.iter().copied())
-        .collect();
+    // (C) The 4.2.0 unit reports 24 replaced models. (O) Follow the unit's
+    // firmware here. The desktop version controls only the wire layout.
+    let replaced = match tetrad_firmware::running().firmware {
+        tetrad_firmware::Firmware::V4_2_0 => BTreeSet::new(),
+        tetrad_firmware::Firmware::V4_1_0 | tetrad_firmware::Firmware::V4_1_1 => specs
+            .models
+            .values()
+            .flat_map(|model| model.replaces.iter().copied())
+            .collect(),
+    };
     let mut relations: BTreeMap<u32, ModuleStatsSizeRelationPair> = BTreeMap::new();
     let visible = (specs.categories.values())
         .filter(|category| !category.hidden && !UNRELATED_CATEGORIES.contains(&category.id));

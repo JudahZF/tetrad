@@ -187,6 +187,32 @@ fn dsp_files_resolve_stock_paths() {
         root.dsp_file(DspFile::Diffs(DspCore::Core0)),
         Err(LinuxError::Unsupported(_))
     ));
+    fake.put("/opt/neuraldsp/blobs/core1/core1.blob", b"0123456789abcdef");
+    assert_eq!(
+        root.dsp_file(DspFile::CorePackSlice {
+            core: DspCore::Core0,
+            offset: 4,
+            len: 6,
+        })
+        .unwrap(),
+        b"456789"
+    );
+    assert!(matches!(
+        root.dsp_file(DspFile::CorePackSlice {
+            core: DspCore::Core0,
+            offset: 12,
+            len: 8,
+        }),
+        Err(LinuxError::File { .. })
+    ));
+    assert!(matches!(
+        root.dsp_file(DspFile::CorePackSlice {
+            core: DspCore::Core0,
+            offset: 0,
+            len: tetrad_dsp_host::pack::MAX_PACK_ENTRY_BYTES + 1,
+        }),
+        Err(LinuxError::Unsupported(_))
+    ));
 }
 
 /// The ring window is zeroed after the map; a core-1 model address lands at physical

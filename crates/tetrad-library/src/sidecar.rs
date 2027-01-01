@@ -82,8 +82,9 @@ impl Sidecar {
     /// The sidecar of every stock preset save (Save, Save As, Edit Details of the loaded
     /// preset, the first save of a new preset): `0x5b7438` builds a new record (`0x7c4db8`
     /// over the empty record `0x1ec070`) and the folder replaces the slot's record whole
-    /// (`0x1eb11c`). So `cloudId` and `description` are empty and unknown keys go; `creator`
-    /// is the product; `date` is the save time (UTC).
+    /// (`0x1eb11c`). `cloudId` and `description` are empty, `creator` is the product and
+    /// `date` is the save time (UTC). (O) For a save in place the caller merges this
+    /// record into the existing one to keep unknown keys.
     pub fn saved_preset(save: &PresetSave<'_>) -> Self {
         let mut sidecar = Self::new_preset(save.name, save.now, save.coros_version);
         sidecar.set_text("author", save.author);

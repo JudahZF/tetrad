@@ -24,7 +24,7 @@ use std::collections::BTreeSet;
 use tetrad_catalog::{Specs, ids};
 
 use crate::gate::{GateMessage, INPUT_GAIN, input_gain, input_gain_index, stored_input_gain};
-use crate::plan::{ROUTERLESS_SIDECHAIN, SidechainScene, compile_keeping, compile_stored};
+use crate::plan::{SidechainScene, compile_keeping, compile_stored};
 use crate::{
     COLUMNS, CompileError, CompileOptions, DeploymentPlan, DspCore, Endpoint, Layout, ModelId,
     Node, Pair, PairDelay, Placement, ROWS, Row, SceneIndex, Scened, Site, Slot, StoredMasks,
@@ -42,8 +42,8 @@ pub enum PlanOp {
     /// ModelBypass (0x0c), batched as BulkModelBypass (0x3d) in pushes.
     SetBypass { at: Placement, bypassed: bool },
     /// Sidechain receive router `SidechainActive` = not bypassed (`0x517228`);
-    /// skipped for 16008, 16013, 18012 and 30001. `router` is the sink's
-    /// receive router in the plan.
+    /// skipped for internal sidechains. `router` is the sink's receive router
+    /// in the plan.
     SidechainActive {
         sink: Placement,
         router: Option<Placement>,
@@ -236,6 +236,7 @@ impl Deployment {
     /// parameter is in scene mode). A sidechain selector or input parameter
     /// re-routes its sink (`0x585b2c` → `0x5843a4`). Junction and lane output
     /// edits are normalized ops ([`PlanOp::Junction`], [`PlanOp::Lane`]).
+    /// (O) A grid meter reports a reading and never takes a live value.
     /// Input gates take [`Deployment::set_input_gate`]: their gate messages
     /// are not ops.
     pub fn set_parameter(
@@ -256,6 +257,18 @@ impl Deployment {
         let instance = layout
             .instance_mut(site)
             .ok_or(DeployError::NotDeployed(site))?;
+        if matches!(site, Site::Slot(_))
+            && specs
+                .model(instance.model.0)
+                .and_then(|model| model.parameter(index))
+                .is_some_and(|parameter| parameter.kind.is_meter())
+        {
+            return Err(DeployError::Unsupported {
+                site,
+                index,
+                what: "writing to a meter",
+            });
+        }
         if !instance.set_param(index, self.scene, value) {
             return Err(DeployError::Parameter { site, index });
         }
@@ -657,7 +670,7 @@ fn sidechain_active(
     bypassed: bool,
 ) -> Option<PlanOp> {
     let spec = spec.filter(|spec| spec.sidechain.is_some())?;
-    if ROUTERLESS_SIDECHAIN.contains(&spec.id) {
+    if spec.has_internal_sidechain() {
         return None;
     }
     let Site::Slot(slot) = site else { return None };

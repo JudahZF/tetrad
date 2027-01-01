@@ -9,8 +9,9 @@ use crate::codecs::{
     ShowGigViewMessage, UndoRedoMessage, VersionMessage,
 };
 use crate::device::{
-    DeviceModel, GridMoved, IoCommand, MeterTarget, ModeCommand, Reply, TunerCommand, UndoRedoStep,
-    VersionExchange, confirmation_response, control_version_is_older, mask_version,
+    DeviceModel, GridMoved, IoCommand, MIN_CONTROL_VERSION, MeterTarget, ModeCommand, Reply,
+    TunerCommand, UndoRedoStep, VersionExchange, confirmation_response, control_version_is_older,
+    mask_version,
 };
 use crate::scene;
 use crate::session::SessionEvent;
@@ -164,9 +165,14 @@ pub(super) fn receive(
             UPDATE => Ok(model.update_midi_settings(&message)?),
             _ => ctx.ignored(T::MIDISettings, message.action),
         },
-        // `0x163274`: UPDATE applies each present field; READ sends all.
-        M::GeneralSettings(message) => match action(message.action) {
-            UPDATE => Ok(model.update_general_settings(&message)?),
+        // `0x163274`: UPDATE applies the first supported field. READ sends all.
+        M::GeneralSettings(mut message) => match action(message.action) {
+            UPDATE => {
+                if !ctx.state.control_42 {
+                    message.midi_thru = None;
+                }
+                Ok(model.update_general_settings(&message)?)
+            }
             READ => ctx.send(updated(model.general_settings()?, |m| &mut m.action)),
             _ => ctx.ignored(T::GeneralSettings, message.action),
         },
@@ -532,8 +538,12 @@ pub(super) fn receive(
         }
         // `0xfe880` → `0x6e291c`; absent `connected` is false. No reply.
         M::Connection(message) => {
-            ctx.session
-                .set_connection(message.connected.unwrap_or(false), &mut ctx.step.session);
+            let connected = message.connected.unwrap_or(false);
+            if !connected {
+                // (O) A handshake that ends here has no Disconnected event.
+                ctx.state.control_42 = ctx.session.native_control_42;
+            }
+            ctx.session.set_connection(connected, &mut ctx.step.session);
             Ok(())
         }
         // `0x1267b8`: DELETE clears the new flag per model; READ replies.
@@ -582,6 +592,8 @@ pub(super) fn receive(
             } else {
                 ctx.step.session.push(SessionEvent::FlushTransmit);
             }
+            // (O) The host starts over, also during a handshake: it must send its version again.
+            ctx.state.control_42 = ctx.session.native_control_42;
             ctx.outbox
                 .send_direct(ControlMessage::from(ResetCommsBuffersMessage {
                     session_id: message.session_id.filter(|id| !id.is_empty()),
@@ -750,7 +762,8 @@ fn version(
                 .cortex_control_version
                 .as_deref()
                 .unwrap_or_default();
-            if control_version_is_older(version) {
+            ctx.state.control_42 = !control_version_is_older(version, [4, 2, 0]);
+            if control_version_is_older(version, MIN_CONTROL_VERSION) {
                 ctx.outbox.send_direct(ControlMessage::from(
                     crate::codecs::GenericErrorMessage {
                         request_id: request.request_id,

@@ -45,8 +45,8 @@ pub enum ConversionError {
 
 pub type Result<T> = std::result::Result<T, ConversionError>;
 
-/// The type map built by `_INIT_402`; unknown names map to `Float` because the
-/// parser uses `std::map::operator[]`.
+/// (C) The 4.1 type map built by `_INIT_402`. Unknown names map to `Float`
+/// because the parser uses `std::map::operator[]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[repr(u8)]
 pub enum ParameterType {
@@ -70,9 +70,10 @@ pub enum ParameterType {
 impl ParameterType {
     pub fn from_xml(name: &str) -> Self {
         match name {
-            "fader" => Self::Fader,
+            // (O) Reuse these conversions for 4.2's numeric layout variants.
+            "fader" | "verticalSlider" => Self::Fader,
             "int" => Self::Int,
-            "switch" => Self::Switch,
+            "switch" | "horizSwitch" => Self::Switch,
             "rotarySwitch" => Self::RotarySwitch,
             "meter" => Self::Meter,
             "stereoMeter" => Self::StereoMeter,

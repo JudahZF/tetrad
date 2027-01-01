@@ -245,6 +245,42 @@ fn edits_follow_the_scene_mode_flag() {
     assert!(!instance.set_text(1, scene5, "c"));
 }
 
+/// (O) Gain-reduction meters on 4.2 compressors, like all block meters,
+/// must be read-only during live edits as well as pushes and scene recall.
+#[test]
+fn meter_edits_leave_the_preset_and_plan_unchanged() {
+    use tetrad_catalog::ParameterType::{GrMeter, Meter, StereoGrMeter, StereoMeter};
+    for kind in [Meter, StereoMeter, GrMeter, StereoGrMeter] {
+        let mut specs = specs();
+        specs.models.get_mut(&LIGHT.0).unwrap().parameters[0].kind = kind;
+        let block = slot(0, 0);
+        let site = Site::Slot(block);
+        let (mut deployment, initial) = Deployment::new(
+            layout(&specs, &[(0, &[(0, LIGHT)])]),
+            &specs,
+            options(false, false),
+            SceneIndex::new(0).unwrap(),
+        )
+        .unwrap();
+        let before = deployment.clone();
+        assert!(matches!(
+            deployment.set_parameter(&specs, site, 0, 0.25),
+            Err(DeployError::Unsupported { index: 0, .. })
+        ));
+        assert_eq!(deployment, before);
+        let Update::Redeploy { ops, .. } = initial else {
+            panic!("expected initial deployment");
+        };
+        let Update::Ops(recall) = deployment.select_scene(SceneIndex::new(7).unwrap()) else {
+            panic!("expected scene ops");
+        };
+        let at = deployment.plan().block(block).unwrap();
+        assert!(ops.iter().chain(&recall).all(|op| {
+            !matches!(op, PlanOp::SetParam { at: target, index: 0, .. } if *target == at)
+        }));
+    }
+}
+
 /// Selector steps: Off, Follow Input, 12 external inputs, then preceding blocks
 /// (`0x585b2c`, `0x52e390`); the stored value is normalised over that list.
 #[test]
@@ -314,6 +350,104 @@ fn sidechain_plans_keep_base_and_slave_channels() {
     let router = setup(&plan, lower.router.unwrap());
     assert!(router.contains(&(0, RouterValue::Int(Channel::SlaveLink as i32))));
     assert!(router.contains(&(1, RouterValue::Int(slave as i32))));
+}
+
+#[test]
+fn internal_sidechains_keep_routes_without_receiver_cost_or_bypass_writes() {
+    let [external, internal] = [false, true].map(|internal| {
+        let xml = MODELS.replace(
+            "sidechain='1'",
+            &format!("sidechain='1' sidechainInternal='{internal}'"),
+        );
+        let specs = Specs::resolve(&Catalog::parse(&xml, REPORT).unwrap()).unwrap();
+        let blocks = [(0, LIGHT), (1, COMP)];
+        let mut preset = layout(&specs, &[(0, &blocks), (2, &blocks)]);
+        // The final selector step names the preceding block on that row.
+        for row in [0, 2] {
+            preset
+                .instance_mut(Site::Slot(slot(row, 1)))
+                .unwrap()
+                .params[1] = Scened::Fixed(1.0);
+        }
+        let options = options(false, false);
+        let fit = tetrad_engine::fit(&preset, &specs, options.globals, None).unwrap();
+        let scene = SceneIndex::new(0).unwrap();
+        let (mut deployment, initial) = Deployment::new(preset, &specs, options, scene).unwrap();
+        let Update::Redeploy { plan, ops, .. } = initial else {
+            panic!("initial deployment");
+        };
+        for row in [0, 2] {
+            let site = slot(row, 1);
+            let route = plan.sidechains.iter().find(|s| s.site == site).unwrap();
+            assert_eq!(route.channel, 0);
+            assert_eq!(route.scenes[0].source, SidechainSource::Block(slot(row, 0)));
+            assert_eq!(
+                route.scenes[0].route.unwrap().0,
+                plan.block(slot(row, 0)).unwrap()
+            );
+            assert_eq!(route.source_router.is_some(), row == 2);
+            assert_eq!(route.slave_channel.is_some(), row == 2);
+            assert_eq!(route.router.is_some(), !internal);
+            assert_eq!(
+                route.router,
+                plan.placement(Node::Receive(Endpoint::Sidechain(site)))
+            );
+            assert!(ops.contains(&PlanOp::Sidechain {
+                sink: route.sink,
+                scene: route.scenes[0],
+            }));
+            let Update::Ops(bypass) = deployment
+                .set_bypass(&specs, Site::Slot(site), true)
+                .unwrap()
+            else {
+                panic!("bypass is incremental");
+            };
+            for (updates, active) in [(&ops, true), (&bypass, false)] {
+                let flag = updates.iter().find(
+                    |op| matches!(op, PlanOp::SidechainActive { sink, .. } if *sink == route.sink),
+                );
+                assert_eq!(
+                    flag.copied(),
+                    route.router.map(|router| PlanOp::SidechainActive {
+                        sink: route.sink,
+                        router: Some(router),
+                        active,
+                    })
+                );
+            }
+        }
+        fit
+    });
+    assert_eq!(external.cores, internal.cores);
+    assert_eq!(
+        external.slots.iter().sum::<u32>() - internal.slots.iter().sum::<u32>(),
+        2
+    );
+    let heap = |fit: &tetrad_engine::Fit| fit.usage.iter().map(|u| u.dm_heap).sum::<u32>();
+    assert_eq!(
+        heap(&external) - heap(&internal),
+        2 * tetrad_engine::costs::LINK_RECEIVE.dm_heap
+    );
+}
+
+#[test]
+fn legacy_sidechain_ids_only_apply_when_a_selector_omits_the_flag() {
+    let specs = specs();
+    let mut model = specs.model(COMP.0).unwrap().clone();
+    assert!(!model.has_internal_sidechain());
+    for id in [16_008, 16_013, 18_012, 30_001] {
+        model.id = id;
+        model.sidechain_internal = None;
+        assert!(model.has_internal_sidechain());
+        model.sidechain_internal = Some(false);
+        assert!(!model.has_internal_sidechain());
+        model.sidechain_internal = Some(true);
+        assert!(model.has_internal_sidechain());
+    }
+    model.sidechain = None;
+    assert!(!model.has_internal_sidechain());
+    model.sidechain_internal = None;
+    assert!(!model.has_internal_sidechain());
 }
 
 #[test]

@@ -82,6 +82,108 @@ fn preserves_parameter_order_presence_symbols_and_opaque_metadata() {
 }
 
 #[test]
+fn coros_42_slider_and_switch_keep_their_xml_and_numeric_defaults() {
+    use crate::{ParamDefault, ParameterType};
+    let source = repo(
+        "<Model id='22' name='Controls'>\
+           <Parameter name='Level' type='verticalSlider' min='0' max='100' steps='101' defaultValue='50'/>\
+           <Parameter name='On' type='horizSwitch' min='0' max='1' steps='2' defaultValue='1' expAssignable='false'/>\
+           <Parameter name='Other' type='future' defaultValue='123'/>\
+         </Model>",
+    );
+    let catalog = Catalog::parse(&source, EMPTY_REPORT).unwrap();
+    let raw = &catalog.model(22).unwrap().parameters;
+    assert_eq!(raw[0].attributes["type"], "verticalSlider");
+    assert_eq!(raw[1].attributes["type"], "horizSwitch");
+    assert_eq!(raw[0].default_value, Some(ParameterValue::Number(50.0)));
+    assert_eq!(raw[1].default_value, Some(ParameterValue::Number(1.0)));
+    assert_eq!(catalog.model_repo_xml, source);
+
+    let specs = crate::Specs::resolve(&catalog).unwrap();
+    let params = &specs.model(22).unwrap().parameters;
+    assert_eq!(params[0].kind, ParameterType::Fader);
+    assert_eq!(params[0].default, Some(ParamDefault::Number(50.0)));
+    assert_eq!(params[0].default_normalized(), 0.5);
+    assert_eq!(params[0].steps, Some(101));
+    assert_eq!(params[1].kind, ParameterType::Switch);
+    assert_eq!(params[1].default, Some(ParamDefault::Number(1.0)));
+    assert_eq!(params[1].default_normalized(), 1.0);
+    assert_eq!(params[1].steps, Some(2));
+    assert_eq!(params[1].exp_assignable, Some(false));
+    assert_eq!(params[2].default, Some(ParamDefault::Text("123".into())));
+}
+
+#[test]
+fn coros_42_model_metadata_keeps_replacement_order_and_sidechain_flags() {
+    let source = repo(
+        "<Model id='20' name='Options' replaces=' 4, 6,6 ' replaces_switch='0'>\
+           <Parameter name='Mode' type='comboBox' min='0' max='2' stepNames='One,Two,Three'/>\
+         </Model>\
+         <Model id='21' name='Gate' sidechain='0' sidechainInternal='true'>\
+           <Parameter name='Source' type='comboBox' dynamic='true' min='0' max='1' stepNames='Off,On'/>\
+         </Model>",
+    );
+    let catalog = Catalog::parse(&source, EMPTY_REPORT).unwrap();
+    let raw = catalog.model(20).unwrap();
+    assert_eq!(raw.replaces.as_deref(), Some([4, 6, 6].as_slice()));
+    assert_eq!(raw.attributes["replaces"], " 4, 6,6 ");
+    assert_eq!(raw.replaces_switch, Some(0));
+    assert_eq!(catalog.model(21).unwrap().sidechain_internal, Some(true));
+    assert_eq!(catalog.model_repo_xml, source);
+
+    let specs = crate::Specs::resolve(&catalog).unwrap();
+    let options = specs.replacement(6).unwrap();
+    assert_eq!(options.id, 20);
+    assert_eq!(options.replaces, [4, 6, 6]);
+    assert_eq!(options.replaces_switch, Some(0));
+    let selector = options.parameter(options.replaces_switch.unwrap()).unwrap();
+    assert_eq!(selector.step_names, ["One", "Two", "Three"]);
+    assert_eq!(options.sidechain_internal, None);
+    let gate = specs.model(21).unwrap();
+    assert_eq!(gate.replaces_switch, None);
+    assert_eq!(gate.sidechain_internal, Some(true));
+    assert_eq!(gate.sidechain.unwrap().source_param, 0);
+    assert!(!gate.internal);
+}
+
+#[test]
+fn unfamiliar_coros_42_attributes_stay_opaque_without_changing_legacy_models() {
+    for (attributes, flag, switch) in [
+        ("", None, None),
+        (
+            " sidechainInternal='false' replaces_switch='4294967295'",
+            Some(false),
+            Some(u32::MAX),
+        ),
+        (" sidechainInternal='' replaces_switch=''", None, None),
+        (
+            " sidechainInternal='auto' replaces_switch='4294967296'",
+            None,
+            None,
+        ),
+        (
+            " sidechainInternal='1' replaces_switch='mode &amp; type'",
+            None,
+            None,
+        ),
+    ] {
+        let model = format!("<Model id='9' name='M'{attributes}/>");
+        let catalog = Catalog::parse(&repo(&model), EMPTY_REPORT).unwrap();
+        let raw = catalog.model(9).unwrap();
+        assert_eq!(raw.raw_xml, model);
+        assert_eq!(raw.sidechain_internal, flag);
+        assert_eq!(raw.replaces_switch, switch);
+        let specs = crate::Specs::resolve(&catalog).unwrap();
+        let resolved = specs.model(9).unwrap();
+        assert_eq!(resolved.sidechain_internal, flag);
+        assert_eq!(resolved.replaces_switch, switch);
+        assert_eq!(resolved.sidechain, None);
+        assert!(resolved.replaces.is_empty());
+        assert!(switch.and_then(|index| resolved.parameter(index)).is_none());
+    }
+}
+
+#[test]
 fn linked_scene_mode_preserves_order_duplicates_presence_and_raw_text() {
     for (attribute, expected) in [
         ("", None),

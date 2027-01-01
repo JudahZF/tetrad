@@ -8,10 +8,18 @@ How Tetrad saves, copies and deletes presets, and how you choose and edit scenes
 - [Choose a scene](#choose-a-scene)
 - [Edit scenes](#edit-scenes)
 
+When a preset comes from a newer CorOS, Tetrad checks what the installed catalog can
+load. It refuses the preset if it would lose a block, extra parameters, extra lane controls
+or tempo models. It also refuses incomplete version information from a newer build.
+The source file stays unchanged. Unknown fields in scene values survive conversion,
+parameter edits and changes to scene mode. Each scene also keeps its unknown fields
+when you change block bypass or move a sidechain source. Block meters are read-only.
+
 ## Save
 
 Tap the save button at the top right of the Grid. Tetrad writes your changes into the preset's
-file.
+file. Saving in place keeps unknown fields in the preset's JSON file. The cloud ID and
+description still clear on save.
 
 The button shows a green tick for 2 seconds after the file is written. It shows the tick only
 after a save that wrote the file. An undo back to the saved preset, a load or a failed save

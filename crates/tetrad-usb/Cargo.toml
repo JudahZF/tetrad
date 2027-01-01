@@ -18,13 +18,13 @@ host = [
     "dep:semver",
     "dep:sha2",
 ]
-# First-time USB bootstrap onto a stock CorOS unit (`tetrad-usb bootstrap`, `stock` HID client,
+# Read stock device info without the bootstrapper.
+stock-control = ["host", "dep:tetrad-control", "dep:flate2"]
+# First-time USB bootstrap onto a stock CorOS unit (`tetrad-usb bootstrap`,
 # synthetic `update.bin` builder). Decoupled behind its own feature so it can be audited, built
 # or disabled independently of the core Tetrad USB link.
 stock-bootstrap = [
-    "host",
-    "dep:tetrad-control",
-    "dep:flate2",
+    "stock-control",
     "dep:getrandom",
     "dep:md-5",
     "dep:zeroize",

@@ -24,9 +24,6 @@ use drivers::tempo_mod::NoteTables;
 /// Capture models load their capture through a separate path (VA `0x334390`).
 pub const CAPTURE_MODELS: [u32; 2] = [14000, 14001];
 
-/// Models whose bypass does not toggle their sidechain router (VA `0x517228`).
-pub const SIDECHAIN_BYPASS_EXEMPT: [u32; 4] = [16008, 16013, 18012, 30001];
-
 /// Sidechain router parameter that carries "block active" (VA `0x517228`).
 pub const SIDECHAIN_ACTIVE_PARAMETER: u32 = 5;
 
@@ -484,6 +481,8 @@ impl Block {
 
     /// Stock bypass write (VA `0x517228`): the driver may suppress `0x0c`;
     /// an active sidechain router then gets `0x03` parameter 5 = engaged.
+    /// (O) The compiler only supplies a distinct receive router for an
+    /// external sidechain. Never address parameter 5 on the block itself.
     pub fn set_bypass(
         &mut self,
         bypass: BlockBypass,
@@ -502,7 +501,7 @@ impl Block {
             });
         }
         if let Some(router) = sidechain_router
-            && !SIDECHAIN_BYPASS_EXEMPT.contains(&self.identity.model_id)
+            && router != target
         {
             out.push(DspWrite::IntParameter {
                 target: router,

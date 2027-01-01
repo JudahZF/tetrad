@@ -1,4 +1,4 @@
-//! Stock CorOS Cortex Control USB HID host client for Option A1 USB bootstrap.
+//! Stock CorOS Cortex Control USB HID host client for device info and USB bootstrap.
 //!
 //! Speaks the untransformed subset of the Cortex Control protocol (`KeepAlive`, `Version`,
 //! `ModelRepo`, `Connection`, `Updater`, `UpdaterForward`) over the Quad Cortex HID interface
@@ -10,10 +10,18 @@ use std::time::{Duration, Instant};
 use flate2::read::{GzDecoder, ZlibDecoder};
 use hidapi::{HidApi, HidDevice};
 use tetrad_control::codecs::{
-    CodecError, CodecLimits, ConnectionMessage, ControlMessage, CortexMessageType, EnumValue,
-    KeepAliveMessage, MessageAction, ModelRepoMessage, ResetCommsBuffersMessage, UpdaterCommand,
-    UpdaterForwardMessage, UpdaterForwardRequestType, UpdaterForwardResponse, UpdaterMessage,
-    UpdaterState, UpdaterStatus, VersionDeviceType, VersionMessage,
+    CodecError, CodecLimits, ControlMessage, CortexMessageType, EnumValue, MessageAction,
+    VersionDeviceType, VersionMessage,
+};
+#[cfg(feature = "stock-bootstrap")]
+use tetrad_control::codecs::{
+    ConnectionMessage, KeepAliveMessage, ModelRepoMessage, ResetCommsBuffersMessage,
+    UpdaterForwardResponse,
+};
+#[cfg(any(feature = "stock-bootstrap", test))]
+use tetrad_control::codecs::{
+    UpdaterCommand, UpdaterForwardMessage, UpdaterForwardRequestType, UpdaterMessage, UpdaterState,
+    UpdaterStatus,
 };
 use tetrad_control::{Envelope, Limits, REPORT_BYTES, Reassembler};
 use thiserror::Error;
@@ -25,19 +33,22 @@ use crate::pace::Pacer;
 const IN_REPORT: u8 = 1;
 const OUT_REPORT: u8 = 2;
 /// Stock keep-alive expires after 10 s (`session::KEEP_ALIVE_INTERVAL`); renew every 4 s.
+#[cfg(feature = "stock-bootstrap")]
 const KEEP_ALIVE_PERIOD: Duration = Duration::from_secs(4);
 /// Handshake response deadline.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Timeout waiting for `UpdaterForward` requests or install completion.
+#[cfg(feature = "stock-bootstrap")]
 const UPDATER_TIMEOUT: Duration = Duration::from_secs(120);
 /// Chunk size per `UpdaterForwardResponse` message (~0.8 s at the paced ~21 KiB/s, keeping
 /// keep-alive fresh).
+#[cfg(feature = "stock-bootstrap")]
 const DOWNLOAD_CHUNK_BYTES: usize = 16 * 1024;
 /// Upper bound on inflated inbound Cortex Control payloads (ModelRepo can be a few MiB).
 const MAX_INFLATED_BYTES: usize = 16 * 1024 * 1024;
 
-/// CorOS versions supported by this Tetrad build.
-pub const SUPPORTED_COROS: &[&str] = &["4.1.0", "4.1.1"];
+/// CorOS versions supported by the stock USB bootstrap.
+pub const SUPPORTED_COROS: &[&str] = &["4.1.0", "4.1.1", "4.2.0"];
 
 #[derive(Debug, Error)]
 pub enum StockError {
@@ -56,10 +67,13 @@ pub enum StockError {
     Codec(#[from] CodecError),
     #[error("failed to decompress device message: {0}")]
     Inflate(String),
-    #[error("unsupported CorOS version `{0}` (supported: 4.1.0, 4.1.1)")]
+    #[cfg(feature = "stock-bootstrap")]
+    #[error("unsupported CorOS version `{0}` (supported: 4.1.0, 4.1.1, 4.2.0)")]
     UnsupportedCorOs(String),
+    #[cfg(feature = "stock-bootstrap")]
     #[error("untested hardware ({0}); pass --allow-untested to continue anyway")]
     UntestedHardware(String),
+    #[cfg(feature = "stock-bootstrap")]
     #[error("unit reported update failure before staging completed")]
     UpdateFailed,
 }
@@ -125,7 +139,66 @@ impl HidTransport for HidApiTransport {
     }
 }
 
+/// (O) The nonidentifying fields of a stock Version reply. An omitted hardware
+/// field is distinct from an explicit QC or non-ESS value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StockInfo {
+    coros_version: Option<String>,
+    device_type: Option<VersionDeviceType>,
+    is_ess: Option<bool>,
+}
+
+impl StockInfo {
+    fn from_version(reply: &VersionMessage) -> Self {
+        // Only print a numeric release triple. A device can supply arbitrary
+        // text here, including terminal controls, names and build identifiers.
+        let coros_version = reply
+            .zenos_git_hash
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| s.len() <= 32 && s.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
+            .filter(|s| semver::Version::parse(s).is_ok())
+            .map(str::to_owned);
+        Self {
+            coros_version,
+            device_type: match reply.device_type {
+                Some(EnumValue::Known(device)) => Some(device),
+                _ => None,
+            },
+            is_ess: reply.is_ess,
+        }
+    }
+}
+
+impl std::fmt::Display for StockInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let hardware = match self.device_type {
+            Some(VersionDeviceType::Qc) => "Quad Cortex",
+            Some(VersionDeviceType::Atma) => "Quad Cortex mini",
+            None => "unknown",
+        };
+        let ess = match self.is_ess {
+            Some(true) => "yes",
+            Some(false) => "no",
+            None => "unknown",
+        };
+        let bootstrap = match (self.coros_version.as_deref(), self.device_type, self.is_ess) {
+            (None, ..) => "unknown CorOS version",
+            (Some(v), ..) if !SUPPORTED_COROS.contains(&v) => "unsupported on this CorOS version",
+            (_, Some(VersionDeviceType::Atma), _) | (_, _, Some(true)) => "untested hardware",
+            (_, Some(VersionDeviceType::Qc), Some(false)) => "supported",
+            _ => "supported CorOS, hardware unconfirmed",
+        };
+        let version = self.coros_version.as_deref().unwrap_or("unknown");
+        write!(
+            f,
+            "CorOS {version}\nHardware: {hardware}\nESS codec: {ess}\nUSB bootstrap: {bootstrap}"
+        )
+    }
+}
+
 /// Pre-flight device identity returned by stock `Version (10)` `READ`.
+#[cfg(feature = "stock-bootstrap")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceInfo {
     pub coros_version: String,
@@ -135,6 +208,7 @@ pub struct DeviceInfo {
     pub kernel: Option<String>,
 }
 
+#[cfg(feature = "stock-bootstrap")]
 impl DeviceInfo {
     fn from_version(msg: &VersionMessage) -> Self {
         Self {
@@ -165,6 +239,7 @@ impl DeviceInfo {
 }
 
 /// Options controlling the stock USB bootstrap session.
+#[cfg(feature = "stock-bootstrap")]
 #[derive(Debug, Clone, Copy)]
 pub struct BootstrapOptions {
     /// Proceed even on untested hardware revisions (ESS codec / Quad Cortex mini).
@@ -173,6 +248,7 @@ pub struct BootstrapOptions {
     pub auto_install: bool,
 }
 
+#[cfg(feature = "stock-bootstrap")]
 impl Default for BootstrapOptions {
     fn default() -> Self {
         Self {
@@ -183,6 +259,7 @@ impl Default for BootstrapOptions {
 }
 
 /// Outcome of a stock USB bootstrap transfer.
+#[cfg(feature = "stock-bootstrap")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BootstrapOutcome {
     /// `update.bin` passed `gzip -t` and is waiting on the unit (user chose `--no-auto-install`).
@@ -191,11 +268,12 @@ pub enum BootstrapOutcome {
     StagedRebootRequired,
 }
 
-/// Minimal Cortex Control host client for bootstrapping stock CorOS units over USB HID.
+/// Minimal Cortex Control host client for stock CorOS units over USB HID.
 pub struct StockClient<T> {
     transport: T,
     reassembler: Reassembler,
     next_request_id: u64,
+    #[cfg(feature = "stock-bootstrap")]
     last_keep_alive: Instant,
 }
 
@@ -205,6 +283,7 @@ impl<T: HidTransport> StockClient<T> {
             transport,
             reassembler: Reassembler::new(Limits::default()),
             next_request_id: 1,
+            #[cfg(feature = "stock-bootstrap")]
             last_keep_alive: Instant::now() - KEEP_ALIVE_PERIOD,
         }
     }
@@ -216,10 +295,15 @@ impl<T: HidTransport> StockClient<T> {
     }
 
     /// Encodes and writes one untransformed Cortex Control message over HID.
-    pub fn send(&mut self, mut message: ControlMessage) -> Result<(), StockError> {
-        if message.request_id_mut().is_none() {
-            *message.request_id_mut() = Some(self.next_id());
-        }
+    #[cfg(feature = "stock-bootstrap")]
+    pub fn send(&mut self, message: ControlMessage) -> Result<(), StockError> {
+        self.send_message(message).map(|_| ())
+    }
+
+    fn send_message(&mut self, mut message: ControlMessage) -> Result<u64, StockError> {
+        let request_id = *message
+            .request_id_mut()
+            .get_or_insert_with(|| self.next_id());
         let limits = CodecLimits {
             max_payload_bytes: 16 * 1024 * 1024,
             ..CodecLimits::default()
@@ -244,10 +328,11 @@ impl<T: HidTransport> StockClient<T> {
         for report in envelope.reports(Limits::default())? {
             self.transport.write_report(&report)?;
         }
-        Ok(())
+        Ok(request_id)
     }
 
     /// Sends an online `KeepAlive (32)` if the periodic renewal interval has elapsed.
+    #[cfg(feature = "stock-bootstrap")]
     pub fn maybe_keep_alive(&mut self) -> Result<(), StockError> {
         if self.last_keep_alive.elapsed() >= KEEP_ALIVE_PERIOD {
             self.send_keep_alive()?;
@@ -255,6 +340,7 @@ impl<T: HidTransport> StockClient<T> {
         Ok(())
     }
 
+    #[cfg(feature = "stock-bootstrap")]
     fn send_keep_alive(&mut self) -> Result<(), StockError> {
         self.last_keep_alive = Instant::now();
         self.send(ControlMessage::KeepAlive(KeepAliveMessage {
@@ -266,7 +352,24 @@ impl<T: HidTransport> StockClient<T> {
 
     /// Reads the next complete Cortex Control message within `timeout`, ignoring Tetrad `TTRD`
     /// reports and unknown/transformed messages.
+    #[cfg(feature = "stock-bootstrap")]
     pub fn recv(&mut self, timeout: Duration) -> Result<Option<ControlMessage>, StockError> {
+        let Some(envelope) = self.recv_envelope(timeout, None)? else {
+            return Ok(None);
+        };
+        let limits = CodecLimits {
+            max_payload_bytes: MAX_INFLATED_BYTES,
+            ..CodecLimits::default()
+        };
+        Ok(Some(ControlMessage::decode(&envelope, limits)?.message))
+    }
+
+    /// Ignore unrelated notifications before decompression or payload decoding.
+    fn recv_envelope(
+        &mut self,
+        timeout: Duration,
+        wanted: Option<CortexMessageType>,
+    ) -> Result<Option<Envelope>, StockError> {
         let deadline = Instant::now() + timeout;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -301,6 +404,9 @@ impl<T: HidTransport> StockClient<T> {
             let Ok(kind) = CortexMessageType::try_from(envelope.message_type) else {
                 continue;
             };
+            if wanted.is_some_and(|wanted| wanted != kind) {
+                continue;
+            }
             let payload = if envelope.decompress != 0
                 && !matches!(
                     kind,
@@ -319,15 +425,41 @@ impl<T: HidTransport> StockClient<T> {
                 opaque: envelope.opaque,
                 payload,
             };
-            let limits = CodecLimits {
-                max_payload_bytes: MAX_INFLATED_BYTES,
-                ..CodecLimits::default()
-            };
-            let decoded = ControlMessage::decode(&plain, limits)?;
-            return Ok(Some(decoded.message));
+            return Ok(Some(plain));
         }
     }
 
+    /// (O) Request only the CorOS and hardware fields. This uses one Version READ
+    /// without the session setup or keep-alive writes in `connect` and `wait_for`.
+    pub fn info(&mut self, timeout: Duration) -> Result<StockInfo, StockError> {
+        let request_id = self.send_message(ControlMessage::Version(VersionMessage {
+            action: Some(MessageAction::Read.into()),
+            // (C) Field presence selects which values to return (`0x2a36d0`).
+            zenos_git_hash: Some(String::new()),
+            device_type: Some(VersionDeviceType::Qc.into()),
+            is_ess: Some(false),
+            ..Default::default()
+        }))?;
+        let deadline = Instant::now() + timeout.min(HANDSHAKE_TIMEOUT);
+        while let Some(envelope) = self.recv_envelope(
+            deadline.saturating_duration_since(Instant::now()),
+            Some(CortexMessageType::Version),
+        )? {
+            let reply = VersionMessage::decode(&envelope.payload, CodecLimits::default())?.message;
+            if reply.action == Some(MessageAction::Update.into())
+                // A delayed stock Version reply can omit the request ID.
+                && reply.request_id.is_none_or(|id| id == request_id)
+                && (reply.zenos_git_hash.is_some() || reply.device_type.is_some() || reply.is_ess.is_some())
+            {
+                return Ok(StockInfo::from_version(&reply));
+            }
+        }
+        Err(StockError::Timeout("Version reply"))
+    }
+}
+
+#[cfg(feature = "stock-bootstrap")]
+impl<T: HidTransport> StockClient<T> {
     /// Runs the minimal untransformed Cortex Control handshake and returns the unit's
     /// [`DeviceInfo`].
     pub fn connect(&mut self) -> Result<DeviceInfo, StockError> {
@@ -599,6 +731,7 @@ mod tests {
         link: ControlLink,
         model: FakeDeviceModel,
         to_host: VecDeque<[u8; REPORT_BYTES]>,
+        from_host: Vec<[u8; REPORT_BYTES]>,
         now: Duration,
         expected_len: usize,
         received_bin: Vec<u8>,
@@ -678,6 +811,7 @@ mod tests {
                 link,
                 model: FakeDeviceModel::default(),
                 to_host: VecDeque::new(),
+                from_host: Vec::new(),
                 now: Duration::from_secs(1),
                 expected_len: 0,
                 received_bin: Vec::new(),
@@ -799,6 +933,7 @@ mod tests {
 
     impl HidTransport for FakeStockUnit {
         fn write_report(&mut self, report: &[u8; REPORT_BYTES]) -> Result<(), StockError> {
+            self.from_host.push(*report);
             self.now += Duration::from_millis(5);
             let out = self
                 .link
@@ -818,6 +953,125 @@ mod tests {
     }
 
     #[test]
+    fn info_writes_one_version_read_without_a_session() {
+        let mut client = StockClient::new(FakeStockUnit::new());
+        let info = client.info(Duration::from_secs(1)).unwrap();
+        assert_eq!(
+            info.to_string(),
+            "CorOS 4.1.1\nHardware: Quad Cortex\nESS codec: no\nUSB bootstrap: supported"
+        );
+        assert!(!client.transport.link.session().connected());
+        let [report] = client.transport.from_host.as_slice() else {
+            panic!("expected exactly one outgoing report");
+        };
+        let envelope = Reassembler::new(Limits::default())
+            .push(report)
+            .unwrap()
+            .unwrap();
+        let decoded = ControlMessage::decode(&envelope, CodecLimits::default()).unwrap();
+        assert_eq!(
+            decoded.message,
+            ControlMessage::Version(VersionMessage {
+                action: Some(MessageAction::Read.into()),
+                request_id: Some(1),
+                zenos_git_hash: Some(String::new()),
+                device_type: Some(VersionDeviceType::Qc.into()),
+                is_ess: Some(false),
+                ..Default::default()
+            })
+        );
+    }
+
+    #[test]
+    fn info_accepts_an_unnumbered_4_2_reply_without_guessing_default_hardware() {
+        let mut unit = FakeStockUnit::new();
+        let reply = VersionMessage {
+            action: Some(MessageAction::Update.into()),
+            zenos_git_hash: Some("4.2.0".into()),
+            device_serial_number: Some("PRIVATE".into()),
+            custom_name: Some("PRIVATE".into()),
+            mac_address: Some("PRIVATE".into()),
+            ..Default::default()
+        };
+        for message in [
+            VersionMessage {
+                request_id: Some(2),
+                zenos_git_hash: Some("4.1.0".into()),
+                ..reply.clone()
+            },
+            VersionMessage {
+                action: Some(MessageAction::Read.into()),
+                zenos_git_hash: Some("4.1.0".into()),
+                ..reply.clone()
+            },
+            reply,
+        ] {
+            let envelope = Envelope {
+                message_type: CortexMessageType::Version as u32,
+                transform: 0,
+                decompress: 0,
+                opaque: [0; 2],
+                payload: message.encode(CodecLimits::default()).unwrap(),
+            };
+            unit.to_host
+                .extend(envelope.reports(Limits::default()).unwrap());
+        }
+        let mut client = StockClient::new(unit);
+        let info = client.info(Duration::from_secs(1)).unwrap();
+        assert_eq!(
+            info.to_string(),
+            "CorOS 4.2.0\nHardware: unknown\nESS codec: unknown\nUSB bootstrap: supported CorOS, hardware unconfirmed"
+        );
+        assert!(!format!("{info:?}").contains("PRIVATE"));
+        assert_eq!(client.transport.from_host.len(), 1);
+    }
+
+    #[test]
+    fn info_never_prints_arbitrary_version_text_or_assumes_unknown_devices_are_qc() {
+        for text in ["4.2.0\x1b[2J", "4.2.0\nPRIVATE", "4.2.0+PRIVATE", "PRIVATE"] {
+            let info = StockInfo::from_version(&VersionMessage {
+                zenos_git_hash: Some(text.into()),
+                device_type: Some(EnumValue::Unknown(17)),
+                is_ess: Some(true),
+                ..Default::default()
+            });
+            assert_eq!(
+                info.to_string(),
+                "CorOS unknown\nHardware: unknown\nESS codec: yes\nUSB bootstrap: unknown CorOS version"
+            );
+        }
+    }
+
+    #[test]
+    fn a_supported_coros_version_alone_does_not_confirm_the_hardware() {
+        let mut reply = VersionMessage {
+            zenos_git_hash: Some("4.1.1".into()),
+            ..Default::default()
+        };
+        let info = StockInfo::from_version(&reply);
+        assert!(
+            info.to_string()
+                .ends_with("supported CorOS, hardware unconfirmed")
+        );
+        reply.device_type = Some(VersionDeviceType::Atma.into());
+        assert_eq!(
+            StockInfo::from_version(&reply).to_string(),
+            "CorOS 4.1.1\nHardware: Quad Cortex mini\nESS codec: unknown\nUSB bootstrap: untested hardware"
+        );
+    }
+
+    #[test]
+    fn an_info_timeout_does_not_retry_or_send_a_keep_alive() {
+        let mut client = StockClient::new(FakeStockUnit::new());
+        assert!(matches!(
+            client.info(Duration::ZERO),
+            Err(StockError::Timeout(_))
+        ));
+        assert_eq!(client.transport.from_host.len(), 1);
+    }
+
+    #[test]
+    #[cfg(feature = "stock-bootstrap")]
     fn full_handshake_and_chunked_updater_bootstrap_round_trip() {
         let unit = FakeStockUnit::new();
         let mut client = StockClient::new(unit);
@@ -848,9 +1102,19 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "stock-bootstrap")]
     fn preflight_rejects_unsupported_coros_and_untested_hardware() {
-        let bad_os = DeviceInfo {
+        let ok_420 = DeviceInfo {
             coros_version: "4.2.0".into(),
+            is_atma: false,
+            is_ess: false,
+            serial: None,
+            kernel: None,
+        };
+        assert!(ok_420.check_supported(false).is_ok());
+
+        let bad_os = DeviceInfo {
+            coros_version: "4.3.0".into(),
             is_atma: false,
             is_ess: false,
             serial: None,

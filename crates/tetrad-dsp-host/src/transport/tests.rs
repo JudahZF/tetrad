@@ -495,3 +495,54 @@ fn failed_consumer_release_never_reports_a_successful_receive() {
         assert_eq!(transport.memory().bytes[0x78f], u8::from(mutate_on_failure));
     }
 }
+
+#[test]
+fn v4_2_0_opcode_table_translates_outgoing_byte_zero_and_refuses_unmapped() {
+    use tetrad_dsp_protocol::hid::HidReportFrame;
+    use tetrad_firmware::Firmware;
+    use tetrad_loader::soc2::{SlaveBootKind, SlaveBootRequest};
+
+    let opcodes = Firmware::V4_2_0.profile().unwrap().dsp_opcodes;
+    let mut transport =
+        DspTransport::with_opcodes(FakeMemory::new(MESSAGE_MEMORY_BYTES), opcodes).unwrap();
+
+    // SlaveBootBufferMemAddrRequest (0x12 -> 0x47) to core 0, slot 1.
+    let boot = SlaveBootRequest {
+        kind: SlaveBootKind::BufferMemAddr,
+        argument: 0x1234,
+        core0_len: 0,
+    };
+    let canonical = boot.encode();
+    let receipt = transport
+        .send_control(ControlPacket::SlaveBoot(boot))
+        .unwrap();
+    let layout = RingLayout::outgoing(CoreId::Dsp(DspCore::Core0));
+    let offset = layout.payload_offset + usize::from(receipt.slot) * layout.slot_bytes;
+    let published = &transport.memory().bytes[offset..offset + canonical.len()];
+    assert_eq!(published[0], 0x47);
+    assert_eq!(&published[1..], &canonical[1..]);
+
+    // UsbHidTxToHost (0x27 -> 0x50) to control core, slot 1.
+    let hid = HidReportFrame::from_template([0xa5; 16], &[0x5a; 128]);
+    let receipt = transport.send_control(ControlPacket::Hid(&hid)).unwrap();
+    let layout = RingLayout::outgoing(CoreId::Control);
+    let offset = layout.payload_offset + usize::from(receipt.slot) * layout.slot_bytes;
+    let published = &transport.memory().bytes[offset..offset + hid.as_bytes().len()];
+    assert_eq!(published[0], 0x50);
+    assert_eq!(&published[1..], &hid.as_bytes()[1..]);
+
+    // Unmapped sentinel opcode (0x08 StartModel) fails without writing or advancing producer.
+    let mut wire = fragments(CoreId::Dsp(DspCore::Core2), &[1, 2, 3])
+        .next()
+        .unwrap()
+        .to_bytes();
+    wire[0] = MessageType::StartModel as u8;
+    let unmapped = Fragment::decode(&wire, CodecLimits::default()).unwrap();
+    let before = transport.memory().bytes.clone();
+    assert_eq!(
+        transport.try_send_fragment(unmapped),
+        Err(TransportError::UnmappedMessageType(0x08))
+    );
+    assert_eq!(transport.memory().bytes, before);
+    assert!(!transport.is_faulted());
+}

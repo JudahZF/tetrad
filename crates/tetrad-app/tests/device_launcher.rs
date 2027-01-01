@@ -438,19 +438,21 @@ fn the_first_boot_restarts_only_for_a_supported_build_and_within_its_cap() {
     assert!(!fake.called_within("reboot", Duration::from_secs(1)));
 }
 
-/// A hook line pair as `td_hook_patch` writes it into S80drvinit (or the stock line), run in
+/// The hook as `td_hook_patch` writes it into S80drvinit (or the stock line), run in
 /// a temp cwd with a stand-in `./ZenUI`.
-fn run_init_line(fake: &Fake, filter: &str) -> String {
+fn run_init_line(fake: &Fake, line: &str, filter: &str) -> String {
     let shell = std::env::var("TD_LAUNCHER_TEST_SH").unwrap_or_else(|_| "sh".into());
     let ctl = Path::new(SCRIPTS).join("tetrad-launcher.sh");
     let script = format!(
-        ". {ctl}; printf '%s\\n' \"$TD_LINE_STOCK\" | {filter} >lines; . ./lines; wait",
+        ". {ctl}; printf '%s\\n' \"${line}\" | {filter} >lines; . ./lines; wait",
         ctl = ctl.display()
     );
     let cwd = fake.at("opt/neuraldsp");
     let output = Command::new(shell)
         .args(["-c", &script])
         .current_dir(&cwd)
+        .env_remove("LD_LIBRARY_PATH")
+        .env("TD_ROOT", &fake.root)
         .env("TD_TEST", &fake.test)
         .env("SYSTEM_LOG_FILE", fake.test.join("system.log"))
         .output()
@@ -464,14 +466,44 @@ fn run_init_line(fake: &Fake, filter: &str) -> String {
 #[test]
 fn the_init_hook_falls_back_to_stock_and_reverses() {
     let fake = Fake::new("hook");
-    let lines = run_init_line(&fake, "td_hook_patch");
+    let lines = run_init_line(&fake, "TD_LINE_STOCK", "td_hook_patch");
     assert_eq!(lines.lines().count(), 2, "{lines}");
     assert!(lines.contains("TD_UI=./ZenUI; TD_LAUNCH=/media/p4/tetrad/launcher/tetrad-launch.sh"));
     let calls = fs::read_to_string(fake.test.join("calls")).unwrap();
     assert_eq!(calls, format!("{STOCK_CALL}\n"));
-    let round = run_init_line(&fake, "td_hook_patch | td_hook_unpatch");
+    let round = run_init_line(&fake, "TD_LINE_STOCK", "td_hook_patch | td_hook_unpatch");
     assert!(round.starts_with("\t\tQWS_MOUSE_PROTO=tslib "), "{round}");
     assert!(round.ends_with(" ./ZenUI 2>&1 | tee -a \"$SYSTEM_LOG_FILE\" &\n"));
+}
+
+/// The 4.2.0 hook must give stock its private libc on both fallback paths. Giving it to
+/// the launcher or Tetrad would prevent even the selector from starting on the unit.
+#[test]
+fn only_zenui_gets_the_private_libraries_on_coros_420() {
+    let fake = Fake::new("zenui-libs");
+    fake.script(
+        "opt/neuraldsp/ZenUI",
+        "#!/bin/sh\necho stock:$LD_LIBRARY_PATH >>\"$TD_TEST/calls\"\n",
+    );
+    fake.script(
+        "media/p4/tetrad/bin/tetrad",
+        "#!/bin/sh\necho tetrad:$LD_LIBRARY_PATH >>\"$TD_TEST/calls\"\n",
+    );
+    let line = "TD_LINE_420_STOCK";
+    let filter = r#"td_hook_patch | sed "s|TD_LAUNCH=/media/|TD_LAUNCH=$TD_ROOT/media/|""#;
+    fake.ctl("arm");
+    run_init_line(&fake, line, filter);
+    fake.ctl("disarm");
+    run_init_line(&fake, line, filter);
+    fs::write(fake.launcher("tetrad-launch.sh"), "if\n").unwrap();
+    run_init_line(&fake, line, filter);
+    let restored = run_init_line(&fake, line, "td_hook_patch | td_hook_unpatch");
+    assert!(restored.starts_with("\t\tLD_LIBRARY_PATH=/lib/zenui QWS_MOUSE_PROTO="));
+    assert_eq!(restored.lines().count(), 1);
+    assert_eq!(
+        fs::read_to_string(fake.test.join("calls")).unwrap(),
+        "tetrad:\nstock:/lib/zenui\nstock:/lib/zenui\nstock:/lib/zenui\n"
+    );
 }
 
 /// The hook commands change only a known S80drvinit: an unknown file is refused unchanged.
@@ -491,11 +523,11 @@ fn the_hook_refuses_an_unknown_init_script() {
     assert!(!fake.at("etc/.S80drvinit.tetrad-new").exists());
 }
 
-/// With the CorOS 4.1.0 S80drvinit in `$QC_CORPUS_DIR/rootfs`
+/// With a supported CorOS S80drvinit in `$QC_CORPUS_DIR/rootfs`
 /// (docs/development.md, "Corpus tests"): install and remove reach the pinned md5s, and
 /// remove gives back the stock bytes. Skipped without it.
 #[test]
-fn the_hook_round_trips_the_coros_4_1_0_init_script() {
+fn the_hook_round_trips_the_coros_init_script() {
     let Some(dir) = std::env::var_os("QC_CORPUS_DIR") else {
         eprintln!("skipped: set QC_CORPUS_DIR");
         return;
@@ -700,4 +732,85 @@ fn bootstrap_script_installs_stages_ssh_off_and_deletes_itself() {
             .trim(),
         r#"{"channel":"nightly"}"#
     );
+}
+
+/// `tetrad-bootstrap.sh` accepts CorOS 4.2.0 `S80drvinit` (which carries
+/// `LD_LIBRARY_PATH=/lib/zenui`), installs the 4.2.0 hook, and arms Tetrad.
+#[test]
+fn bootstrap_script_accepts_coros_4_2_0_init() {
+    let fake = Fake::new("bootstrap-420");
+    let stock_init = "#!/bin/sh\n\t\tLD_LIBRARY_PATH=/lib/zenui QWS_MOUSE_PROTO=tslib TSLIB_FBDEVICE=/dev/fb0 TSLIB_CONSOLEDEVICE=none TSLIB_CONFFILE=/etc/ts.conf TSLIB_CALIBFILE=/etc/pointercal TSLIB_TSDEVICE=/dev/input/event0 QC_SERIAL_NUMBER=/media/p4/qc_sn ./ZenUI 2>&1 | tee -a \"$SYSTEM_LOG_FILE\" &\n";
+    let hooked_init = "#!/bin/sh\n\t\tTD_LAUNCH=/media/p4/tetrad/launcher/tetrad-launch.sh; if [ -f $TD_LAUNCH ] && sh -n $TD_LAUNCH 2>/dev/null; then TD_ZENUI_LIBS=/lib/zenui QWS_MOUSE_PROTO=tslib TSLIB_FBDEVICE=/dev/fb0 TSLIB_CONSOLEDEVICE=none TSLIB_CONFFILE=/etc/ts.conf TSLIB_CALIBFILE=/etc/pointercal TSLIB_TSDEVICE=/dev/input/event0 QC_SERIAL_NUMBER=/media/p4/qc_sn sh $TD_LAUNCH 2>&1 | tee -a \"$SYSTEM_LOG_FILE\" & else # Tetrad launcher hook\n\t\tLD_LIBRARY_PATH=/lib/zenui QWS_MOUSE_PROTO=tslib TSLIB_FBDEVICE=/dev/fb0 TSLIB_CONSOLEDEVICE=none TSLIB_CONFFILE=/etc/ts.conf TSLIB_CALIBFILE=/etc/pointercal TSLIB_TSDEVICE=/dev/input/event0 QC_SERIAL_NUMBER=/media/p4/qc_sn ./ZenUI 2>&1 | tee -a \"$SYSTEM_LOG_FILE\" &\n\t\tfi # Tetrad launcher hook\n";
+    let init_path = fake.at("etc/init.d/S80drvinit");
+    fs::write(&init_path, stock_init).unwrap();
+    fs::set_permissions(&init_path, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let md5_of = |bytes: &[u8]| -> String {
+        let out = Command::new("md5sum")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut child| {
+                use std::io::Write as _;
+                child.stdin.as_mut().unwrap().write_all(bytes)?;
+                child.wait_with_output()
+            })
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()[..32].to_owned()
+    };
+
+    let launcher_src = fs::read_to_string(Path::new(SCRIPTS).join("tetrad-launcher.sh")).unwrap();
+    let patched_launcher = launcher_src
+        .replace(
+            "TD_INIT_420_STOCK_MD5=00e0a8589a40e34b13c684161a5d7c03",
+            &format!("TD_INIT_420_STOCK_MD5={}", md5_of(stock_init.as_bytes())),
+        )
+        .replace(
+            "TD_INIT_420_HOOKED_MD5=3c2a563b817793be7abe2d0c38d72f90",
+            &format!("TD_INIT_420_HOOKED_MD5={}", md5_of(hooked_init.as_bytes())),
+        );
+
+    let stage = fake.at("media/p4/tetrad/bootstrap");
+    fs::create_dir_all(&stage).unwrap();
+    let launch_bytes = fs::read(Path::new(SCRIPTS).join("tetrad-launch.sh")).unwrap();
+    let update_bytes = fs::read(Path::new(SCRIPTS).join("tetrad-update.sh")).unwrap();
+    let bin_bytes = TETRAD.as_bytes();
+    fs::write(stage.join("tetrad"), bin_bytes).unwrap();
+    fs::write(stage.join("tetrad-launch.sh"), &launch_bytes).unwrap();
+    fs::write(
+        stage.join("tetrad-launcher.sh"),
+        patched_launcher.as_bytes(),
+    )
+    .unwrap();
+    fs::write(stage.join("tetrad-update.sh"), &update_bytes).unwrap();
+    let manifest = format!(
+        "{}  tetrad\n{}  tetrad-launch.sh\n{}  tetrad-launcher.sh\n{}  tetrad-update.sh\n",
+        md5_of(bin_bytes),
+        md5_of(&launch_bytes),
+        md5_of(patched_launcher.as_bytes()),
+        md5_of(&update_bytes),
+    );
+    fs::write(stage.join("manifest.md5"), &manifest).unwrap();
+
+    let self_path = fake.at("etc/init.d/S79tetrad-install");
+    fs::copy(Path::new(SCRIPTS).join("tetrad-bootstrap.sh"), &self_path).unwrap();
+    fs::set_permissions(&self_path, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let shell = std::env::var("TD_LAUNCHER_TEST_SH").unwrap_or_else(|_| "sh".into());
+    let out = Command::new(&shell)
+        .arg(&self_path)
+        .env("TD_ROOT", &fake.root)
+        .env("TD_TEST", &fake.test)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!self_path.exists());
+    assert!(!stage.exists());
+    assert_eq!(fs::read_to_string(&init_path).unwrap(), hooked_init);
+    assert_eq!(fake.read("select").unwrap().trim(), md5_of(bin_bytes));
 }

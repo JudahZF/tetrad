@@ -25,7 +25,7 @@ pub mod host;
 pub mod pace;
 #[cfg(feature = "host")]
 pub mod release;
-#[cfg(feature = "stock-bootstrap")]
+#[cfg(feature = "stock-control")]
 pub mod stock;
 
 pub const REPORT_BYTES: usize = 128;

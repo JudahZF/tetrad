@@ -146,7 +146,7 @@ stage() {
     local line="sh $D/bin/tetrad-stage.sh$args"
     cat <<EOF
 Will run on $HOST: $line
-It checks the options, stops stock ZenUI and starts tetrad for $2 s; ZenWatchdog restores
+It checks the options and firmware, stops stock ZenUI and starts tetrad for $2 s. ZenWatchdog restores
 stock after it (R1).
 Abort: pull the output cable if audio is wrong, then: $0 stop
 EOF

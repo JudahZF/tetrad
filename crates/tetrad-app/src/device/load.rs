@@ -1041,11 +1041,6 @@ impl<P: Platform> Device<P> {
             }
             (self.state.midi_pedals).clone_from(self.bridges.mappings.pedals());
         }
-        self.load_remote();
-        self.load_bluetooth();
-        self.load_boot_selector();
-        let ssh = self.load_ssh();
-        self.apply(Ok::<_, super::DeviceError>(ssh));
         let now = tetrad_dsp_host::session::Clock::now(&self.clock);
         let mappings = (self.bridges.mappings).on_preset_loaded(&self.state, now);
         self.apply(Ok::<_, super::DeviceError>(mappings));

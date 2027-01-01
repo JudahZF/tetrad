@@ -1323,6 +1323,14 @@ impl<P: Platform> Device<P> {
                 device.execute(effect);
             }
         }
+        // Load Tetrad-owned settings unconditionally at boot so Settings → Tetrad → SSH,
+        // Boot Selector, Remote, and Bluetooth work even when DSP boot or the first preset
+        // load failed (or was skipped). Each loader is idempotent.
+        device.load_remote();
+        device.load_bluetooth();
+        device.load_boot_selector();
+        let ssh = device.load_ssh();
+        device.apply(Ok::<_, DeviceError>(ssh));
         device.splash(progress::PRESET);
         device.splash(progress::UI_BUILD);
         // The I/O page restore (`0x35c4ac`) runs inside the UI build (`0x5af624`: splash

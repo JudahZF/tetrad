@@ -17,8 +17,8 @@ use crate::fit::{Fit, Group, ItemInput, ItemNode, PATH_HEAD};
 use crate::junction::splitter_type;
 use crate::plan::{
     BlobLoad, Channel, CompileError, Deployed, Endpoint, HOP_LATENCY, Link, LinkKind, Node,
-    Placement, ROUTERLESS_SIDECHAIN, RouterSet, RouterValue, RouterWrite, SLOTS_PER_CORE,
-    SidechainPath, SidechainPlan, SidechainScene, SlotIndex, effective_input, per_scene,
+    Placement, RouterSet, RouterValue, RouterWrite, SLOTS_PER_CORE, SidechainPath, SidechainPlan,
+    SidechainScene, SlotIndex, effective_input, per_scene,
 };
 use crate::routing::{RoutingGraph, SidechainSource};
 use crate::{
@@ -259,7 +259,7 @@ impl Builder<'_> {
                         .and_then(|model| self.specs.model(model.0))
                         .is_some_and(|spec| spec.sidechain.is_some());
                     if sidechain {
-                        self.sidechain(core, own, slot, stats_model)?;
+                        self.sidechain(core, own, slot, item.has_internal_sidechain)?;
                     }
                     let at = self.model(core, Node::Model(Site::Slot(slot)), model, own);
                     self.block_values(at, slot, latency);
@@ -726,14 +726,14 @@ impl Builder<'_> {
         self.latency.merge[pair as usize] += hop;
     }
 
-    /// `0x87e90c`: a per-SOC sidechain channel; SOC1 sinks get a receive
-    /// router, SOC2 sinks a core-1 source forward and a mono SlaveLink.
+    /// `0x87e90c`: a per-SOC sidechain channel. Only external sinks get a
+    /// receive router. Every SOC2 sink uses a core-1 forward and mono SlaveLink.
     fn sidechain(
         &mut self,
         core: DspCore,
         layout: u16,
         slot: Slot,
-        model: u32,
+        internal: bool,
     ) -> Result<(), CompileError> {
         let soc = core.soc();
         let counter = &mut self.sidechain_counters[soc as usize];
@@ -742,7 +742,6 @@ impl Builder<'_> {
         }
         let channel = *counter;
         *counter += 1;
-        let routerless = ROUTERLESS_SIDECHAIN.contains(&model);
         let (route, stereo, source, slave_channel) = if soc == Pair::Upper {
             ((Channel::Physical, 0), true, None, None)
         } else {
@@ -762,7 +761,7 @@ impl Builder<'_> {
                 Some(receive),
             )
         };
-        let router = (!routerless).then(|| {
+        let router = (!internal).then(|| {
             // `0x87d568`: the receive plus SidechainMode 1 and return gain 1.2972.
             let writes = [
                 float(9, 1.0),

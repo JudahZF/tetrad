@@ -207,15 +207,21 @@ td_boot_install() {
     fi
     td_stock_md5=$(sed -n 's/^TD_INIT_STOCK_MD5=\([0-9a-f]\{32\}\).*/\1/p' "$TD_STAGE/tetrad-launcher.sh")
     td_hooked_md5=$(sed -n 's/^TD_INIT_HOOKED_MD5=\([0-9a-f]\{32\}\).*/\1/p' "$TD_STAGE/tetrad-launcher.sh")
+    td_420_stock_md5=$(sed -n 's/^TD_INIT_420_STOCK_MD5=\([0-9a-f]\{32\}\).*/\1/p' "$TD_STAGE/tetrad-launcher.sh")
+    td_420_hooked_md5=$(sed -n 's/^TD_INIT_420_HOOKED_MD5=\([0-9a-f]\{32\}\).*/\1/p' "$TD_STAGE/tetrad-launcher.sh")
     td_have_init=$(td_boot_md5 "$td_init")
-    if [ -z "$td_have_init" ] || [ -z "$td_stock_md5" ] || [ -z "$td_hooked_md5" ]; then
+    if [ -z "$td_have_init" ] || [ -z "$td_stock_md5" ] || [ -z "$td_hooked_md5" ] \
+        || [ -z "$td_420_stock_md5" ] || [ -z "$td_420_hooked_md5" ]; then
         td_boot_log "could not compute S80drvinit md5 values; refused"
         return 0
     fi
-    if [ "$td_have_init" != "$td_stock_md5" ] && [ "$td_have_init" != "$td_hooked_md5" ]; then
-        td_boot_log "S80drvinit md5 $td_have_init is not a known CorOS 4.1.x file; refused"
-        return 0
-    fi
+    case $td_have_init in
+        "$td_stock_md5" | "$td_hooked_md5" | "$td_420_stock_md5" | "$td_420_hooked_md5") ;;
+        *)
+            td_boot_log "S80drvinit md5 $td_have_init is not a known CorOS 4.1.x or 4.2.0 file; refused"
+            return 0
+            ;;
+    esac
 
     # Check that the staged binary supports the running CorOS build.
     if ! ( cd "$TD_ROOT/opt/neuraldsp" && "$TD_STAGE/tetrad" run --check ); then

@@ -9,7 +9,7 @@ use tetrad_control::codecs::{
     MessageAction, ModeMessage, ModelPresetID, ModelRepoMessage, RecallPresetMessage, SceneMessage,
 };
 use tetrad_control::device::{
-    DeviceError, DeviceModel, DeviceResult, GridEcho, MeterTarget, ModeCommand, Reply,
+    DeviceError, DeviceModel, DeviceResult, GridEcho, IoCommand, MeterTarget, ModeCommand, Reply,
 };
 use tetrad_control::link::{ControlLink, LinkLimits, Step};
 use tetrad_control::pipeline::Stages;
@@ -23,6 +23,11 @@ struct Model {
 }
 
 impl DeviceModel for Model {
+    fn update_io_settings(&mut self, command: IoCommand) -> DeviceResult<()> {
+        self.calls.push(format!("{command:?}"));
+        Ok(())
+    }
+
     fn save_default_parameters(&mut self, row: i32, column: i32) -> DeviceResult<()> {
         self.calls.push(format!("save({row}, {column})"));
         Ok(())
@@ -164,6 +169,172 @@ fn connect(link: &mut ControlLink, model: &mut Model) {
         2,
     );
     assert_eq!(step.session, [SessionEvent::Connected]);
+}
+
+/// On a negotiated 4.2 link, each PortSettings field 5 carries one EXP port.
+/// Check the wire directly so a shared encoder/decoder mistake cannot pass.
+#[test]
+fn desktop_version_selects_the_io_port_layout_in_both_directions() {
+    use tetrad_control::codecs::{MIDIPortSettings, VersionMessage};
+    use tetrad_control::link::Notification;
+    let mut link = link();
+    let mut model = Model::default();
+    connect(&mut link, &mut model);
+    let version = VersionMessage {
+        action: Some(MessageAction::Update.into()),
+        cortex_control_version: Some("4.2.0".into()),
+        ..Default::default()
+    };
+    feed(&mut link, &mut model, version.into(), 3);
+    let exp = IoCommand::ExpCalibrating {
+        pedal: 2,
+        calibrating: true,
+    };
+    let midi = IoCommand::MidiThru(1.0);
+    // A legacy MIDI write to field 5 must never change MIDI on a 4.2 connection.
+    feed(&mut link, &mut model, midi.to_update().into(), 4);
+    assert!(model.calls.is_empty());
+    let payload = vec![0x08, 1, 0x1a, 6, 0x2a, 4, 0x08, 2, 0x20, 1];
+    feed_envelope(
+        &mut link,
+        &mut model,
+        Envelope {
+            message_type: 3,
+            transform: 0,
+            decompress: 0,
+            opaque: [0; 2],
+            payload: payload.clone(),
+        },
+        5,
+    );
+    assert_eq!(model.calls, [format!("{exp:?}")]);
+    let mut echo = exp.to_update();
+    echo.settings.as_mut().unwrap().midi_port = Some(MIDIPortSettings {
+        midi_thru: Some(1.0),
+    });
+    let mut notify = |message| {
+        link.notify(
+            Notification::Update(message),
+            Duration::from_millis(6),
+            &mut model,
+            Stages::default(),
+        )
+        .unwrap()
+    };
+    assert_eq!(replies(&notify(echo.into()))[0].payload, payload);
+    assert!(notify(midi.to_update().into()).reports.is_empty());
+    link.usb_unplugged(Duration::from_millis(7), &mut model, Stages::default())
+        .unwrap();
+    assert!(!link.state().control_42);
+    feed(&mut link, &mut model, midi.to_update().into(), 8);
+    assert_eq!(model.calls.last(), Some(&format!("{midi:?}")));
+}
+
+fn desktop_version(version: &str) -> ControlMessage {
+    tetrad_control::codecs::VersionMessage {
+        action: Some(MessageAction::Update.into()),
+        cortex_control_version: Some(version.into()),
+        ..Default::default()
+    }
+    .into()
+}
+
+#[test]
+fn the_last_desktop_version_selects_the_settings_layout() {
+    let mut link = link();
+    let mut model = Model::default();
+    assert!(!link.state().control_42);
+    for (version, control_42) in [
+        ("4.2.0", true),
+        ("4.1.1", false),
+        ("4.2.1", true),
+        ("4.0.9", false),
+        ("4.10.0", true),
+        ("4.2", false), // Stock rule: the shorter version is older.
+        ("5.0.0", true),
+        ("", false),
+    ] {
+        feed(&mut link, &mut model, desktop_version(version), 1);
+        assert_eq!(link.state().control_42, control_42, "{version:?}");
+    }
+}
+
+/// (C) A 4.2.0 unit answered I/O and General READs in the new layout without a
+/// Version UPDATE. An older desktop selection belongs to just that session.
+#[test]
+fn a_42_unit_uses_its_native_layout_until_a_desktop_announces_its_version() {
+    let mut link = ControlLink::new(
+        Session::new(Duration::ZERO, Duration::from_secs(5))
+            .unwrap()
+            .with_coros_version("4.2.0"),
+        LinkLimits::default(),
+    );
+    let mut model = Model::default();
+    assert!(link.state().control_42);
+    connect(&mut link, &mut model);
+    assert!(link.state().control_42);
+    feed(&mut link, &mut model, desktop_version("4.1.1"), 5);
+    assert!(!link.state().control_42);
+    feed(
+        &mut link,
+        &mut model,
+        ConnectionMessage::default().into(),
+        10,
+    );
+    assert!(link.state().control_42);
+}
+
+/// Every session end clears the 4.2 selection, also when the handshake never completed and
+/// no Disconnected event follows. The next host then gets the 4.1 layout.
+#[test]
+fn every_session_boundary_clears_the_desktop_version() {
+    use tetrad_control::codecs::ResetCommsBuffersMessage;
+    type End = fn(&mut ControlLink, &mut Model);
+    let ends: [(&str, End); 4] = [
+        ("Connection(false)", |link, model| {
+            feed(link, model, ConnectionMessage::default().into(), 10);
+        }),
+        ("ResetCommsBuffers", |link, model| {
+            feed(link, model, ResetCommsBuffersMessage::default().into(), 10);
+        }),
+        ("keep-alive expiry", |link, model| {
+            link.tick(Duration::from_secs(6), model, Stages::default())
+                .unwrap();
+        }),
+        ("USB unplug", |link, model| {
+            link.usb_unplugged(Duration::from_millis(10), model, Stages::default())
+                .unwrap();
+        }),
+    ];
+    for connected in [false, true] {
+        for (name, end) in ends {
+            let mut link = link();
+            let mut model = Model::default();
+            feed(&mut link, &mut model, desktop_version("4.2.0"), 0);
+            if connected {
+                connect(&mut link, &mut model);
+            }
+            assert_eq!(link.session().connected(), connected);
+            assert!(link.state().control_42, "{name}, connected {connected}");
+            end(&mut link, &mut model);
+            assert!(!link.session().connected());
+            assert!(!link.state().control_42, "{name}, connected {connected}");
+
+            // A 4.2 EXP write in field 5 is not a 4.1 MIDI Thru write.
+            let exp = Envelope {
+                message_type: 3,
+                transform: 0,
+                decompress: 0,
+                opaque: [0; 2],
+                payload: vec![0x08, 1, 0x1a, 6, 0x2a, 4, 0x08, 2, 0x20, 1],
+            };
+            feed_envelope(&mut link, &mut model, exp, 7_000);
+            assert!(model.calls.is_empty(), "{name}: {:?}", model.calls);
+            let midi = IoCommand::MidiThru(1.0);
+            feed(&mut link, &mut model, midi.to_update().into(), 7_000);
+            assert_eq!(model.calls, [format!("{midi:?}")]);
+        }
+    }
 }
 
 #[test]

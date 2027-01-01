@@ -99,11 +99,15 @@ pub struct ControlLink {
 
 impl ControlLink {
     pub fn new(session: Session, limits: LinkLimits) -> Self {
+        let state = DispatchState {
+            control_42: session.native_control_42,
+            ..DispatchState::default()
+        };
         Self {
             reassembler: Reassembler::new(limits.reports),
             pipeline: PipelineConfig::new(limits.payload.max_payload_bytes),
             session,
-            state: DispatchState::default(),
+            state,
             limits,
         }
     }

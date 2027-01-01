@@ -8,8 +8,8 @@
 //!
 //! Site VAs: the code names each ZenUI datum by its CorOS 4.1.0 VA. That VA is the stable id
 //! of the read site. A profile maps site VAs to the VAs of its own build ([`ZenUiVas`]); for
-//! 4.1.0 the map is the identity. A new build is data in this crate only: no driver file
-//! changes.
+//! 4.1.0 the map is the identity. One site can map to several pieces in a newer build
+//! ([`ZenUiVas::pieces`]). A new build is data in this crate only: no driver file changes.
 //!
 //! The running build: `tetrad run` identifies the files at start-up and calls [`select`].
 //! Readers in other crates take values from [`running`]. Without a selection (host tools,
@@ -17,14 +17,16 @@
 //!
 //! To add a CorOS build (data in this crate only): hash `ZenUI` and `loadsharc_SC589`, add a
 //! [`Firmware`] variant with `src/v<x_y_z>.rs` relocations and `data/v<x_y_z>_sites.tsv`, and
-//! verify with `cargo test --locked -p tetrad-firmware -p tetrad-dsp-host`. Incomplete builds stay
-//! drafts and exit 4 on the unit.
+//! verify with `cargo test --locked -p tetrad-firmware -p tetrad-dsp-host`, then on the stock
+//! files with the ignored tetrad-dsp-host test `stock_zenui_builds_read_equal_sites`.
+//! Incomplete builds stay drafts and exit 4 on the unit.
 
 use std::fmt;
 use std::sync::OnceLock;
 
 mod v4_1_0;
 mod v4_1_1;
+mod v4_2_0;
 
 /// A stock CorOS build that Tetrad knows by its file hashes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -32,6 +34,9 @@ pub enum Firmware {
     V4_1_0,
     /// Same driver data as 4.1.0 at moved VAs (`v4_1_1.rs`).
     V4_1_1,
+    /// Relinked: the driver data of 4.1.1 at reordered VAs, some sites in pieces
+    /// (`v4_2_0.rs`). The loadsharc is the 4.1.0 file.
+    V4_2_0,
 }
 
 /// SHA-256 of the two stock files that hold the build-specific addresses.
@@ -63,7 +68,7 @@ pub enum FirmwareError {
 }
 
 impl Firmware {
-    pub const ALL: [Self; 2] = [Self::V4_1_0, Self::V4_1_1];
+    pub const ALL: [Self; 3] = [Self::V4_1_0, Self::V4_1_1, Self::V4_2_0];
     /// The running build of host tools and tests, and of the device before [`select`].
     pub const DEFAULT: Self = Self::V4_1_0;
 
@@ -71,6 +76,7 @@ impl Firmware {
         match self {
             Self::V4_1_0 => &v4_1_0::IDENTITY,
             Self::V4_1_1 => &v4_1_1::IDENTITY,
+            Self::V4_2_0 => &v4_2_0::IDENTITY,
         }
     }
 
@@ -87,7 +93,7 @@ impl Firmware {
         Ok(firmware)
     }
 
-    /// The complete build of a CorOS version string, as a CorOS update offer gives it (the
+    /// The runnable build of a CorOS version string, as a CorOS update offer gives it (the
     /// first line of the release notes, for example `4.1.1`). `None`: Tetrad cannot run on
     /// that version yet, so stock ZenUI starts after it is installed. This is the one list of
     /// the versions that Tetrad supports.
@@ -95,9 +101,18 @@ impl Firmware {
         let version = version.trim();
         Self::ALL.into_iter().find(|firmware| {
             firmware
-                .profile()
+                .runnable()
                 .is_ok_and(|profile| profile.version == version)
         })
+    }
+
+    /// A build that `tetrad run` and `tetrad bringup` can start on has a complete profile
+    /// and loadable DSP models. Offline tools can use any complete [`Self::profile`].
+    pub fn runnable(self) -> Result<&'static Profile, FirmwareError> {
+        let profile = self.profile()?;
+        match profile.models {
+            ModelStore::ModelFiles | ModelStore::CorePacks(_) => Ok(profile),
+        }
     }
 
     /// The values of this build. Fails while a slot of the build is open.
@@ -108,6 +123,10 @@ impl Firmware {
                 firmware: self,
                 missing: v4_1_1::DRAFT.missing(),
             }),
+            Self::V4_2_0 => V4_2_0.as_ref().ok_or_else(|| FirmwareError::Incomplete {
+                firmware: self,
+                missing: v4_2_0::DRAFT.missing(),
+            }),
         }
     }
 }
@@ -117,6 +136,7 @@ impl fmt::Display for Firmware {
         f.write_str(match self {
             Self::V4_1_0 => "CorOS 4.1.0",
             Self::V4_1_1 => "CorOS 4.1.1",
+            Self::V4_2_0 => "CorOS 4.2.0",
         })
     }
 }
@@ -132,6 +152,71 @@ pub struct Profile {
     pub version: &'static str,
     pub zenui: ZenUi,
     pub loadsharc: LoadsharcLayout,
+    pub models: ModelStore,
+    pub dsp_opcodes: DspOpcodes,
+}
+
+/// Number of canonical (CorOS 4.1.x) ARM → DSP `MessageType` slots (`0x00..=0x5b`).
+pub const DSP_OPCODE_COUNT: usize = 92;
+
+/// Map from canonical (CorOS 4.1.x) ARM → DSP `MessageType` byte to the wire byte
+/// expected by the running build's SHARC firmware (C).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DspOpcodes {
+    /// 4.1.x: wire byte equals the canonical `MessageType` byte.
+    Canonical,
+    /// 4.2.0+: permuted wire byte per canonical `MessageType` (`None` for unused/sentinel slots).
+    Table(&'static [Option<u8>; DSP_OPCODE_COUNT]),
+}
+
+impl DspOpcodes {
+    /// Translates a canonical (4.1.x) `MessageType` byte to this build's wire opcode.
+    /// Returns `None` if the opcode is unmapped in this build.
+    pub const fn wire_opcode(self, canonical: u8) -> Option<u8> {
+        match self {
+            Self::Canonical => Some(canonical),
+            Self::Table(table) => {
+                let index = canonical as usize;
+                if index < DSP_OPCODE_COUNT {
+                    table[index]
+                } else {
+                    None
+                }
+            }
+        }
+    }
+}
+
+/// How a build stores the DSP model code in `/opt/neuraldsp/blobs` (C).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelStore {
+    /// 4.1.x: one encrypted `core1/<name>_blob.bin` per model and a plain
+    /// `core{2,3,4}/diffs.blob`.
+    ModelFiles,
+    /// 4.2.0: one `coreN/coreN.blob` pack per core, decoded with metadata read from
+    /// `/opt/neuraldsp/ZenUI` and decrypted with the DSP-delivered `0x25` blob key.
+    CorePacks(PackLayout),
+}
+
+/// Build-specific ZenUI addresses for reading CorOS 4.2.0+ per-core DSP model packs (C).
+///
+/// The pack decode table and entry metadata live inside `/opt/neuraldsp/ZenUI` and are read
+/// from the unit's own verified image at boot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PackLayout {
+    /// 128-byte lookup table used by `decode_blob`.
+    pub decode_table_va: u32,
+    /// Start VA of the straight-line Thumb-2 initializer that builds the `core1.blob` map.
+    pub core1_init_start: u32,
+    /// End VA right after the `std::map` constructor call that commits the `core1.blob` map.
+    pub core1_init_end: u32,
+    /// VA of the `std::string(const char*, alloc)` helper called by the initializer.
+    pub string_ctor_va: u32,
+    /// VA of the `std::map` range constructor called with `(arr_ptr, count)`.
+    pub map_ctor_va: u32,
+    /// `(crc: u32, size: u32)` entry metadata VAs for `core2.blob`, `core3.blob`, `core4.blob`
+    /// (transport cores 1..=3), all starting at offset 0.
+    pub diffs_entry_vas: [u32; 3],
 }
 
 /// Build-specific places in `/opt/neuraldsp/ZenUI`.
@@ -150,7 +235,8 @@ pub enum ZenUiVas {
     /// The build of the site VAs (CorOS 4.1.0): every VA maps to itself.
     Canonical,
     /// Moved ranges, sorted by [`Relocation::from`], without overlap. A site VA outside
-    /// every range has no VA in this build.
+    /// every range has no VA in this build. A site across adjacent ranges is read in pieces
+    /// ([`ZenUiVas::pieces`]).
     Relocated(&'static [Relocation]),
 }
 
@@ -177,10 +263,46 @@ impl ZenUiVas {
             .then(|| entry.to.checked_add(offset))
             .flatten()
     }
+
+    /// The pieces of the site range `va..va + len` in this build, in order: one
+    /// [`Relocation`] per entry that the range crosses. The entries must be adjacent in site
+    /// VAs. `None` when a byte of the range has no VA in this build.
+    pub fn pieces(self, va: u32, len: u32) -> Option<Vec<Relocation>> {
+        let end = va.checked_add(len)?;
+        let table = match self {
+            Self::Canonical => {
+                return Some(vec![Relocation {
+                    from: va,
+                    len,
+                    to: va,
+                }]);
+            }
+            Self::Relocated(table) => table,
+        };
+        let mut index = table
+            .partition_point(|entry| entry.from <= va)
+            .checked_sub(1)?;
+        let mut pieces = Vec::new();
+        let mut from = va;
+        while from < end {
+            let entry = table.get(index)?;
+            // Below `entry.from`: a gap between two entries.
+            let offset = from.checked_sub(entry.from)?;
+            let left = entry.len.checked_sub(offset).filter(|&left| left > 0)?;
+            let len = left.min(end - from);
+            let to = entry.to.checked_add(offset)?;
+            to.checked_add(len)?;
+            pieces.push(Relocation { from, len, to });
+            from += len;
+            index += 1;
+        }
+        Some(pieces)
+    }
 }
 
-/// File offsets of stock tables in the ZenUI image (in 4.1.0: VA − `0x8000`, the first
-/// `PT_LOAD` segment). tetrad-dsp-host reads the same cab and IR Loader tables by site VA.
+/// File offsets of stock tables in the ZenUI image (VA − the VA of the first `PT_LOAD`
+/// segment: `0x8000` in 4.1.x, 0 in 4.2.0). Each table is whole in one entry of the
+/// build's [`ZenUiVas`]. tetrad-dsp-host reads the same cab and IR Loader tables by site VA.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MediaOffsets {
     /// 57-byte NDSP seed of the device and capture ciphers (`FactoryIrSeed`).
@@ -222,12 +344,28 @@ pub(crate) struct Draft {
     pub zenui_vas: Option<&'static [Relocation]>,
     pub media: Option<MediaOffsets>,
     pub loadsharc: Option<LoadsharcLayout>,
+    pub models: Option<ModelStore>,
+    pub dsp_opcodes: Option<DspOpcodes>,
 }
 
 impl Draft {
     const fn profile(&self, firmware: Firmware) -> Option<Profile> {
-        match (self.version, self.zenui_vas, self.media, self.loadsharc) {
-            (Some(version), Some(vas), Some(media), Some(loadsharc)) => Some(Profile {
+        match (
+            self.version,
+            self.zenui_vas,
+            self.media,
+            self.loadsharc,
+            self.models,
+            self.dsp_opcodes,
+        ) {
+            (
+                Some(version),
+                Some(vas),
+                Some(media),
+                Some(loadsharc),
+                Some(models),
+                Some(dsp_opcodes),
+            ) => Some(Profile {
                 firmware,
                 version,
                 zenui: ZenUi {
@@ -235,6 +373,8 @@ impl Draft {
                     media,
                 },
                 loadsharc,
+                models,
+                dsp_opcodes,
             }),
             _ => None,
         }
@@ -246,6 +386,8 @@ impl Draft {
             ("zenui_vas", self.zenui_vas.is_none()),
             ("media", self.media.is_none()),
             ("loadsharc", self.loadsharc.is_none()),
+            ("models", self.models.is_none()),
+            ("dsp_opcodes", self.dsp_opcodes.is_none()),
         ]
         .into_iter()
         .filter_map(|(slot, open)| open.then_some(slot))
@@ -275,6 +417,7 @@ const fn sha256(hex: &str) -> [u8; 32] {
 
 static V4_1_0: Profile = v4_1_0::PROFILE;
 static V4_1_1: Option<Profile> = v4_1_1::DRAFT.profile(Firmware::V4_1_1);
+static V4_2_0: Option<Profile> = v4_2_0::DRAFT.profile(Firmware::V4_2_0);
 static RUNNING: OnceLock<&'static Profile> = OnceLock::new();
 
 /// Makes `profile` the running build. Call it once at start-up, before any reader runs, and

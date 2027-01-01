@@ -48,7 +48,7 @@ struct Stored {
 
 #[derive(Debug, Default)]
 pub struct Bluetooth {
-    /// The files were read (at the first preset load).
+    /// The files were read at boot.
     loaded: bool,
     enabled: bool,
     host_mode: bool,
@@ -136,8 +136,7 @@ impl Bluetooth {
 }
 
 impl<P: Platform> Device<P> {
-    /// Reads the files once and starts Bluetooth when it is on. Called at the first preset load,
-    /// as Remote is: start-up never waits for it.
+    /// Reads the files once at boot and starts Bluetooth when it is on.
     pub(super) fn load_bluetooth(&mut self) {
         if std::mem::replace(&mut self.bridges.bluetooth.loaded, true) {
             return;

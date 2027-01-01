@@ -42,10 +42,8 @@ In Tetrad, Settings → System → CorOS Updates works as stock: CHECK, DOWNLOAD
 COROS (stock: DOWNLOAD UPDATE and UPDATE). Cortex Control can also start the install.
 
 1. **Version check.** Tetrad reads the offered version from the first line of the release notes.
-   When Tetrad has no complete firmware profile for that version, UPDATE COROS first asks: "Tetrad does
-   not support CorOS X yet. The update keeps Tetrad, but the Quad Cortex starts stock CorOS until
-   Tetrad supports CorOS X." CANCEL sends nothing. INSTALL continues. Cortex Control does not
-   ask.
+   When Tetrad cannot run on that version, UPDATE COROS warns that stock CorOS will
+   start after the update. CANCEL sends nothing. INSTALL continues. Cortex Control does not ask.
 2. **Stock steps.** Tetrad mutes the outputs, locks Cortex Control and masks the local inputs, as
    stock does.
 3. **The installer.** Tetrad runs `/bin/sh /media/p4/tetrad/launcher/tetrad-update.sh` in
@@ -60,7 +58,7 @@ COROS (stock: DOWNLOAD UPDATE and UPDATE). Cortex Control can also start the ins
 `tetrad-update.sh` first checks, and writes nothing when a check fails (exit 220):
 
 - it runs as root,
-- the running `sysupdate_run.sh` has the pinned md5 (the script of CorOS 4.0.1, 4.1.0 and 4.1.1),
+- the running `sysupdate_run.sh` has the pinned md5 (CorOS 4.0.1, 4.1.0, 4.1.1 and 4.2.0),
 - the script has exactly one `UPDATER_STEP_13` line,
 - `tetrad-launcher.sh` exists and parses,
 - the package `/media/p4/UpdaterTemp/update.bin` passes `gzip -t`.
@@ -92,20 +90,21 @@ The system log has the reason for 218 and 220.
 
 ## First boot of the new CorOS
 
-The first boot of the new root starts stock ZenUI once, because stock must make its factory
-files first. A watcher then restarts the unit, and the next boot starts Tetrad. See
+On a supported build, the first boot of the new root starts stock ZenUI once to make its
+factory files. A watcher then restarts the unit, and the next boot starts Tetrad. See
 [launcher.md](launcher.md#first-boot-after-a-coros-update).
 
-When the new CorOS is not supported, `tetrad run --check` exits 4. The launcher then writes
-`disabled`, and the unit starts stock CorOS until a Tetrad build that supports it is uploaded and
-armed.
+On an unsupported build, `tetrad run --check` exits 4. The launcher
+writes `disabled` and starts stock CorOS. No watcher starts. Stock keeps running until
+a Tetrad build that supports the firmware is uploaded and armed.
 
 ## After an update
 
 - The new root has its own SSH host keys. Your SSH client warns about a changed host key. Add the
   new key to your `known_hosts`.
-- A stock CorOS first start can migrate the library database (`zenui.db`). Tetrad writes only the
-  schema of CorOS 4.1.x (410.1).
+- Stock CorOS can migrate the library database (`zenui.db`) on first start. Tetrad
+  writes only schema 410.1. It can upgrade 300.0 through 300.2 and recognised legacy
+  databases from before 201. It leaves unknown or malformed versions alone.
 - Tetrad files on p4 stay: the binary, the launcher, `select`, the boot choice and the logs.
 
 ## Roll back
@@ -125,9 +124,10 @@ You can also do this with the SD card in a computer. This is a write to the boot
 project has not tested a roll back or this example on a unit yet. Check each step first. No automatic fall-back to the other root is
 known: when a new root does not boot, only this manual step brings the old one back.
 
-Tested: the full CorOS 4.1.0 to 4.1.1 update from the touchscreen on one unit, and the installer
-in a QEMU virtual machine with a synthetic package and the real 4.1.1 package. Bring-up runs
-(`tetrad bringup`) refuse every update download and install.
+The full 4.1.0 to 4.1.1 update was tested from the touchscreen on one unit. A 4.1.1 to
+4.2.0 update reached `UPDATER_COMPLETE`. The boot after that update was not verified.
+The installer also ran in QEMU with a synthetic package and the real 4.1.1 package.
+Bring-up runs (`tetrad bringup`) refuse every update download and install.
 
 ## Tetrad updates
 

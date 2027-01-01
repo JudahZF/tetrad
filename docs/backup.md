@@ -44,6 +44,9 @@ Remote and Bluetooth are off, and when Tetrad restarts.
 To restore, use the same tool:
 
 - A cloud restore asks first. The question names the backup and its date.
+- For a [stock CorOS 4.2.0 backup](coros-4.2.md#what-was-checked), keep the
+  original file and use Cortex Control with stock CorOS. Tetrad cannot restore the
+  4.2.0 file we tested.
 - A Remote or app restore asks you to touch **RESTORE** on the unit. The question names the file
   and its size. If the upload stops, touch **Discard** to clear the partial file and try again.
 

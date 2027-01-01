@@ -1011,6 +1011,12 @@ impl tetrad_app::device::remote::RemoteBackend for FakeRemote {
 }
 
 impl Sim {
+    /// Replaces the simulated service filesystem before boot.
+    #[allow(dead_code)]
+    pub fn set_files(&mut self, files: MemFiles) {
+        self.services.files = files;
+    }
+
     /// The service commands the device ran so far (scripted or not).
     pub fn commands(&self) -> &[Command] {
         &self.services.runner.script.calls
@@ -1212,7 +1218,10 @@ impl Platform for Sim {
             }
             // No stock image or IR library here: table drivers stay muted, cabs load the
             // default IR.
-            DspFile::ZenUi | DspFile::FactoryIrCatalog | DspFile::FactoryIr(_) => {
+            DspFile::ZenUi
+            | DspFile::FactoryIrCatalog
+            | DspFile::FactoryIr(_)
+            | DspFile::CorePackSlice { .. } => {
                 return Err(std::io::ErrorKind::NotFound.into());
             }
             DspFile::Diffs(_) => DiffFile {

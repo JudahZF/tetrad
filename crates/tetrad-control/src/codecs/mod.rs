@@ -17,10 +17,10 @@ pub use types::{
     CloudTransferItemState, ConfirmationAction, CortexMessageType, EnumValue, GainCalInputPortId,
     GainCalOutputPortId, GainCalibrationOutput, GenericErrorCode, GridUpdateType, HttpOperation,
     LicenseUpdateStatus, LogsForwardRequestType, LooperUpdateType, MessageAction, MidiClockOut,
-    PowerOptions, ProtoEnum, RecallPresetReason, RecentFavoriteType, RemoteControlMouseType,
-    SceneBlockBypass, SerializationResult, StorageInfoType, SuspendReason, TestFarmTestState,
-    UnknownEnumValue, UpdaterCommand, UpdaterForwardRequestType, UpdaterState, UpdaterStatus,
-    VersionDeviceType,
+    MidiThruMode, PowerOptions, ProtoEnum, RecallPresetReason, RecentFavoriteType,
+    RemoteControlMouseType, SceneBlockBypass, SerializationResult, StorageInfoType, SuspendReason,
+    TestFarmTestState, UnknownEnumValue, UpdaterCommand, UpdaterForwardRequestType, UpdaterState,
+    UpdaterStatus, VersionDeviceType,
 };
 
 use crate::Envelope;

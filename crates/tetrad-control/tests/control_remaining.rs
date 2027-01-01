@@ -10,11 +10,11 @@ use tetrad_control::codecs::{
     GainCalHeadphonesParameter, GainCalOutputPortId, GainCalParameter, GainCalibrationMessage,
     GainCalibrationOutput, GeneralMIDIMessage, GeneralMIDIMessages, GeneralSettingsMessage,
     IOMeterMessage, LicenseItem, LicenseMessage, LicenseUpdateStatus, MIDISettingsMessage,
-    MasterVolumeAssignmentOptions, MessageAction, MidiMessageInfo, ModeMessage, Model, ModelPreset,
-    ModelPresetMessage, Param, ParamValue, PowerOptions, ProtoEnum, RawMessageBytes,
-    RecallPresetMessage, RecallPresetReason, ResetCommsBuffersMessage, SceneBlockBypass,
-    SetTestPresetInputOutputPortsMessage, SetTestPresetSplitMixPointsMessage, StorageInfo,
-    StorageInfoEntity, StorageInfoType, UndoRedoMessage, WireValue,
+    MasterVolumeAssignmentOptions, MessageAction, MidiMessageInfo, MidiThruMode, ModeMessage,
+    Model, ModelPreset, ModelPresetMessage, Param, ParamValue, PowerOptions, ProtoEnum,
+    RawMessageBytes, RecallPresetMessage, RecallPresetReason, ResetCommsBuffersMessage,
+    SceneBlockBypass, SetTestPresetInputOutputPortsMessage, SetTestPresetSplitMixPointsMessage,
+    StorageInfo, StorageInfoEntity, StorageInfoType, UndoRedoMessage, WireValue,
 };
 use tetrad_control::scene::SceneWireError;
 use tetrad_control::{Envelope, Error};
@@ -50,6 +50,30 @@ fn check(message_type: u32, wire: &[u8], expected: ControlMessage) {
 }
 
 const NEG_ONE: [u8; 10] = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
+
+#[test]
+fn module_stats_distinguishes_internal_sidechain_presence_from_the_source_flag() {
+    use tetrad_control::codecs::{ModuleStatsItem, ModuleStatsMessage};
+    // Three synthetic rows. Field 13 is the source flag. Field 14 can be
+    // true, explicitly false or absent. Each encoding must survive.
+    let wire = [
+        0x1a, 4, 0x68, 1, 0x70, 1, 0x1a, 4, 0x68, 1, 0x70, 0, 0x1a, 2, 0x68, 1,
+    ];
+    check(
+        35,
+        &wire,
+        ControlMessage::ModuleStats(ModuleStatsMessage {
+            stats: [Some(true), Some(false), None]
+                .map(|has_internal_sidechain| ModuleStatsItem {
+                    has_sidechain: Some(true),
+                    has_internal_sidechain,
+                    ..Default::default()
+                })
+                .into(),
+            ..Default::default()
+        }),
+    );
+}
 
 /// One hand-encoded vector per runtime-critical family (14, 15, 21, 26, 47,
 /// 52, 58): descriptor numbers, wire types, packed lists, nesting and exact
@@ -355,6 +379,25 @@ fn cloud_login_token_debug_redacts_and_duplicate_tokens_merge() {
         message.encode(limits()).unwrap(),
         b"\x1a\x02me\x22\x17\x0a\x08secret-a\x12\x08secret-r\x18\xd0\x0f"
     );
+}
+
+#[test]
+fn midi_thru_retains_explicit_off_merge_and_unknown_values() {
+    for (number, mode) in [
+        (0, MidiThruMode::Off.into()),
+        (1, MidiThruMode::On.into()),
+        (2, MidiThruMode::Merge.into()),
+        (73, EnumValue::Unknown(73)),
+    ] {
+        check(
+            9,
+            &[0xd0, 0x02, number],
+            ControlMessage::GeneralSettings(GeneralSettingsMessage {
+                midi_thru: Some(mode),
+                ..Default::default()
+            }),
+        );
+    }
 }
 
 #[test]

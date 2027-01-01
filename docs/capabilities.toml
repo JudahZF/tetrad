@@ -1,18 +1,19 @@
 # What Tetrad does, and how far each part is tested. `tetrad-cli capabilities` prints this file.
 #
 # tested:
-#   "unit"  ran on the test unit (one original, non-ESS Quad Cortex; CorOS 4.1.0 and 4.1.1)
+#   "unit"  ran on the test unit (one original, non-ESS Quad Cortex; CorOS 4.1.0, 4.1.1 and 4.2.0)
 #   "host"  host tests only; not run on a unit
 # gaps: what is missing or not tested. README.md, "Known gaps", has the full list.
 
 schema_version = 2
 release = "0.1.0"
-coros = ["4.1.0", "4.1.1"]
+coros = ["4.1.0", "4.1.1", "4.2.0"]
 
 [[capability]]
 id = "firmware_profiles"
-what = "Identifies the stock CorOS build by file hashes. On a build without a profile, the unit starts stock CorOS."
+what = "Identifies the stock CorOS build by file hashes. If Tetrad cannot run on it, the launcher starts stock CorOS."
 tested = "unit"
+gaps = "CorOS 4.2.0 boot, USB and preset loading are verified on one original non-ESS unit; audio listening parity and the 18 added models on 4.2.0 are not yet tested (docs/coros-4.2.md)."
 
 [[capability]]
 id = "dsp"
@@ -22,8 +23,9 @@ gaps = "Output parity with stock was checked on the test presets only."
 
 [[capability]]
 id = "block_drivers"
-what = "A driver for every stock model except the Looper. The drivers read their tables from the stock ZenUI on the unit."
+what = "A driver for every supported 4.1.x model except the Looper. The drivers read their tables from the stock ZenUI on the unit."
 tested = "unit"
+gaps = "The 18 added 4.2.0 models have only been checked offline with the generic driver."
 
 [[capability]]
 id = "touch_ui"
@@ -46,7 +48,7 @@ gaps = "DIN MIDI is tested on the host only."
 id = "cortex_control"
 what = "The USB link to Cortex Control: settings, Global EQ, meters, file browser, model presets, backups, the USB CorOS updater and cloud forwarding."
 tested = "unit"
-gaps = "Gain calibration and the log request are refused. Capture over Cortex Control is not tested."
+gaps = "Gain calibration, the log request and MIDI Thru Merge are refused. The 4.2 settings and resource layouts were checked against stock replies. Capture over Cortex Control is not tested."
 
 [[capability]]
 id = "usb_link"
@@ -73,7 +75,7 @@ gaps = "Capture training and loading a user Neural Capture 2 capture are not tes
 
 [[capability]]
 id = "boot_launcher"
-what = "A one-line boot hook, the boot selector (CorOS or Tetrad for 5 seconds), and the start counter that starts stock CorOS after three failed starts."
+what = "The boot hook, the boot selector (CorOS or Tetrad for 5 seconds), and the start counter that starts stock CorOS after three failed starts."
 tested = "unit"
 gaps = "Not tested on a unit: a touch during a real boot, the 8 second selector kill and chooser off."
 
@@ -81,7 +83,7 @@ gaps = "Not tested on a unit: a touch during a real boot, the 8 second selector 
 id = "coros_updates"
 what = "Downloads and installs a CorOS update on the unit. The new CorOS keeps the boot hook and the SSH keys."
 tested = "unit"
-gaps = "Tested from 4.1.0 to 4.1.1 only. A roll back to the other root partition is not tested."
+gaps = "The 4.1.0 to 4.1.1 update passed. The 4.1.1 to 4.2.0 update reached UPDATER_COMPLETE. The next boot and a roll back to the other root partition are untested."
 
 [[capability]]
 id = "tetrad_updates"

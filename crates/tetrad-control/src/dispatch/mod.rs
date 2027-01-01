@@ -21,10 +21,11 @@ use crate::block::{self, BlockError};
 use crate::codecs::{
     CodecError, CodecLimits, CompilerInhibitedModulesMessage, ConfirmationAction,
     ConfirmationMessage, ConnectionMessage, ControlMessage, CortexMessageType,
-    DefaultParametersMessage, DefaultParametersModel, EnumValue, GenericErrorCode,
-    GenericErrorMessage, GridUpdateType, IOMeterMessage, MessageAction, ModeMessage,
-    ModelPresetMessage, PinnedModelsMessage, PresetDirtyMessage, RecentFavoriteType,
-    RecentsFavoritesMessage, SceneMessage, TunerMessage, UndoRedoMessage, VersionMessage,
+    DefaultParametersMessage, DefaultParametersModel, EnumValue, GeneralSettingsMessage,
+    GenericErrorCode, GenericErrorMessage, GridUpdateType, IOMeterMessage, IOSettingsMessage42,
+    MessageAction, ModeMessage, ModelPresetMessage, PinnedModelsMessage, PresetDirtyMessage,
+    RecentFavoriteType, RecentsFavoritesMessage, SceneMessage, TunerMessage, UndoRedoMessage,
+    VersionMessage,
 };
 use crate::device::{
     DelayedGrid, DeviceError, DeviceModel, DeviceResult, GRID_ECHO_DELAY, GridEcho, MeterTarget,
@@ -141,7 +142,32 @@ impl Context<'_, '_> {
                 message_type: message.message_type(),
                 reason,
             }),
-            None => self.outbox.send(message)?,
+            None => match message {
+                ControlMessage::IOSettings(io) if self.state.control_42 => {
+                    if let Some(io) = IOSettingsMessage42::from_device(io) {
+                        let options =
+                            crate::pipeline::stock_send_options(CortexMessageType::IOSettings);
+                        self.outbox.send_with(io, options, 0)?;
+                    }
+                }
+                ControlMessage::GeneralSettings(mut general) if !self.state.control_42 => {
+                    // 4.1 reports MIDI Thru through the I/O port only. Skip its single-field push.
+                    let empty = GeneralSettingsMessage {
+                        action: general.action,
+                        ..Default::default()
+                    };
+                    if general.midi_thru.take().is_none() || general != empty {
+                        self.outbox.send(general)?;
+                    }
+                }
+                ControlMessage::ModuleStats(mut stats) if !self.state.control_42 => {
+                    for row in &mut stats.stats {
+                        row.has_internal_sidechain = None;
+                    }
+                    self.outbox.send(stats)?;
+                }
+                other => self.outbox.send(other)?,
+            },
         }
         Ok(())
     }
@@ -316,6 +342,10 @@ impl Default for Timers {
 /// Receiver state that stock keeps between messages.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct DispatchState {
+    /// (O) The last desktop Version UPDATE selects the I/O, MIDI Thru and module stats
+    /// layout. Use the unit's layout before that update and after any session or
+    /// unfinished handshake ends.
+    pub control_42: bool,
     /// GridModelMeter subscriptions; the push timer runs while non-empty.
     pub grid_meters: BTreeSet<MeterTarget>,
     /// Tuner meter subscription (`enable_meter`).
@@ -948,6 +978,14 @@ pub(crate) fn tick(ctx: &mut Context<'_, '_>, model: &mut dyn DeviceModel) {
 /// priority path, pending dialogs cancelled, receiver state and timers
 /// reset, the app's own teardown, and Control's ShowTuner cleared.
 pub(crate) fn connection_edges(ctx: &mut Context<'_, '_>, model: &mut dyn DeviceModel) {
+    if ctx.step.session[ctx.edges..].iter().any(|event| {
+        matches!(
+            event,
+            SessionEvent::Disconnected | SessionEvent::KeepAliveExpired
+        )
+    }) {
+        ctx.state.control_42 = ctx.session.native_control_42;
+    }
     let edges: Vec<bool> = ctx.step.session[ctx.edges..]
         .iter()
         .filter_map(|event| match event {
@@ -1028,7 +1066,13 @@ pub(crate) fn dispatch(ctx: &mut Context<'_, '_>, model: &mut dyn DeviceModel, i
                 opaque: [0; 2],
                 payload: inbound.payload,
             };
-            match ControlMessage::decode(&envelope, ctx.limits) {
+            let decoded = if known == CortexMessageType::IOSettings && ctx.state.control_42 {
+                IOSettingsMessage42::decode(&envelope.payload, ctx.limits)
+                    .map(|decoded| decoded.map(|io| ControlMessage::IOSettings(io.into())))
+            } else {
+                ControlMessage::decode(&envelope, ctx.limits)
+            };
+            match decoded {
                 Ok(decoded) => {
                     let message = decoded.message;
                     if let Some(received) = &mut ctx.step.received {

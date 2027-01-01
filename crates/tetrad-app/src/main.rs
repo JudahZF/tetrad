@@ -136,8 +136,8 @@ enum Command {
     /// On-device program: boot the stock SHARC firmware and run the QC until a power action, then
     /// the stock teardown. Real hardware access; use `bringup` for first live tests. Owned blocks
     /// are not offered here: they run only in `bringup` until proof H1 passes. Exits 4 before it
-    /// opens anything when the stock firmware is not a known CorOS build with a complete profile
-    /// (`tetrad_firmware`). CorOS updates run through `tetrad-update.sh` (docs/updates.md).
+    /// opens hardware when Tetrad cannot run on this CorOS build (`tetrad_firmware`).
+    /// CorOS updates run through `tetrad-update.sh` (docs/updates.md).
     #[cfg(target_os = "linux")]
     Run(RunArgs),
     /// Boot selector (docs/launcher.md): CorOS or Tetrad on the screen, the saved default after 5
@@ -178,8 +178,8 @@ struct RunArgs {
     /// launcher's count of unconfirmed starts (`scripts/launcher/tetrad-launch.sh`).
     #[arg(long, value_name = "FILE")]
     started: Option<PathBuf>,
-    /// Print the umask and the stock firmware check, then exit (0, or 4 for firmware that is
-    /// not pinned) without opening the platform.
+    /// Print the umask and check the firmware without opening hardware. Exit 0 for a
+    /// supported build, 4 for an unsupported build or 1 for a file read error.
     #[arg(long)]
     check: bool,
     /// Dev build only: write the `perf` statistics to the log (the "Tetrad dev" boot entry).
@@ -779,12 +779,20 @@ fn bringup(args: BringupArgs) -> Result<ExitCode, Error> {
     }
     // The comm name comes before the firmware hash, as in `tetrad run`: the stage has stopped
     // stock ZenUI, and ZenWatchdog restarts the unit after about 3 s without a ZenUI.
-    // A known complete build runs as itself. Else the default build stays, and its stock reads
-    // refuse the files as before (bring-up is a drill, not the boot path).
-    if let Ok(profile) = LinuxRoot::new("/").start_as_stock()? {
-        tetrad_firmware::select(profile).map_err(LinuxError::Firmware)?;
-    }
-    let mut platform = LinuxPlatform::open(LinuxRoot::new("/"))?;
+    // (O) Never open hardware with the host default profile after a failed check.
+    let mut root = LinuxRoot::new("/");
+    let pinned = root.start_as_stock()?;
+    let profile = match pinned {
+        Ok(profile) => profile,
+        Err(ref error) => {
+            let _ = writeln!(std::io::stderr().lock(), "tetrad bringup: {error}");
+            return Ok(ExitCode::from(
+                tetrad_app::device::linux::firmware_check_exit(&pinned),
+            ));
+        }
+    };
+    tetrad_firmware::select(profile).map_err(LinuxError::Firmware)?;
+    let mut platform = LinuxPlatform::open(root)?;
     if !options.services {
         platform.skip_supplicant_monitor();
     }

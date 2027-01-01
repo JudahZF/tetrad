@@ -1492,7 +1492,8 @@ fn preset_midi_out_edit_notifies_control_with_the_stored_list() {
 /// a Control timer edit (`0x17004c` merges only its own edits). The reply follows the
 /// deploy: the working preset with reason Other and the request ID (`0x277468`), last
 /// after the pushes the request caused; after a refused deploy it is the live preset and no
-/// frame stays. A preset that does not decode (`name` as a varint) is refused.
+/// frame stays. An invalid preset (`name` as a varint) and a newer preset with an
+/// unknown model are refused before deployment.
 #[test]
 fn recall_preset_keeps_a_direct_frame_and_replies_after_the_deploy() {
     use tetrad_control::codecs::{MessageAction::Update, RecallPresetMessage, RecallPresetReason};
@@ -1556,14 +1557,18 @@ fn recall_preset_keeps_a_direct_frame_and_replies_after_the_deploy() {
     assert_eq!(reply(&sent), (current.to_bytes(), Some(9)));
     assert_eq!(state.history.depths(), (2, 0));
 
-    let (sent, effects) = loaded::host(&mut control, &mut state, recall(vec![0x08, 0x01]), at(200));
-    assert!(sent.is_empty());
-    assert!(
-        !effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::ControlRecall { .. }))
-    );
-    assert_eq!(state.history.depths(), (2, 0));
+    recalled.oldest_compatible_version = vec!["4.2.0".into()];
+    recalled.chains[0].models[1].hash = Some(99_999);
+    for invalid in [vec![0x08, 0x01], recalled.to_bytes()] {
+        let (sent, effects) = loaded::host(&mut control, &mut state, recall(invalid), at(200));
+        assert!(sent.is_empty());
+        assert!(
+            !effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::ControlRecall { .. }))
+        );
+        assert_eq!(state.history.depths(), (2, 0));
+    }
 }
 
 // --- w5 Control gaps 4: Grid UPDATE/DELETE, GridMove, resync ---------------------------
@@ -4399,6 +4404,7 @@ fn general_settings_apply_the_first_field_and_push_each_change() {
     assert_eq!(reply.action, update());
     assert_eq!(reply.screen_brightness, Some(50));
     assert_eq!(reply.midi_channel, Some(1));
+    assert_eq!(reply.midi_thru, None); // Control 4.1 reads the I/O port.
     assert_eq!(reply.lock_screen_and_volume_knob, Some(false));
     assert_eq!(reply.looper_stomp_assignments.len(), 8);
     assert!(
@@ -4447,6 +4453,111 @@ fn general_settings_apply_the_first_field_and_push_each_change() {
             },
         ]
     );
+}
+
+/// Control 4.2 uses GeneralSettings for MIDI Thru. The switch, I/O row and
+/// GeneralSettings change push follow the same setting. Merge is not a Boolean.
+#[test]
+fn control_42_midi_thru_uses_the_device_setting() {
+    use tetrad_control::codecs::{EnumValue, GeneralSettingsMessage, MidiThruMode, VersionMessage};
+    use tetrad_settings::io::ConnectorId;
+    let (mut state, mut control) = loaded::session();
+    let negotiate = VersionMessage {
+        action: update(),
+        cortex_control_version: Some("4.2.0".into()),
+        ..Default::default()
+    };
+    loaded::host(&mut control, &mut state, negotiate, at(10));
+    let read = GeneralSettingsMessage {
+        action: Some(MessageAction::Read.into()),
+        ..Default::default()
+    };
+    let (sent, _) = loaded::host(&mut control, &mut state, read, at(20));
+    let [ControlMessage::GeneralSettings(reply)] = &sent[..] else {
+        panic!("one GeneralSettings reply: {sent:?}");
+    };
+    assert_eq!(reply.midi_thru, Some(MidiThruMode::Off.into()));
+    loaded::sync(&mut control, &mut state, at(30));
+    for (mode, expected, changed) in [
+        (MidiThruMode::Merge.into(), false, false),
+        (MidiThruMode::On.into(), true, true),
+        (EnumValue::Unknown(3), true, false),
+        (MidiThruMode::Off.into(), false, true),
+    ] {
+        let write = GeneralSettingsMessage {
+            action: update(),
+            midi_thru: Some(mode),
+            ..Default::default()
+        };
+        let (_, effects) = loaded::host(&mut control, &mut state, write.clone(), at(40));
+        // Merge and unknown modes are refused with a notice.
+        let refused = effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Notice(_, text) if text.contains("MIDI Thru")));
+        assert_eq!(refused, !changed, "{mode:?}: {effects:?}");
+        assert_eq!(state.settings.settings().midi.thru, expected);
+        assert_eq!(
+            state.io.value(ConnectorId::MidiThru),
+            f32::from(u8::from(expected))
+        );
+        let pushes = loaded::sync(&mut control, &mut state, at(40));
+        assert_eq!(
+            pushes.contains(&ControlMessage::GeneralSettings(write)),
+            changed
+        );
+    }
+}
+
+/// One MIDI Thru change on the unit sends one push in the host's layout: IOSettings for
+/// Control 4.1, GeneralSettings for 4.2. A 4.1 host cannot write GeneralSettings field 42.
+#[test]
+fn a_midi_thru_change_is_pushed_once_in_the_layout_of_the_host() {
+    use tetrad_app::device::Action;
+    use tetrad_control::codecs::{GeneralSettingsMessage, MidiThruMode, VersionMessage};
+    use tetrad_control::device::IoCommand;
+    use tetrad_control::link::Notification;
+    use tetrad_ui::{SettingId, SettingValue};
+    let general = GeneralSettingsMessage {
+        action: update(),
+        midi_thru: Some(MidiThruMode::On.into()),
+        ..Default::default()
+    };
+    let io = IoCommand::MidiThru(1.0).to_update();
+    for (version, expected) in [
+        ("4.1.1", ControlMessage::from(io)),
+        ("4.2.0", general.clone().into()),
+    ] {
+        let (mut state, mut control) = loaded::session();
+        let negotiate = VersionMessage {
+            action: update(),
+            cortex_control_version: Some(version.into()),
+            ..Default::default()
+        };
+        loaded::host(&mut control, &mut state, negotiate, at(10));
+        loaded::sync(&mut control, &mut state, at(10));
+        if version == "4.1.1" {
+            loaded::host(&mut control, &mut state, general.clone(), at(20));
+            assert!(!state.settings.settings().midi.thru);
+            assert!(loaded::sync(&mut control, &mut state, at(20)).is_empty());
+        }
+
+        let change = Action::ChangeSetting {
+            id: SettingId::MidiThru,
+            value: SettingValue::Bool(true),
+        };
+        let effects = tetrad_app::device::actions::reduce(change, &mut state).unwrap();
+        assert!(state.settings.settings().midi.thru);
+        let mut sent = Vec::new();
+        for effect in effects {
+            if let Effect::ControlNotify(message) = effect {
+                let update = Notification::Update(*message);
+                let effects = control.notify(update, &mut state, at(30)).unwrap();
+                sent.extend(replies(effects).0.into_iter().map(|(m, _)| m));
+            }
+        }
+        sent.extend(loaded::sync(&mut control, &mut state, at(30)));
+        assert_eq!(sent, [expected], "{version}");
+    }
 }
 
 /// MIDISettings `0x1912d4`: UPDATE stores the on-load list as one undo frame and echoes it
@@ -8437,6 +8548,47 @@ pm_heap='10' sd_heap='0' dma='0' dm='10' pm='0' sw='100' nw='0' Latency='0'>\
     assert!(valid.is_sorted() && valid.iter().all(|(_, valid)| *valid == Some(true)));
     let ids: Vec<_> = valid.iter().map(|(id, _)| *id).collect();
     assert!(ids.contains(&10003) && ids.contains(&27000) && ids.contains(&1));
+}
+
+#[test]
+fn module_stats_reports_internal_sidechains_only_to_control_42() {
+    use tetrad_control::codecs::{ModuleStatsMessage, VersionMessage};
+    let models = "<Category id='5' name='Dynamics'>\
+<Model id='5055' name='Dynamics A' blob='a' sidechain='0' sidechainInternal='true'>\
+<Parameter name='SOURCE' type='comboBox' min='0' max='1' steps='2' defaultValue='0'/>\
+</Model></Category>";
+    let report = "<Module id='5055' name='A' blob_name='a' category='5'>\
+<Test name='Stimulus High' avg='5'/></Module>";
+    let (mut state, mut control) = loaded::session_with_extra(models, report);
+    for (version, expected) in [("4.1.1", None), ("4.2.0", Some(true)), ("4.1.1", None)] {
+        let version = VersionMessage {
+            action: update(),
+            cortex_control_version: Some(version.into()),
+            ..Default::default()
+        };
+        loaded::host(&mut control, &mut state, version, at(10));
+        let read = ModuleStatsMessage {
+            action: Some(MessageAction::Read.into()),
+            ..Default::default()
+        };
+        let (sent, _) = loaded::host(&mut control, &mut state, read, at(10));
+        let [ControlMessage::ModuleStats(reply)] = &sent[..] else {
+            panic!("expected one ModuleStats reply");
+        };
+        let row = reply
+            .stats
+            .iter()
+            .find(|item| item.id == Some(5055))
+            .unwrap();
+        assert_eq!(row.has_sidechain, Some(true));
+        assert_eq!(row.has_internal_sidechain, expected);
+        assert!(
+            reply
+                .core_stats
+                .iter()
+                .all(|row| row.has_internal_sidechain.is_none())
+        );
+    }
 }
 
 /// Ticks the bridge until the service worker's next UpdaterForward (61) goes out.

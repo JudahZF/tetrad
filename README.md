@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/JudahZF/tetrad/releases"><img alt="Release" src="https://img.shields.io/github/v/release/JudahZF/tetrad?include_prereleases&sort=semver&filter=v*&label=release"></a>
-  <img alt="CorOS 4.1.0 and 4.1.1" src="https://img.shields.io/badge/CorOS-4.1.0%20%C2%B7%204.1.1-007ec6">
+  <img alt="CorOS 4.1.0, 4.1.1 and 4.2.0" src="https://img.shields.io/badge/CorOS-4.1.0%20%C2%B7%204.1.1%20%C2%B7%204.2.0-007ec6">
   <a href="LICENSE"><img alt="Licence: GPL-3.0-or-later" src="https://img.shields.io/badge/licence-GPL--3.0--or--later-4c1"></a>
   <a href="https://discord.gg/m8qP7RnuP"><img alt="Discord" src="https://img.shields.io/badge/chat-Discord-5865F2?logo=discord&logoColor=white"></a>
 </p>
@@ -106,12 +106,13 @@ Your presets sound the same. At every boot you choose Tetrad or stock CorOS.
 - **Neural Capture.** The capture screens and steps are there. Capture training on the unit is
   not tested.
 
-Tested on one original Quad Cortex with CorOS 4.1.0 and 4.1.1, including a 61 minute session
-with Cortex Control. See [Known gaps](#known-gaps) for what is not tested.
+Tested on one original Quad Cortex with CorOS 4.1.0, 4.1.1 and 4.2.0, including a 61 minute
+session with Cortex Control on 4.1.x. See [Known gaps](#known-gaps) for what is not tested.
 
 ## Install
 
-You need an original Quad Cortex with CorOS 4.1.0 or 4.1.1. Only the unit without the ESS codec
+You need an original Quad Cortex with CorOS 4.1.0, 4.1.1 or 4.2.0
+([4.2.0 compatibility](docs/coros-4.2.md)). Only the unit without the ESS codec
 is tested, so install only on that unit. The USB install stops when the unit reports the ESS
 codec or a Quad Cortex mini. Read [Before you install](#before-you-install) first. There are
 two ways to install.
@@ -237,7 +238,9 @@ To report a bypass build or package, open an issue or write to us on Discord.
 
 - Only one unit type is tested: the original Quad Cortex without the ESS codec. The ESS codec
   and the Quad Cortex mini paths exist in code but have no hardware test.
-- Only CorOS 4.1.0 and 4.1.1 are supported. On another build Tetrad starts stock CorOS.
+- CorOS 4.1.0 and 4.1.1 are tested on hardware. CorOS 4.2.0 boot, USB, DSP pack loading
+  and user preset loading are tested on an original non-ESS unit; audio listening parity
+  and the 18 added models on 4.2.0 are not yet tested ([docs/coros-4.2.md](docs/coros-4.2.md)).
 - Not tested on the unit: Neural Capture training, loading a user Neural Capture 2 capture,
   capture over Cortex Control, the Global EQ and limiter toggles with audio, DIN MIDI, the panel
   controls one by one, cable pulls and shutdown.

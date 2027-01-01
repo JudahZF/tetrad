@@ -59,6 +59,7 @@ pub struct Session {
     deadline: Option<Duration>,
     now: Duration,
     honor_wire_timeout: bool,
+    pub(crate) native_control_42: bool,
 }
 
 impl Session {
@@ -76,14 +77,17 @@ impl Session {
             deadline: None,
             now: start,
             honor_wire_timeout: false,
+            native_control_42: false,
         })
     }
 
     /// KeepAlive (`0x17c7f4`) applies Control's timeout only when the CorOS
     /// version string has a `-` suffix (`0x668bec`), so release builds keep
-    /// their own interval.
+    /// their own interval. (C) A 4.2.0 QC sends the new settings and module
+    /// fields even when the host has only sent a Version READ.
     pub fn with_coros_version(mut self, coros_version: &str) -> Self {
         self.honor_wire_timeout = coros_version.contains('-');
+        self.native_control_42 = !crate::device::control_version_is_older(coros_version, [4, 2, 0]);
         self
     }
 

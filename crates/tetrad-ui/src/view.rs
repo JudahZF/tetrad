@@ -1505,7 +1505,7 @@ pub struct UpdaterView {
     pub online: bool,
     /// Update channel; DOWNLOAD UPDATE asks first off the official one (`0x42483c`).
     pub channel: UpdateChannel,
-    /// Owned (Tetrad): Tetrad has no profile for `available_version`, so stock CorOS starts
+    /// (O) Tetrad cannot run on `available_version`, so stock CorOS starts
     /// after the install until Tetrad supports it. UPDATE then asks first.
     pub stock_after_install: bool,
 }

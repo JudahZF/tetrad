@@ -76,18 +76,27 @@ fn check_scene(scene: usize) -> Result<()> {
     Ok(())
 }
 
-/// Scene-mode write rule: with scene mode on, only `scene` changes; otherwise
-/// every stored scene takes the value (stock files keep them equal).
-fn write_scene<T: Clone>(items: &mut [T], scene_mode: bool, scene: usize, value: T) -> Result<()> {
+/// In scene mode only `scene` changes. Otherwise all scenes get the same
+/// value. (O) Update just the named field to keep each scene's unknown bytes.
+fn write_scene<T, V: Clone>(
+    items: &mut [T],
+    scene_mode: bool,
+    scene: usize,
+    value: V,
+    field: impl Fn(&mut T) -> &mut V,
+) -> Result<()> {
     check_scene(scene)?;
     if items.len() != SCENES {
         return Err(Error::Layout("a scene list needs eight entries"));
     }
-    if scene_mode {
-        items[scene] = value;
-    } else {
-        items.fill(value);
+    if !scene_mode {
+        for (index, item) in items.iter_mut().enumerate() {
+            if index != scene {
+                field(item).clone_from(&value);
+            }
+        }
     }
+    *field(&mut items[scene]) = value;
     Ok(())
 }
 
@@ -162,36 +171,36 @@ impl Param {
 
     /// Writes one scene in scene mode, otherwise all scenes. New non-finite
     /// floats are refused (owned policy); stored ones are kept as they are.
-    /// Unknown fields inside a replaced value message are not kept.
+    /// Each scene keeps its own unknown fields.
     pub fn set_value(&mut self, scene: usize, value: ParamValue) -> Result<()> {
         if matches!(value, ParamValue::Float(v) if !v.is_finite()) {
             return Err(Error::NonFinite);
         }
-        let value = SceneValue {
-            value: Some(value),
-            ..SceneValue::default()
-        };
         write_scene(
             &mut self.values,
             self.scene_mode.unwrap_or(false),
             scene,
-            value,
+            Some(value),
+            |s| &mut s.value,
         )
     }
 
-    /// Turning scene mode off copies `current_scene` into every scene (stock
-    /// `0x00522674`); the copies replace whole value messages, so unknown
-    /// fields of the other scenes are not kept. For the tempo model use
-    /// [`Preset::enable_tempo_scene_mode`]: stock couples its parameters.
+    /// Turning scene mode off copies the value of `current_scene` into every
+    /// scene (stock `0x00522674`). (O) Each scene keeps its own unknown fields.
+    /// Use [`Preset::enable_tempo_scene_mode`] for the tempo model because
+    /// stock couples its parameters.
     pub fn set_scene_mode(&mut self, enabled: bool, current_scene: usize) -> Result<()> {
         check_scene(current_scene)?;
         if !enabled {
             let current = self
                 .values
                 .get(current_scene)
-                .cloned()
-                .ok_or(Error::Layout("a scene list needs eight entries"))?;
-            write_scene(&mut self.values, false, current_scene, current)?;
+                .ok_or(Error::Layout("a scene list needs eight entries"))?
+                .value
+                .clone();
+            write_scene(&mut self.values, false, current_scene, current, |s| {
+                &mut s.value
+            })?;
         }
         self.scene_mode = Some(enabled);
         Ok(())
@@ -232,15 +241,12 @@ impl ColBypass {
     /// Same scene-mode rule as [`Param::set_value`]. Stored `true` is the
     /// bypass bit stock copies to the model's last runtime parameter.
     pub fn set_bypassed(&mut self, scene: usize, bypassed: bool) -> Result<()> {
-        let value = SceneBypass {
-            bypass: bypassed,
-            ..SceneBypass::default()
-        };
         write_scene(
             &mut self.scene_bypass,
             self.scene_mode.unwrap_or(false),
             scene,
-            value,
+            bypassed,
+            |s| &mut s.bypass,
         )
     }
 
@@ -248,11 +254,11 @@ impl ColBypass {
         check_scene(current_scene)?;
         if !enabled {
             let current = self
-                .scene_bypass
-                .get(current_scene)
-                .cloned()
+                .bypassed(current_scene)
                 .ok_or(Error::Layout("a scene list needs eight entries"))?;
-            write_scene(&mut self.scene_bypass, false, current_scene, current)?;
+            write_scene(&mut self.scene_bypass, false, current_scene, current, |s| {
+                &mut s.bypass
+            })?;
         }
         self.scene_mode = Some(enabled);
         Ok(())
@@ -507,7 +513,7 @@ impl Preset {
     }
 
     pub fn set_scene_label(&mut self, scene: usize, label: &str) -> Result<()> {
-        write_scene(&mut self.scene_labels, true, scene, label.to_owned())
+        write_scene(&mut self.scene_labels, true, scene, label.to_owned(), |s| s)
     }
 
     /// Display name for scene `0..SCENES`: the stored label when non-blank after trimming,
@@ -525,7 +531,7 @@ impl Preset {
     }
 
     pub fn set_scene_color(&mut self, scene: usize, raw_color: u32) -> Result<()> {
-        write_scene(&mut self.scene_colors, true, scene, raw_color)
+        write_scene(&mut self.scene_colors, true, scene, raw_color, |s| s)
     }
 
     /// Stock scene copy (`0x0050e274`): every stored per-scene value of scene `from` goes to

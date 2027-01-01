@@ -8,7 +8,7 @@ use std::fmt;
 
 use qc_format::blob::{LinkRange, ModuleBlob, Section, validate_blob_name};
 use qc_format::crypto::NdspCipher;
-use qc_format::diff::DiffRecord;
+use qc_format::diff::{DiffFile, DiffRecord};
 use tetrad_dsp_protocol::DspCore;
 
 use crate::responses::KeyMaterial;
@@ -78,12 +78,24 @@ pub fn diffs_path(core: DspCore) -> Option<String> {
     (core != DspCore::Core0).then(|| format!("{BLOB_ROOT}/core{}/diffs.blob", core as u8 + 1))
 }
 
+/// CorOS 4.2.0+ per-core pack path (`/opt/neuraldsp/blobs/coreN/coreN.blob`).
+pub fn core_pack_path(core: DspCore) -> String {
+    let n = core as u8 + 1;
+    format!("{BLOB_ROOT}/core{n}/core{n}.blob")
+}
+
 /// One encrypted `<name>_blob.bin` to a parsed blob (VA 0x5e0c4c). Stock
 /// checks structure only; this also runs `ModuleBlob::validate`.
 pub fn decrypt(key: &BlobKey, encrypted: &[u8]) -> Result<ModuleBlob, BlobError> {
     let blob = ModuleBlob::parse(&key.0.crypt(encrypted))?;
     blob.validate()?;
     Ok(blob)
+}
+
+/// One encrypted CorOS 4.2.0+ `diffs.blob` payload (after pack decoding) to a parsed
+/// [`DiffFile`] (C: stock `0x560970` -> `0x7bfd74` -> `0x810bd8` with the `0x25` blob key).
+pub fn decrypt_diffs(key: &BlobKey, encrypted: &[u8]) -> Result<DiffFile, BlobError> {
+    Ok(DiffFile::parse(&key.0.crypt(encrypted))?)
 }
 
 /// Per-core variant (VA 0x87b228): transport core 0 runs the core 1 blob;

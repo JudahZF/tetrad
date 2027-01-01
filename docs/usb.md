@@ -43,8 +43,8 @@ cd tetrad
 cargo build --locked --release -p tetrad-usb --features host
 ```
 
-Add `--features stock-bootstrap` (which includes `host`) if you also want the `bootstrap` command
-for installing Tetrad onto a stock CorOS unit over USB:
+The `stock-control` feature includes `host` and adds `info`. The `stock-bootstrap` feature
+includes both and adds `bootstrap` for installing Tetrad on a supported stock unit.
 
 ```sh
 cargo build --locked --release -p tetrad-usb --features stock-bootstrap
@@ -58,12 +58,37 @@ It uses [hidapi](https://github.com/libusb/hidapi). On Linux it needs `libudev` 
 
 | Command | What it does |
 | --- | --- |
+| `tetrad-usb info` | Reads the stock CorOS version, model and ESS status. Requires `stock-control` or `stock-bootstrap`. |
 | `tetrad-usb hello` | Shows the Tetrad version on the unit. |
 | `tetrad-usb screenshot -o screen.png` | Saves the screen of the unit as a PNG. |
 | `tetrad-usb log` | Prints the recent notices of the unit. |
 | `tetrad-usb install [DIR]` | Sends a signed Tetrad release (local folder or `--channel stable|nightly` from GitHub) to a unit that already runs Tetrad. |
-| `tetrad-usb bootstrap [DIR]` | Installs Tetrad onto a stock CorOS 4.1.0/4.1.1 unit over USB (local folder or `--channel stable|nightly` from GitHub), with optional pre-staged SSH key or password. Requires `--features stock-bootstrap`. |
+| `tetrad-usb bootstrap [DIR]` | Installs Tetrad onto a stock CorOS 4.1.0/4.1.1/4.2.0 unit over USB (local folder or `--channel stable|nightly` from GitHub), with optional pre-staged SSH key or password. Requires `--features stock-bootstrap`. |
 | `tetrad-usb ext ID JSON` | Sends a JSON message to an extension and prints its reply (see below). |
+
+### Check a stock unit
+
+Close Cortex Control, connect the USB cable and run this from the Tetrad repository.
+
+```sh
+cargo run --locked -p tetrad-usb --features stock-control -- info
+```
+
+The tool sends one Cortex Control `Version READ`. It prints the firmware version, hardware
+type, ESS status and whether USB bootstrap supports the unit. It omits the serial number.
+This check does not start an update or change settings. [CorOS 4.2.0](coros-4.2.md)
+answers this request and is accepted by `tetrad-usb bootstrap`.
+
+### Cortex Control versions
+
+The device uses its own CorOS settings layout until the desktop sends a `Version UPDATE`.
+The desktop version then selects the layout for that session. A disconnect resets it.
+
+With Control 4.2, I/O Settings carries the expression pedal ports in field 5. General
+Settings carries MIDI Thru in field 42. Tetrad accepts Off and On. Merge and unknown modes
+show a notice and leave the setting alone. The model resource report includes the internal
+sidechain flag. Control 4.1 keeps its original fields. The firmware determines which
+models take part in size comparisons. CorOS 4.2.0 includes replaced models.
 
 ### Desktop GUI (`installer/`)
 
@@ -110,7 +135,7 @@ UPDATE TETRAD on the unit. During a Tetrad or CorOS install, the unit refuses a 
 
 ### Install Tetrad on a stock unit over USB
 
-`tetrad-usb bootstrap` installs Tetrad on a stock CorOS 4.1.0 or 4.1.1 Quad Cortex over the USB
+`tetrad-usb bootstrap` installs Tetrad on a stock CorOS 4.1.0, 4.1.1 or 4.2.0 Quad Cortex over the USB
 cable, without opening the unit or setting up SSH first. This install is tested from start to
 end on the stock test unit (one original Quad Cortex without the ESS codec).
 
