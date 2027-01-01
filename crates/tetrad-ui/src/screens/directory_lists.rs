@@ -694,7 +694,7 @@ pub(super) fn preset_list(ui: &UiState, l: &mut Layout) {
                         title: &preset.title,
                         sort_text: preset_sort_text(ui, preset),
                         subtitle: slot_label(preset.id, size),
-                        selected: ui.snapshot.preset_id == Some(preset.id)
+                        selected: ui.snapshot.playing_slot(preset.id)
                             || ui.directory.revealed == Some(preset.id),
                         menu: Some(Control::PresetMenu(preset.id)),
                         checked: checked(ui, preset.id),

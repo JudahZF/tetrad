@@ -65,8 +65,8 @@ pub enum MoveMode {
 }
 
 /// The texts of each sidecar that [`StockLibrary::directory_slots`] parsed, kept with the exact
-/// bytes they came from: each preset change lists every setlist again (the Directory search
-/// spans them), and a parse costs more than the read. Same bytes, same texts, so a kept entry
+/// bytes they came from. A full Directory build lists every setlist for search, and a parse
+/// costs more than the read. Same bytes, same texts, so a kept entry
 /// is what a parse gives. Past `MAX_BYTES` (512 KiB) the memo starts again.
 #[derive(Debug, Default)]
 pub struct SidecarMemo {

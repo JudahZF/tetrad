@@ -5,12 +5,19 @@ All notable changes to Tetrad are in this file. The version numbers follow
 
 ## Unreleased
 
+### Changed
+
+- Switching presets within a setlist reuses the Directory listing when it is up to date.
+
 ### Fixed
 
 - A momentary bypass now ends on release even if you open **Copy Scene**, **Swap Scene**,
   the Looper or the bank overlay. Closing the scene dialog or Looper while holding Up or
   Down no longer causes a step when you release it
   ([docs/footswitch-modes.md](docs/footswitch-modes.md#bank-up-and-the-other-switches)).
+- The Directory now marks the playing preset in its own setlist. The ⋮ menu on a row adds
+  or removes that row's preset from [Favorites](docs/presets.md#favorites), even if the same
+  slot is playing in another setlist.
 
 ## [0.1.4](https://github.com/JudahZF/tetrad/releases/tag/v0.1.4) (2027-01-01)
 

@@ -270,8 +270,8 @@ pub struct Ui {
     touch_down: bool,
     last_tick_ms: u64,
     last_present: Option<Duration>,
-    /// Path and index of the loaded preset; a change resets the selection.
-    loaded: Option<(Option<String>, u32)>,
+    /// File and slot of the loaded preset. Even two empty 1A slots can be in different setlists.
+    loaded: Option<(Option<String>, PresetRef)>,
     /// Bumped on each change of `loaded` (`UiSnapshot::preset_load`, review r35 G1).
     load: u64,
     selected: Option<GridPosition>,
@@ -280,6 +280,11 @@ pub struct Ui {
     clipboard: Option<Box<tetrad_engine::Instance>>,
     library: Option<LibraryView>,
     library_stale: bool,
+    /// Last observed write to a preset, its setlist or any Favorites list. Includes edits
+    /// from Cortex Control and undo, which do not pass through a touch command.
+    directory_revision: u64,
+    /// A load changed Recents. Keep the listing until the Directory needs it.
+    pub(super) recents_stale: bool,
     models: Option<(usize, Arc<Vec<ModelEntry>>)>,
     /// The Custom mode view, kept until its inputs change.
     custom: super::custom::ViewCache,
@@ -652,6 +657,13 @@ impl Ui {
         // A new block selection reaches the snapshot only through a sync. A library edit of
         // this pass applies after it: its refresh waits for the next sync.
         let edited = std::mem::take(&mut self.library_stale);
+        // Revalidate files changed outside this library when returning to the Directory.
+        if self.view.screen() == Screen::Presets
+            && before.0 != Screen::Presets
+            && self.recents_stale
+        {
+            self.library_stale = true;
+        }
         if resync && let Err(error) = self.sync(state) {
             requests.push(notice(Subsystem::Ui, error.to_string()));
         }
@@ -840,7 +852,7 @@ impl Ui {
         self.library
             .as_ref()?
             .favorites
-            .get(index as usize)
+            .get(usize::try_from(index).ok()?)
             .cloned()
     }
 
@@ -1215,7 +1227,7 @@ impl Ui {
                     .iter()
                     .filter_map(|&id| {
                         let library = self.library.as_ref()?;
-                        library.slots.get(id as usize).cloned().flatten()
+                        library.slots.get(usize::try_from(id).ok()?)?.clone()
                     })
                     .collect();
                 self.library_stale |= !paths.is_empty();
@@ -1851,20 +1863,30 @@ impl Ui {
     }
 
     fn sync_inner(&mut self, state: &State) -> Result<(), UiError> {
-        let identity = state.current.as_ref().map(|current| {
-            (
-                current.path.clone(),
-                state.performance.footswitch.current_preset,
-            )
-        });
-        if identity != self.loaded {
-            self.loaded = identity;
+        let setlist = &state.settings.settings().last_preset.setlist;
+        let index = state.performance.footswitch.current_preset;
+        let loaded = match (&self.loaded, state.current.as_ref()) {
+            (Some((path, slot)), Some(current)) => {
+                *path != current.path || slot.index != index || slot.setlist != *setlist
+            }
+            (None, None) => false,
+            _ => true,
+        };
+        if loaded {
+            self.loaded = state.current.as_ref().map(|current| {
+                (
+                    current.path.clone(),
+                    PresetRef {
+                        setlist: setlist.clone(),
+                        index,
+                    },
+                )
+            });
             self.load += 1;
             self.selected = None;
             self.site = None;
             // O: the cell fits were for the preset that was loaded.
             self.add_to_grid = None;
-            self.library_stale = true;
         }
         // Review r32 E5 (O): a layout edit while the overlay is open (Cortex Control) makes
         // the fits stale, so the mode ends; a new tap computes them again.
@@ -1899,10 +1921,21 @@ impl Ui {
             );
             self.library_stale = true;
         }
+        if let Some(library) = &state.library
+            && self.directory_revision != library.presets.directory_revision()
+        {
+            self.directory_revision = library.presets.directory_revision();
+            self.library_stale = true;
+        }
+        self.library_stale |= self.recents_stale && self.view.shows_preset_recents();
+        if loaded && !self.library_stale {
+            self.library_stale = !self.follow_preset(state);
+        }
         let mut result = Ok(());
         if self.library_stale {
             self.library_stale = false;
-            result = self.refresh_library(state);
+            self.recents_stale = false;
+            result = self.refresh_library(state, loaded);
         }
         if let Some(specs) = &state.specs
             && self
@@ -2140,8 +2173,31 @@ impl Ui {
         Ok((setlist.path.clone(), slot))
     }
 
-    /// Setlists, then the slots of the setlist that holds the loaded preset (directory reads).
-    fn refresh_library(&mut self, state: &State) -> Result<(), UiError> {
+    /// A load alone changes no titles or slot keys. Read just the new setlist when switching
+    /// setlists. Fall back to a full listing if the selected slot no longer matches.
+    fn follow_preset(&mut self, state: &State) -> bool {
+        let Some(view) = &mut self.library else {
+            return false;
+        };
+        let Some(browse) = playing_setlist(&view.setlists, state) else {
+            return false;
+        };
+        if view.browse != browse {
+            view.browse = browse;
+            if !self.refresh_slots(state).is_empty() {
+                return false;
+            }
+        }
+        self.loaded.as_ref().is_some_and(|(path, slot)| {
+            self.library
+                .as_ref()
+                .and_then(|v| v.slots.get(slot.index as usize))
+                == Some(path)
+        })
+    }
+
+    /// A load follows the playing setlist. An edit in the Directory keeps the open folder.
+    fn refresh_library(&mut self, state: &State, loaded: bool) -> Result<(), UiError> {
         let library = state
             .library
             .as_ref()
@@ -2159,10 +2215,13 @@ impl Ui {
                 },
             );
         }
-        let last = &state.settings.settings().last_preset.setlist;
-        let browse = last
-            .as_deref()
-            .and_then(|key| setlists.iter().position(|s| s.path == key || s.name == key))
+        let browse = self
+            .library
+            .as_ref()
+            .filter(|_| !loaded && self.view.screen() == Screen::Presets)
+            .and_then(LibraryView::browsed)
+            .and_then(|open| setlists.iter().position(|s| s.path == open.path))
+            .or_else(|| playing_setlist(&setlists, state))
             .unwrap_or(0);
         let (mut directory, mut unread) = super::media::directory_view(
             &library.presets,
@@ -2246,12 +2305,23 @@ impl Ui {
     }
 
     fn read_slots(&mut self, state: &State) -> Vec<Request> {
-        let (Some(view), Some(library)) = (self.library.as_mut(), state.library.as_ref()) else {
+        let Some(view) = self.library.as_mut() else {
             return Vec::new();
         };
-        let Some(setlist) = view.setlists.get(view.browse) else {
-            view.slots.clear();
+        // A failed browse must never leave another setlist's paths or Favorites actions.
+        view.slots.clear();
+        view.titles.clear();
+        Arc::make_mut(&mut view.directory).slots.clear();
+        let (Some(setlist), Some(library)) =
+            (view.setlists.get(view.browse), state.library.as_ref())
+        else {
             return Vec::new();
+        };
+        let favorite = |path: &str| {
+            view.favorites
+                .iter()
+                .position(|item| item == path)
+                .map(|i| i as u64)
         };
         if setlist.path == super::FACTORY_SETLIST {
             return match library.presets.factory_slots() {
@@ -2264,6 +2334,7 @@ impl Ui {
                     Arc::make_mut(&mut view.directory).slots = (slots.iter().enumerate())
                         .map(|(slot, path)| tetrad_ui::DirectorySlot {
                             id: slot as u64,
+                            favorite: path.as_deref().and_then(favorite),
                             key: path
                                 .as_deref()
                                 .map_or(0, |path| preset_key(library.presets.media(), path)),
@@ -2279,45 +2350,46 @@ impl Ui {
                     view.slots = slots;
                     Vec::new()
                 }
-                Err(error) => {
-                    view.slots.clear();
-                    vec![notice(Subsystem::Library, error.to_string())]
-                }
+                Err(error) => vec![notice(Subsystem::Library, error.to_string())],
             };
         }
-        match library.presets.slots(&setlist.name) {
-            Ok(slots) => {
-                match (library.presets).directory_slots(&setlist.name, &mut self.sidecars) {
-                    Ok(summaries) => {
-                        view.titles = summaries
-                            .iter()
-                            .map(|slot| (slot.slot as u64, slot.name.clone()))
-                            .collect();
-                        let media = library.presets.media();
-                        Arc::make_mut(&mut view.directory).slots = summaries
-                            .into_iter()
-                            .map(|slot| tetrad_ui::DirectorySlot {
-                                id: slot.slot as u64,
-                                key: (slot.path.as_deref())
-                                    .map_or(0, |path| preset_key(media, path)),
-                                empty: slot.path.is_none(),
-                                title: slot.name,
-                                author: slot.author,
-                                date: slot.date,
-                            })
-                            .collect();
-                    }
-                    Err(error) => return vec![notice(Subsystem::Library, error.to_string())],
-                }
-                view.slots = slots;
-                Vec::new()
-            }
-            Err(error) => {
-                view.slots.clear();
-                vec![notice(Subsystem::Library, error.to_string())]
-            }
+        let summaries = match library
+            .presets
+            .directory_slots(&setlist.name, &mut self.sidecars)
+        {
+            Ok(slots) => slots,
+            Err(error) => return vec![notice(Subsystem::Library, error.to_string())],
+        };
+        let media = library.presets.media();
+        let rows = Arc::make_mut(&mut view.directory);
+        for slot in summaries {
+            let id = slot.slot as u64;
+            view.titles.insert(id, slot.name.clone());
+            rows.slots.push(tetrad_ui::DirectorySlot {
+                id,
+                favorite: slot.path.as_deref().and_then(favorite),
+                key: slot
+                    .path
+                    .as_deref()
+                    .map_or(0, |path| preset_key(media, path)),
+                empty: slot.path.is_none(),
+                title: slot.name,
+                author: slot.author,
+                date: slot.date,
+            });
+            view.slots.push(slot.path);
         }
+        Vec::new()
     }
+}
+
+/// An unset LastPreset key means the first user setlist, even with Factory Presets first.
+fn playing_setlist(setlists: &[tetrad_library::stock::Setlist], state: &State) -> Option<usize> {
+    let key = state.settings.settings().last_preset.setlist.as_deref();
+    setlists.iter().position(|setlist| match key {
+        Some(key) => setlist.path == key || setlist.name == key,
+        None => setlist.path != super::FACTORY_SETLIST,
+    })
 }
 
 /// The title stock gives the Factory Library setlist (tetrad-ui guards it by this title).

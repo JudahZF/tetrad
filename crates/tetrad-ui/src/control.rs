@@ -1462,11 +1462,12 @@ pub enum UiCommand {
         id: u64,
         load: u64,
     },
+    /// Grid ⋮ only. The Directory row menu uses the browsed file instead.
     SetFavorite {
         id: u64,
         favorite: bool,
     },
-    /// Multi Select FAVORITE (`multiselectFavoriteSlot` `0x783aa0`): add the presets of these
+    /// Row menu or Multi Select FAVORITE (`multiselectFavoriteSlot` `0x783aa0`): add the presets of these
     /// slots of the browsed setlist to Favorites.
     FavoritePresets {
         ids: Vec<u64>,

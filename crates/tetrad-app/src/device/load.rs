@@ -891,6 +891,7 @@ impl<P: Platform> Device<P> {
             tetrad_library::stock::ItemList::Recents(tetrad_storage::media::Collection::Presets);
         let recorded = library.presets.items(list).and_then(|before| {
             library.presets.push_item(list, &entry)?;
+            self.bridges.ui.recents_stale = true;
             Ok((before, library.presets.items(list)?))
         });
         self.report(recorded.map_err(DeviceError::from))

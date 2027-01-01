@@ -1850,6 +1850,23 @@ impl UiState {
             .collect()
     }
 
+    /// Only this tab needs the file list that changes on each preset load.
+    pub fn shows_preset_recents(&self) -> bool {
+        self.screen() == Screen::Presets
+            && self.directory.category == Category::Favorites
+            && self.directory.recent
+            && self.directory.favorites == ItemKind::Preset
+    }
+
+    pub(super) fn slot_favorite(&self, id: u64) -> Option<u64> {
+        self.snapshot
+            .directory
+            .slots
+            .iter()
+            .find(|slot| slot.id == id)?
+            .favorite
+    }
+
     /// A preset row's ⋮ (or a long press on the row).
     pub(crate) fn preset_menu(&mut self, id: u64) {
         self.open_popup(Popup::Preset(id));
@@ -2186,9 +2203,9 @@ impl UiState {
             }
             ItemAction::Duplicate => return vec![UiCommand::DuplicatePreset { id }],
             ItemAction::Favorite => {
-                return vec![UiCommand::SetFavorite {
-                    id,
-                    favorite: !snapshot.favorite,
+                return vec![match self.slot_favorite(id) {
+                    Some(index) => UiCommand::RemoveFavorite { index },
+                    None => UiCommand::FavoritePresets { ids: vec![id] },
                 }];
             }
             ItemAction::Delete => self.overlay = Some(Overlay::Confirm(Confirm::DeletePreset(id))),

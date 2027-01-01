@@ -2419,6 +2419,10 @@ impl UiSnapshot {
         self.settings.get(&id)
     }
 
+    pub(crate) fn playing_slot(&self, id: u64) -> bool {
+        self.active_setlist == self.preset_setlist && self.preset_id == Some(id)
+    }
+
     /// The name of the open setlist: the stable key of a preset COPY source (review r23 K11).
     pub fn active_setlist_name(&self) -> Option<&str> {
         let id = self.active_setlist?;
@@ -2752,6 +2756,8 @@ pub struct DirectorySlot {
     /// file or its file is written again (a same-name OVERWRITE, a delete and a paste), so a
     /// row action that waits does not act on a new preset with the same title. 0 when empty.
     pub key: u64,
+    /// Index of this file in the preset favorites list, independent of the playing preset.
+    pub favorite: Option<u64>,
     pub empty: bool,
     pub author: String,
     pub date: String,
